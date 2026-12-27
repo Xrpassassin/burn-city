@@ -22,13 +22,21 @@ try { if (new URLSearchParams(location.search).get('aimfix') === '0') W.AIM.on =
 const SHOT_LOOK = { plasma: [3.4, .6, 0xd07bff], acid: [2.5, .32, 0x9dff3a], beam: [3.2, 1, 0xff7a3c] };
 const TK = W.WTYPE_IDS;
 import { createHoldSet } from '../js/flight-input-core.mjs';
+// Dec 27 2026 (Derrik): space eggs (chicken followers), RACC raccoon wingmen, pop-up encounter pockets, combat log
+import { RACC_MAX, RACC_WING, RACC_WIRE_CLS, RACC_COLOR, RACC_DOWN_MS, raccoonCombat, raccoonCount, flagOn } from './space-escorts-core.mjs';
+import { POCKETS, TRIGGER_R, COOLDOWN_MS, pocketNear, pocketTypes, pocketReady, encountersOn } from './space-encounters-core.mjs';
+import { foeLevel, con as conOf } from './combat-log-core.mjs';
+import { createCombatLogPanel } from './combat-log.mjs';
+import { createSpaceEggs } from './space-eggs.mjs';
+import { installHudStyle } from './space-hud-style.mjs';
+const RACCOONS_ON = flagOn('raccoons'), ENCOUNTERS_ON = encountersOn();
 
-const MAX_ALLIES = 8, MAX_FOES = W.MAX_ENEMIES, MAX_FLASH = 40;   // 40 (was 24): AI muzzle flashes share the pool (Dec 10 2026)
+const MAX_ALLIES = 13, MAX_FOES = W.MAX_ENEMIES, MAX_FLASH = 40;   // 40 (was 24): AI muzzle flashes share the pool (Dec 10 2026)
 // muzzle flashes on every gun (AI + your pulse bolts); ?aimfix=0 turns them off with the old aim
 let MUZZLE = true; try { if (new URLSearchParams(location.search).get('aimfix') === '0') MUZZLE = false; } catch {}
 const fmt = n => Math.round(n).toLocaleString('en-US');
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const ICON = { fighter: '▲', interceptor: '➤', gunship: '■', support: '✚' };
+const ICON = { fighter: '▲', interceptor: '➤', gunship: '■', support: '✚', raccoon: '◆' };
 const hex = c => '#' + c.toString(16).padStart(6, '0');
 
 function craftGeometry() {
@@ -118,6 +126,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   const tractor = (()=>{try{return new URLSearchParams(location.search).get('tractor')!=='0';}catch{return true;}})() ? createWreckTractor({THREE, root:group, layer}) : { add(){ return false; }, frame(){}, reset(){}, stats: () => null };
   let tractorSystem;
   group.traverse(o => o.layers.set(layer));
+  const RACC_TINT = new THREE.Color(0xffffff).lerp(new THREE.Color(RACC_COLOR), .55), WHITE = new THREE.Color(0xffffff);
   const M = new THREE.Matrix4(), P = new THREE.Vector3(), T = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), SC = new THREE.Vector3(), T2 = new THREE.Vector3(), COL = new THREE.Color();
   // warm both programs now, while nothing is fighting (tip 25: no mid-session program links)
   allies.count = foes.count = bolts.count = flashes.count = 1;
@@ -152,9 +161,16 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   }).catch(e => { shipInfo.status = 'failed'; shipInfo.error = String(e && e.message || e).slice(0, 160); });
   const flashList = []; let muzzleN = 0;
   const flash = (at, color, size, life = .45) => { if (flashList.length >= MAX_FLASH) flashList.shift(); flashList.push({ at: { ...at }, color, size, life, t: 0 }); };
+  // space eggs: Space War's own lit + glow materials (no new programs), 2 instanced draws (space-eggs.mjs)
+  const eggs = createSpaceEggs({ THREE, group, lit, glow, layer, hullLen: () => W.HULL_DIMS[frontier.market.ship]?.[2] || 16 });
+  const clog = createCombatLogPanel();
+  const shipName = s => !s ? 'Pirate' : s.turret ? 'Flagship turret' : s.peerFoe ? (s.name || 'Hostile pilot') : W.ENEMIES[s.type]?.name || 'Pirate';
+  const conFor = s => conOf(s?.peerFoe ? W.playerLevel(save) : foeLevel(W.ENEMIES[s?.type] || (s?.turret ? { xp: 12 } : null)), W.playerLevel(save));
+  const logEv = ev => { try { clog.push(ev); } catch {} };
 
   // ---------- DOM ----------
   const style = document.createElement('style'); style.textContent = CSS; document.head.append(style);
+  installHudStyle();   // Dec 27 2026 HUD diet + type (?hudtype=0 = old look)
   const hud = document.createElement('div'); hud.id = 'bcSw';
   hud.innerHTML = `<div class="dmg"></div>
 <div class="vit" aria-label="Ship status"><div class="bar h" title="Hull"><i></i></div><div class="bar s" title="Shield"><i></i></div><div class="cr"></div><div class="wings" aria-label="Squadron"></div><div class="feed" aria-live="polite"></div></div>
@@ -234,7 +250,23 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   function rosterWanted() {
     const crew = crewOnBoard();
     const troops = W.launchable(save, now(), crew.length).map(t => ({ key: 't:' + t.uid, troop: t.uid, name: t.name, ...W.troopCombat(t, save.unpaid) }));
-    return [...crew, ...troops].slice(0, MAX_ALLIES - 1);
+    return [...[...crew, ...troops].slice(0, 6), ...raccoonsWanted()].slice(0, MAX_ALLIES - 1);
+  }
+  // RACC raccoon wingmen: one per RACC NFT held (max 5), only while the Wardrobe Raccoon Companion is on (server-verified
+  // holder, raccoon-companion.mjs); a raccoon that was shot down sits out RACC_DOWN_MS. ?raccoons=0 = none.
+  const raccDown = new Map();
+  function raccoonsHeld() {
+    if (!RACCOONS_ON) return 0;
+    try {
+      const f = new URLSearchParams(location.search).get('escorttest') === '1' && window.__spaceEscortsForce;
+      if (f) return raccoonCount(f.racc);
+      const st = window.__raccCompanion?.status?.(); return st?.active ? raccoonCount(st.count || 1) : 0;
+    } catch { return 0; }
+  }
+  function raccoonsWanted() {
+    const t = now(), out = [];
+    for (let i = 0; i < raccoonsHeld(); i++) if (!(raccDown.get(i) > t)) out.push(raccoonCombat(i));
+    return out;
   }
   const launchedCount = () => b.ships.filter(s => s.kind === 'wing' && s.hull > 0).length;
   function syncWings() {
@@ -242,7 +274,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     b.ships = b.ships.filter(s => s.kind !== 'wing' || keys.has(s.key));
     const have = new Set(b.ships.filter(s => s.kind === 'wing').map(s => s.key));
     want.forEach((w, i) => { if (!have.has(w.key)) W.addWing(b, w, i); });
-    b.ships.filter(s => s.kind === 'wing').forEach((s, i) => { s.slot = i; });
+    b.ships.filter(s => s.kind === 'wing' && !s.raccoon).forEach((s, i) => { s.slot = i; });
   }
   let sharedTransport=null, onlinePatrols=false, hadOnlinePatrols=false, sharedTracers=null;
   // hit registration (Dec 9 2026): predicted = local bolt touched a shared hull, confirmed = server said it landed (dealt),
@@ -253,15 +285,32 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   // compact squadron for presence: [x,y,z,yaw,pitch,cls,shared ship it is shooting (0 = none),dps]
   function wingPresence(){
     if(!WING_SHARE||!b.player)return null;
-    wingSent=b.ships.filter(s=>s.kind==='wing'&&s.hull>0).slice(0,6);
+    const up=b.ships.filter(s=>s.kind==='wing'&&s.hull>0);
+    wingSent=[...up.filter(s=>!s.raccoon).slice(0,6),...up.filter(s=>s.raccoon).slice(0,RACC_MAX)];   // raccoons ride as class RACC_WIRE_CLS; the server fixes their damage
     if(!wingSent.length)return null;
     return wingSent.map(s=>{
       const d=s.dir||{x:0,y:0,z:-1},t=s.target;
       const shoot=t&&t.remotePatrol&&!t.peerFoe&&t.hull>0&&W.dist(s,t)<s.range&&W.dot(d,W.norm({x:t.x-s.x,y:t.y-s.y,z:t.z-s.z}))>.7?t.netId:0;
-      return [Math.round(s.x),Math.round(s.y),Math.round(s.z),+Math.atan2(d.x,-d.z).toFixed(3),+Math.asin(Math.max(-1,Math.min(1,d.y))).toFixed(3),CLS_IDX[s.cls]|0,shoot,+(s.dps||0).toFixed(1)];
+      return [Math.round(s.x),Math.round(s.y),Math.round(s.z),+Math.atan2(d.x,-d.z).toFixed(3),+Math.asin(Math.max(-1,Math.min(1,d.y))).toFixed(3),s.raccoon?RACC_WIRE_CLS:CLS_IDX[s.cls]|0,shoot,+((s.raccoon?RACC_WING.dps:s.dps)||0).toFixed(1)];
     });
   }
-  const seenPatrolKills=new Set(), joinedGroups=new Set(), joinLog=[];
+  const seenPatrolKills=new Set(), joinedGroups=new Set(), joinLog=[], ambushSeen=new Set();
+  const nearestFoe=(at,maxD)=>{let best=null,bd=maxD;for(const o of b.ships){if(o.team!=='enemy'||o.hull<=0)continue;const d=W.dist(o,at);if(d<bd){bd=d;best=o;}}return best;};
+  // pop-up encounter pockets: one line in the log + the corner caption, never a mid-screen popup (notify-lane rule)
+  function announceAmbush(k,n){ const fac=W.FACTIONS[k.faction]?.name||'pirate'; logEv({k:'ambush',where:k.name,n,faction:fac}); say(`Ambush · ${k.name} · ×${n}`, 4); }
+  const pocketCd=new Map(); let pocketScanIn=1;
+  function localPockets(dt){
+    // local fallback (shared battle off): same pockets, spawned in this client's battle
+    if(!ENCOUNTERS_ON||onlinePatrols||quiet||!b.player||(pocketScanIn-=dt)>0)return;
+    pocketScanIn=1;
+    const k=pocketNear(b.player,TRIGGER_R), t=now();
+    const active=new Set(b.ships.filter(s=>s.pocket&&s.hull>0).map(s=>s.pocket));
+    for(const id of [...pocketCd.keys()])if(!active.has(id)&&pocketCd.get(id)==='live')pocketCd.set(id,t+COOLDOWN_MS);
+    if(!k||!pocketReady(k,t,pocketCd,active)||W.zoneAt(b.player))return;
+    const lv=W.playerLevel(save), out=W.spawnTypes(b,pocketTypes(k,lv,(t/1000|0)^k.x),k,lv,(t/1000|0));
+    for(const s of out){s.pocket=k.id;s.home={x:k.x,y:k.y,z:k.z};}
+    if(out.length){pocketCd.set(k.id,'live');announceAmbush(k,out.length);}
+  }
   // ?sharedfoes=0 keeps every patrol local to this client (the pre-#842 behaviour); ?sharedfoestest=1 exposes api.shared
   const SHARED_FOES=(()=>{try{return new URLSearchParams(location.search).get('sharedfoes')!=='0';}catch{return true;}})();
   const SHARED_TEST=(()=>{try{return new URLSearchParams(location.search).get('sharedfoestest')==='1';}catch{return false;}})();
@@ -280,7 +329,9 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       active.add(e.id);
       let s=previous.get(e.id);
       if(!s||s.epoch!==snap.epoch){s={uid:b.uid++,netId:e.id,epoch:snap.epoch,remotePatrol:true,kind:'enemy',team:'enemy',cls:spec.cls,
-        radius:{fighter:11,interceptor:9,gunship:16,support:13}[spec.cls],type:e.type,faction:spec.faction,x:e.x,y:e.y,z:e.z};b.ships.push(s);}
+        radius:{fighter:11,interceptor:9,gunship:16,support:13}[spec.cls],type:e.type,faction:spec.faction,x:e.x,y:e.y,z:e.z};b.ships.push(s);
+        if(e.pk>0&&POCKETS[e.pk-1]){const k=snap.epoch+':'+e.g;if(!ambushSeen.has(k)){ambushSeen.add(k);if(ambushSeen.size>64)ambushSeen.delete(ambushSeen.values().next().value);
+          const n=sources.filter(o=>o&&o.g===e.g&&o.hull>0).length;announceAmbush(POCKETS[e.pk-1],n);}}}
       for(const xyz of ['x','y','z'])s[xyz]+=(e[xyz]-s[xyz])*(W.dist(s,e)>700?1:alpha);
       Object.assign(s,{hull:e.hull,shield:e.shield,maxHull:e.maxHull,maxShield:e.maxShield,dir:e.dir,vel:e.vel,g:e.g|0,calm:!(snap.hg||[]).includes(e.g),ac:e.ac===1});
     }
@@ -303,15 +354,18 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
           if(!Array.isArray(d)||!Number.isSafeInteger(d[0])||!(d[1]>0))continue;
           const s=b.ships.find(o=>o.remotePatrol&&o.netId===d[0]); if(!s)continue;
           s.hitUntil=b.time+.18; hitStats.confirmed+=1; hitStats.dmg+=d[1]; if(d[2]>=0)hitStats.wing+=1;
+          { const w=d[2]>=0?wingSent[d[2]]:null; logEv({k:'hit',src:d[2]<0?'you':w?.raccoon?'pet':'wing',who:w?.name,target:shipName(s),con:conFor(s),dmg:d[1]}); }
           flash(s,d[2]>=0?0x9fe8ff:0xffffff,d[2]>=0?6:9,.22);
         }
         for(const h of (Array.isArray(e.wh)?e.wh:[]).slice(0,6)){   // pirates in the shared fight hit one of your wingmen
           const w=wingSent[h?.[0]]; if(!w||w.hull<=0||!(h[1]>0)||h[1]>200)continue;
           W.applyDamage(w,h[1]); flash(w,0xff7050,5,.25);
+          { const a=nearestFoe(w,1600); logEv({k:'hurt',attacker:shipName(a),con:conFor(a),victim:w.name,dmg:h[1]}); }
           if(w.hull<=0){ b.ships=b.ships.filter(o=>o!==w); onWingDown({ship:w,at:{x:w.x,y:w.y,z:w.z}}); }
         }
       }else if(e.e==='patrolHit'&&Number.isFinite(e.damage)&&e.damage>0&&e.damage<=50){
         W.applyDamage(b.player,e.damage);flash(e,0xff7050,5,.25);dmgAt=.35;
+        {const a=nearestFoe(b.player,1600);logEv({k:'hurt',attacker:shipName(a),con:conFor(a),dmg:e.damage});}
       }else if(e.e==='patrolKill'&&Number.isSafeInteger(e.id)&&W.ENEMIES[e.kind]&&[e.x,e.y,e.z].every(Number.isFinite)){
         // Reliable socket events are sent once by the simulation; guard accidental repeats client-side.
         const id=e.epoch+':'+e.id;
@@ -319,6 +373,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
         if(seenPatrolKills.size>=256)seenPatrolKills.delete(seenPatrolKills.values().next().value);
         seenPatrolKills.add(id);
         const spec=W.ENEMIES[e.kind];
+        logEv({k:'kill',target:spec.name,con:conOf(foeLevel(spec),W.playerLevel(save)),credits:spec.credits,mine:e.credit===true});
         if(e.credit===true)onKill({ship:{type:e.kind,faction:spec.faction},at:e,credits:spec.credits,xp:spec.xp},true);
         else flash(e,0xffa040,26,.8);
       }
@@ -347,7 +402,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   }
   function wingPvp(){
     const out=[];
-    wingSent.forEach((s,i)=>{const t=s.target;if(!t?.peerFoe||s.hull<=0)return;const d=s.dir||{x:0,y:0,z:-1};
+    wingSent.forEach((s,i)=>{const t=s.target;if(!t?.peerFoe||s.hull<=0||s.raccoon)return;   // raccoons stay out of Faction War PvPconst d=s.dir||{x:0,y:0,z:-1};
       if(W.dist(s,t)<900&&W.dot(d,W.norm({x:t.x-s.x,y:t.y-s.y,z:t.z-s.z}))>.82)out.push({from:i,target:t.peerId,...(t.peerWing!=null&&{w:t.peerWing})});});
     return out;
   }
@@ -382,12 +437,14 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   }
   function onWingDown(e) {
     const s = e.ship, until = now() + W.WOUND_MS;
+    logEv({ k: 'down', who: s.name, raccoon: !!s.raccoon });
+    if (s.raccoon) { raccDown.set(s.rslot, now() + RACC_DOWN_MS); say(`${s.name} ejected · back in 60 s`); flash(e.at, RACC_COLOR, 18, .7); return; }
     if (s.troop) { const t = save.troops.find(x => x.uid === s.troop); if (t) t.wounded = until; }
     if (s.crew) save.crewWounded[s.crew] = until;
     say(`${s.name} ejected · wounded`); flash(e.at, 0x9fe8ff, 20, .7); store();
   }
   function onPlayerDown(e) {
-    const loss = W.deathPenalty(credits()); setCredits(credits() - loss);
+    const loss = W.deathPenalty(credits()); setCredits(credits() - loss); logEv({ k: 'dead' });
     flash(e.at, 0xff6040, 40, 1);
     clearFoes(); b.ships = b.ships.filter(s => s.kind !== 'wing'); vit = null; b.anchor = null;
     notify(`Ship lost · towed to the ISS (−${loss} cr). Wingmen regroup there.`, 'down');
@@ -409,7 +466,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     const cr = `${fmt(credits())} cr · Lv ${W.playerLevel(save)}${save.unpaid ? ' · unpaid' : ''}`; if (crEl.textContent !== cr) crEl.textContent = cr;
     // wing icons: launched (hull as opacity), wounded greyed
     const t = now(), icons = [];
-    for (const s of b.ships) if (s.kind === 'wing') icons.push(`<b style="color:${hex(W.CLASSES[s.cls].color)};--o:${(.35 + .65 * s.hull / s.maxHull).toFixed(2)}" title="${s.name}">${ICON[s.cls]}</b>`);
+    for (const s of b.ships) if (s.kind === 'wing') icons.push(`<b style="color:${hex(s.raccoon ? RACC_COLOR : W.CLASSES[s.cls].color)};--o:${(.35 + .65 * s.hull / s.maxHull).toFixed(2)}" title="${s.name}">${ICON[s.raccoon ? 'raccoon' : s.cls]}</b>`);
     for (const tr of save.troops) if (W.isWounded(tr, t)) icons.push(`<b class="down" title="${tr.name} (wounded)">${ICON[W.TROOPS[tr.type].cls]}</b>`);
     for (const [id, until] of Object.entries(save.crewWounded)) if (until > t) icons.push(`<b class="down" title="${id} (wounded)">✚</b>`);
     const html = icons.join(''); if (wingsEl.innerHTML !== html) wingsEl.innerHTML = html;
@@ -451,9 +508,11 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       const o = s.team === 'ally' ? ships.ally[s.cls] || ships.ally.fighter : ships.foe[s.type] || ships.byFaction[s.faction];
       if (!o || o.count >= o.instanceMatrix.count) continue;
       P.set(s.x, s.y, s.z); T.set(s.x + s.dir.x, s.y + s.dir.y, s.z + s.dir.z);
-      M.lookAt(P, T, UP); applyNoseM(o.userData.model, M); M.setPosition(P); o.setMatrixAt(o.count++, M);   // per-model nose offset (registry)
+      M.lookAt(P, T, UP); applyNoseM(o.userData.model, M); if (s.raccoon) M.scale(SC.setScalar(RACC_WING.scale)); M.setPosition(P);
+      if (o.instanceColor) o.setColorAt(o.count, s.raccoon ? RACC_TINT : WHITE);   // raccoon wingmen: smaller, RACC-green tint
+      o.setMatrixAt(o.count++, M);   // per-model nose offset (registry)
     }
-    for (const o of ships.list) { o.visible = o.count > 0; if (o.count) o.instanceMatrix.needsUpdate = true; }
+    for (const o of ships.list) { o.visible = o.count > 0; if (o.count) { o.instanceMatrix.needsUpdate = true; if (o.instanceColor) o.instanceColor.needsUpdate = true; } }
   }
   function draw3d(dt) {
     let na = 0, nf = 0;
@@ -547,7 +606,8 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       if (pendingShips && C.layers.isEnabled(layer)) { const go = pendingShips; pendingShips = null; go(); }
       const system = document.body.dataset.gofSystem || 'burn';
       if (tractorSystem !== system) { tractorSystem = system; tractor.reset(); }
-      if (!f || ctx.seated) { audio.beam(false); tractor.reset(); sharedTransport=null; onlinePatrols=false;sharedTracers=null;setFlying(false); if (ctx.dockedIss || ctx.seated) { clearFoes(); } return null; }
+      clog.frame(dt);
+      if (!f || ctx.seated) { eggs.hide(); audio.beam(false); tractor.reset(); sharedTransport=null; onlinePatrols=false;sharedTracers=null;setFlying(false); if (ctx.dockedIss || ctx.seated) { clearFoes(); } return null; }
       setFlying(true); entered += dt;
       const lo = loadout();
       if (!b.player || !vit) { W.setPlayer(b, f, lo, vit || { hull: lo.maxHull, shield: lo.maxShield }); vit = true; b.ships = b.ships.filter(s => s.kind !== 'wing'); }
@@ -563,6 +623,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       sharedTransport?.patrolInput?.(fire,wantSpecial,lockT?.netId||0);
       syncPatrol(dt);
       syncWings();
+      localPockets(dt);
       // ambient patrols in faction zones; leave them behind and they give up
       if ((spawnIn -= dt) <= 0) {
         spawnIn = 5;
@@ -590,13 +651,16 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       muzzleN = 0;
       for (const e of events) {
         if (e.type === 'sceneContact') ctx.onSceneContact?.(e.id);
-        else if (e.type === 'kill') onKill(e);
+        else if (e.type === 'kill') { if (!e.ship.remotePatrol) logEv({ k: 'kill', target: shipName(e.ship), con: conFor(e.ship), credits: e.credits, mine: true }); onKill(e); }
         else if (e.type === 'wingDown') onWingDown(e);
         else if (e.type === 'playerDown') out = onPlayerDown(e);
         else if (e.type === 'hit') {
           if (e.predicted) { hitStats.predicted += 1; flash(e.at, 0x5aa8c8, 3, .15); continue; }   // shared ship: picture only, `dealt` confirms
           flash(e.at, e.team === 'ally' ? 0x8ff6ff : 0xff7050, 5, .25); if (e.ship.kind === 'player') dmgAt = .35;
-          if (e.team === 'ally' && e.ship.kind === 'enemy') { e.ship.hitUntil = b.time + .18; hitStats.local += 1; }
+          if (e.team === 'ally' && e.ship.kind === 'enemy') { e.ship.hitUntil = b.time + .18; hitStats.local += 1;
+            const by = e.by === b.player.uid ? null : b.ships.find(o => o.uid === e.by);
+            if (e.damage > 0 && (e.by === b.player.uid || by)) logEv({ k: 'hit', src: !by ? 'you' : by.raccoon ? 'pet' : 'wing', who: by?.name, target: shipName(e.ship), con: conFor(e.ship), dmg: e.damage }); }
+          else if (e.team === 'enemy' && e.damage > 0 && (e.ship.kind === 'player' || e.ship.kind === 'wing')) { const a = b.ships.find(o => o.uid === e.by); logEv({ k: 'hurt', attacker: shipName(a), con: conFor(a), victim: e.ship.kind === 'wing' ? e.ship.name : undefined, dmg: e.damage }); }
         }
         else if (e.type === 'heal') flash(e.ship, 0x9cff9c, 14, .5);
         else if (e.type === 'burst') flash(e.at, e.kind === 'acid' ? 0x9dff3a : 0xd07bff, e.kind === 'acid' ? 9 : W.WEAPON_TYPES.plasma.splash * .45, e.kind === 'acid' ? .35 : .5);   // plasma burst ~ its splash radius
@@ -617,6 +681,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       // acid: corroding hulls fizz green (local acid/corrode, or the shared snapshot's `ac` flag)
       if ((fizzIn -= dt) <= 0) { fizzIn = .14; for (const s of b.ships) if (s.hull > 0 && (s.corrode > 0 || s.ac)) flash({ x: s.x + (Math.random() - .5) * 14, y: s.y + (Math.random() - .5) * 6, z: s.z + (Math.random() - .5) * 14 }, 0x9dff3a, 2.5 + Math.random() * 3, .3); }
       draw3d(dt);
+      eggs.frame(dt, f, { flying: true, docked: !!ctx.dockedIss, seated: !!ctx.seated }, (ctx.mmo?.list?.() || []).map(q => ({ ...q, len: W.HULL_DIMS[q.ship]?.[2] || 16 })));
       if (out?.respawn) tractor.reset(); else tractor.frame(dt, f);
       if ((hudIn -= dt) <= 0 || fight) { hudIn = .2; drawHud(fight, !!ctx.sceneContact); }
       drawMarks(fight);
@@ -669,12 +734,15 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     inCombat,
     waitingForPatrol: () => onlinePatrols&&!sharedTransport?.patrol?.(),
     wingPresence,
+    eggPresence: () => eggs.presence(),
+    escorts: () => ({ eggs: eggs.stats(), raccoons: { held: raccoonsHeld(), out: b.ships.filter(s => s.raccoon && s.hull > 0).length, down: [...raccDown.values()].filter(t => t > now()).length, on: RACCOONS_ON }, encounters: ENCOUNTERS_ON, log: clog.on }),
+    combatLog: { lines: () => clog.lines(), open: v => clog.setOpen?.(v), push: ev => clog.push(ev) },
     sharedOnline: () => onlinePatrols,
     get fleet() { return fleet; },
     stats: () => ({ flying, fight: inCombat(), hits: { ...hitStats }, weapon: b.player ? { type: b.player.wtype || 'bolt', heat: +(b.player.heat || 0).toFixed(2), overheat: !!b.player.overheat, beam: !!b.player.beamOn } : null, firing: firing || inputFire, shots: b.shots || 0, tactic: b.tactic, level: W.playerLevel(save), xp: save.xp, credits: credits(), ship: frontier.market.ship, cls: loadout().cls,
       player: b.player ? { hull: Math.round(b.player.hull), shield: Math.round(b.player.shield), max: [b.player.maxHull, b.player.maxShield] } : null,
       enemies: b.ships.filter(s => s.team === 'enemy' && s.hull > 0).map(s => ({ type: s.type, ...(s.remotePatrol&&{sharedId:s.netId}), hull: Math.round(s.hull), d: Math.round(W.dist(s, b.player || s)) })),
-      wings: b.ships.filter(s => s.kind === 'wing').map(s => ({ key: s.key, cls: s.cls, hull: Math.round(s.hull), target: !!s.target })),
+      wings: b.ships.filter(s => s.kind === 'wing').map(s => ({ key: s.key, cls: s.cls, hull: Math.round(s.hull), target: !!s.target, ...(s.raccoon && { raccoon: s.name }), d: b.player ? Math.round(W.dist(s, b.player)) : null })),
       feed: feed.map(f => f.text), troops: save.troops.map(t => ({ ...t, level: W.troopLevel(t.xp), tier: W.TROOPS[t.type].tier })), unpaid: save.unpaid, kills: save.kills,
       tractor: tractor.stats(), bolts: b.bolts.length, draws: [allies.count, foes.count, bolts.count, flashes.count],
       models: { ...shipInfo, draws: ships ? ships.list.filter(o => o.visible).length : 0, instances: ships ? Object.fromEntries(ships.list.filter(o => o.count).map(o => [o.name, o.count])) : {}, hulls: frontier.hullModelIds || null } }),

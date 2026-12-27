@@ -115,16 +115,16 @@ const RC = require('../server/raccoon-companion.js');
 holdings.set(VALID_HOLDER, [{ id: 'A', key: 'racc' }]);
 holdings.set(VALID_OTHER, [{ id: 'B', key: 'firekeeper' }]);
 
-assert.deepEqual(await RC.status(VALID_HOLDER), { holder: true, enabled: false }, 'holder, off by default (optional)');
-assert.deepEqual(await RC.status(VALID_OTHER), { holder: false, enabled: false });
-assert.deepEqual(await RC.status(null), { holder: false, enabled: false });
+assert.deepEqual(await RC.status(VALID_HOLDER), { holder: true, enabled: false, count: 1 }, 'holder, off by default (optional)');
+assert.deepEqual(await RC.status(VALID_OTHER), { holder: false, enabled: false, count: 0 });
+assert.deepEqual(await RC.status(null), { holder: false, enabled: false, count: 0 });
 
 const denied = await RC.setEnabled(VALID_OTHER, true);
 assert.equal(denied.ok, false, 'non-holder cannot enable');
 assert.equal(RC.showsCompanion(VALID_OTHER), false);
 
 const on = await RC.setEnabled(VALID_HOLDER, true);
-assert.deepEqual(on, { ok: true, holder: true, enabled: true });
+assert.deepEqual(on, { ok: true, holder: true, enabled: true, count: 1 });
 assert.equal(RC.showsCompanion(VALID_HOLDER), true);
 const off = await RC.setEnabled(VALID_HOLDER, false);
 assert.equal(off.enabled, false);
@@ -138,6 +138,19 @@ assert.equal((await RC.setEnabled(VALID_HOLDER, true)).ok, false);
 holdings.set(VALID_HOLDER, [{ id: 'A', key: 'racc' }]);
 assert.equal((await RC.setEnabled('not-an-address', true)).ok, false);
 ok('server gating: holder allowed, non-holder blocked, optional toggle');
+
+// Dec 27 2026: one raccoon per RACC NFT held, max 5 (0/1/5/7 → 0/1/5/5), only while opted in; RACC_ESCORTS=0 → the single classic raccoon
+{
+  await RC.setEnabled(VALID_HOLDER, true);
+  const counts = [];
+  for (const n of [0, 1, 5, 7]) { holdings.set(VALID_HOLDER, Array.from({ length: n }, (_, i) => ({ id: 'R' + i, key: 'racc' })).concat([{ id: 'F', key: 'fk' }])); counts.push(RC.companionCount(VALID_HOLDER)); }
+  assert.deepEqual(counts, [0, 1, 5, 5]);
+  assert.equal((await RC.status(VALID_HOLDER)).count, 5);
+  process.env.RACC_ESCORTS = '0'; assert.equal(RC.companionCount(VALID_HOLDER), 1); delete process.env.RACC_ESCORTS;
+  await RC.setEnabled(VALID_HOLDER, false); assert.equal(RC.companionCount(VALID_HOLDER), 0, 'toggle off → none');
+  holdings.set(VALID_HOLDER, [{ id: 'A', key: 'racc' }]); await RC.setEnabled(VALID_HOLDER, true);
+}
+ok('raccoon count: one per RACC NFT, max 5, opted-in only');
 
 {
   const clients = [{ id: 1, acct: VALID_HOLDER, rc: 1, seen: true }, { id: 2, acct: VALID_OTHER, rc: 1, seen: true }, { id: 3, acct: VALID_HOLDER, rc: 0, seen: true }, { id: 4, acct: null, rc: 1, seen: true }];

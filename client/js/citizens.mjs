@@ -22,6 +22,7 @@ import { cityNpcMinutes, npcGreeting, pumpNpcRoutes, cityNpcNavigation, npcLife,
 import { resetNpcAffect } from './npc-affect.mjs';
 import { updateBeachVisitor } from './beach-visitor-life.mjs';
 import {westCrossingRow,westPoint,stepWestVisual,canFinishWestVisual} from './city-officer-crossing-core.mjs';
+import {martVisitRow,martPoint,canFinishMartVisual} from './city-officer-mart-visit-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 const ASSETS = new URL('../assets/citizens/', import.meta.url), DATA = new URL('../data/citizens/', import.meta.url);
@@ -304,7 +305,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         if(!row){
           // Keep the same actor hidden while awaiting a server receipt. Do
           // not swap in a cosmetic local resident on visibility/reconnect.
-          a.hidden=true;a.walkWeight=0;a.authorityBound=false;a.sharedLifeActivity='';
+          a.hidden=true;a.walkWeight=0;a.authorityBound=false;a.sharedLifeActivity='';delete a.martBinding;delete a.martBindingCheckAt;
           delete a.sharedHelpReturnRevision;delete a.sharedHelpReturnSeq;delete a.sharedHelpApproachVisual;delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedDutyW;delete a.sharedIncidentW;delete a.sharedObserveW;delete a.sharedSupportW;delete a.sharedResidentState;
           clearSharedWitnessGesture(a);
           a.sharedResidentMissing=true;a.sharedSocial=social;a.sharedSocialMeeting=false;
@@ -313,16 +314,27 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
           continue;
         }
         delete a.sharedResidentMissing;
+        const martCandidate=martVisitRow(row);
+        if(martCandidate){
+          // A location that isn't actually mounted in this client's current
+          // XRPL scene may not draw a fake shop visit. Bind lazily once; a
+          // late scene may retry at a bounded interval, never per frame.
+          if(!a.martBinding&&now>=(a.martBindingCheckAt||0)){
+            a.martBinding=!!L.aionMartLocation?.();a.martBindingCheckAt=now+2000;
+          }
+          if(!a.martBinding){a.hidden=true;a.authorityBound=false;a.walkWeight=0;continue;}
+        }else{delete a.martBinding;delete a.martBindingCheckAt;}
         a.hidden=false;a.scuffling=false;a.sharedSocial=social;a.sharedSocialMeeting=false;
         const [,x,y,z,yaw,moving,revision,state]=row;
-        if(!a.authorityBound){a.x=x;a.z=z;a.yaw=yaw;a.v=0;a.authorityBound=true;delete a.westVisualDistance;delete a.westReceipt;delete a.westFinishAt;if(westCrossingRow(row))a.westVisualDistance=row[10];}
+        if(!a.authorityBound){a.x=x;a.z=z;a.yaw=yaw;a.v=0;a.authorityBound=true;delete a.westVisualDistance;delete a.westReceipt;delete a.westFinishAt;if(westCrossingRow(row)||martCandidate)a.westVisualDistance=row[10];}
         const prevYaw=a.yaw, oldX=a.x, oldZ=a.z;
         const dutyOfficer=sharedId===SHARED_OFFICER.id,observing=['observing','reassured'].includes(state)||['observing','reassured'].includes(a.sharedResidentState);
-        const westRow=dutyOfficer&&westCrossingRow(row);
+        const westRow=dutyOfficer&&(westCrossingRow(row)||martCandidate);
+        if(westRow&&a.westReceipt&&a.westReceipt.row[8]!==row[8]){a.hidden=true;a.authorityBound=false;a.walkWeight=0;delete a.westVisualDistance;delete a.westReceipt;delete a.westFinishAt;continue;}
         if(westRow&&a.westReceipt?.row[6]!==row[6]){a.westReceipt={row:row.slice(),at:now};delete a.westFinishAt;}
         if(!westRow&&dutyOfficer&&Number.isFinite(a.westVisualDistance)&&a.westVisualDistance>0){
           a.westFinishAt??=now;
-          if(!canFinishWestVisual(a.westReceipt?.row,row,a.westVisualDistance,a.westReceipt?.at,a.westFinishAt,now)){
+          if(!(a.westReceipt?.row[8]==='aion-north-mart'?canFinishMartVisual:canFinishWestVisual)(a.westReceipt?.row,row,a.westVisualDistance,a.westReceipt?.at,a.westFinishAt,now)){
             // Fail closed on an actually stale/changed journey: hide one
             // frame and rebind latest authority; never replay or visibly
             // interpolate the stale path across intervening buildings.
@@ -354,7 +366,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
           }else{
             const dir=Math.sign(goal-a.westVisualDistance)||(westRow?row[11]:-1);
             a.westVisualDistance=stepWestVisual(a.westVisualDistance,goal,receiptDt);
-            const q=westPoint(a.westVisualDistance,dir);a.x=q.x;a.z=q.z;turn=wrap(q.yaw-a.yaw)*ease;
+            const q=(a.westReceipt?.row[8]==='aion-north-mart'?martPoint:westPoint)(a.westVisualDistance,dir);a.x=q.x;a.z=q.z;turn=wrap(q.yaw-a.yaw)*ease;
           }
         }else if(!social){delete a.westVisualDistance;delete a.westReceipt;delete a.westFinishAt;a.x+=(x-a.x)*move;a.z+=(z-a.z)*move;}
         a.yaw=wrap(a.yaw+(bounded?Math.max(-4*receiptDt,Math.min(4*receiptDt,turn)):turn));

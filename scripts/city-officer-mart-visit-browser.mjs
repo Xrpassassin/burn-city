@@ -1,0 +1,120 @@
+// Actual XRPL room authority, real salary/duty, known occupied curb lease and
+// two observers. Optional native observations use the real browser renderer.
+// No NPC position injection, clock speed-up, balance seed or shop purchase.
+import A from 'node:assert/strict';
+import WebSocket from 'ws';
+import {chromium} from 'playwright';
+import {mkdirSync} from 'node:fs';
+import {CITY_CURB_FLEET} from '../client/js/city-curb-fleet.mjs';
+import {MART_CURB,MART_FAR,MART_END,martVisitRow,martPoint} from '../client/js/city-officer-mart-visit-core.mjs';
+import {MART_LOCATION} from '../client/js/city-aion-mart-core.mjs';
+const base=new URL(process.argv[2]||'http://127.0.0.1:8395').origin;A.equal(new URL(base).hostname,'127.0.0.1');
+const native=process.env.MART_VISIT_NATIVE==='1',shots=process.env.MART_VISIT_SHOTS;
+if(shots)mkdirSync(shots,{recursive:true});
+const sockets=[],browsers=[],views=[],delay=ms=>new Promise(r=>setTimeout(r,ms));
+const send=(c,m)=>c.ws.send(JSON.stringify(m)),officer=m=>m?.residents?.find(r=>r[0]==='rowan-hale');
+async function wait(fn,why,ms=120000){const due=Date.now()+ms;while(Date.now()<due){const v=fn();if(v)return v;await delay(40);}A.fail(why);}
+function packet(c,m){
+ if(m.t==='w')c.w=m;if(m.t==='s')c.s=m;
+ if(m.aionEconomy)c.economy=m.aionEconomy;
+ const r=officer(m);if(r)c.rows.set(r[6],r);
+ if(m.civic)c.civic=m.civic;
+ if(['wanted','cv','wanted-correct'].includes(m.t))c.events.push(m);
+}
+function raw(city='xrpl'){
+ const c={ws:new WebSocket(base.replace(/^http/,'ws')+'/?mode=city&city='+city),closed:false,rows:new Map(),events:[]};sockets.push(c);
+ c.ws.on('close',()=>c.closed=true);c.ws.on('message',payload=>packet(c,JSON.parse(payload)));return c;
+}
+const ground=(c,x,z)=>({t:'p',x,y:0,z,r:0,md:'w',layoutV:c.w.fightLayout.v});
+const lease=c=>c.s?.cv?.find(r=>r[0]==='curb-2');
+async function open(touch){
+ const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});browsers.push(b);
+ const ctx=await b.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},deviceScaleFactor:.6,isMobile:touch,hasTouch:touch,serviceWorkers:'block'});
+ await ctx.routeWebSocket(url=>url.origin!==base.replace(/^http/,'ws'),socket=>socket.close());
+ await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
+ const p=await ctx.newPage(),v={p,ctx,touch,rows:new Map(),events:[],errors:[]};views.push(v);
+ p.on('pageerror',e=>v.errors.push(e.message));
+ p.on('websocket',ws=>{if(new URL(ws.url()).searchParams.get('mode')!=='city')return;ws.on('framereceived',({payload})=>{try{packet(v,JSON.parse(payload));}catch{}});});
+ // Two actual passive observers in the existing shop, facing the route and
+ // counter. Only their debug start position is used; no actor/camera mutation.
+ await p.goto(base+'/?'+new URLSearchParams({mode:'explore',pos:touch?'16.3,70.4,-2.25':'15.8,69.8,-2.26',q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:base,traffic:'1',traffictest:''}),{waitUntil:'commit',timeout:120000});
+ await p.waitForFunction(()=>window.__ready&&window.__cityLife?.ready&&window.__cityCitizens?.ready&&window.__traffic?.ready&&window.__cityCitizens.agents.some(a=>a.named?.id==='rowan-hale'&&a.authorityBound)&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:120000});
+ A.ok(await p.evaluate(()=>window.__cityLife.aionMartLocation?.()?.id==='mart'),'actual native canonical store geometry binds before trip');
+ const aim=await p.evaluate(async counter=>{
+   const T=await import('three'),c=window.__city;c.C.updateMatrixWorld(true);
+   const q=new T.Vector3(counter.x,1.4,counter.z).project(c.C);
+   return {ndc:q.toArray(),player:c.P.pos.toArray(),camera:c.C.position.toArray(),yaw:c.input.yp.yaw};
+ },MART_LOCATION.counter);
+ console.log('actual counter camera preflight',JSON.stringify({touch,...aim}));
+ A.ok(aim.ndc.every(Number.isFinite)&&Math.abs(aim.ndc[0])<.95&&Math.abs(aim.ndc[1])<.95&&Math.abs(aim.ndc[2])<1,'actual counter is framed before the trip');
+
+ await p.evaluate(()=>{
+  const trace=window.__martTrace=[],city=window.__city,composer=city.comp,render=composer.render;
+  composer.render=function(...args){
+   const a=window.__cityCitizens?.agents.find(a=>a.named?.id==='rowan-hale'),mesh=a?.slot?.root?.getObjectByProperty('isSkinnedMesh',true),old=mesh?.onAfterRender;let drawn=false;
+   if(mesh)mesh.onAfterRender=function(...args){drawn=true;old?.apply(this,args);};
+   let result;try{result=render.apply(this,args);}finally{if(mesh)mesh.onAfterRender=old;}
+   if(a?.authorityBound&&trace.length<4096)trace.push({at:window.__cityCitizens.socialFrameAt,revision:a.sharedResidentRevision,x:a.x,z:a.z,distance:a.westVisualDistance,gait:a.walkWeight||0,tag:a.tag?.textContent,rig:!!mesh&&drawn&&a.slot.root.visible,root:a.slot?.root.position.toArray(),active:!!window.__cityWanted?.active,localCross:window.__traffic?.sharedNorthCrossing||null});
+   return result;
+  };
+ });
+ console.log('native passive actual mart view ready',JSON.stringify({touch,row:officer(v.w)}));return v;
+}
+let keep;
+try{
+ const observers=[raw(),raw()],actor=raw(),driver=raw(),sol=raw('solana'),sui=raw('sui');
+ await wait(()=>[...observers,actor,driver,sol,sui].every(c=>c.w&&c.s),'actual rooms welcome/snapshot');
+ for(const c of observers){A.equal(c.economy.state.revision,0);A.equal(c.economy.state.accounts['rowan-hale'].cash,0);A.equal(c.economy.shopAuthority,false);}
+ A.ok(!officer(sol.w)&&!officer(sui.w));A.equal(sol.economy,undefined);A.equal(sui.economy,undefined);
+ if(native)await Promise.all([open(false),open(true)]);
+ const bay=CITY_CURB_FLEET[2],p=ground(driver,bay.x+2.15*Math.cos(bay.yaw),bay.z-2.15*Math.sin(bay.yaw));
+ send(driver,p);await delay(500);send(driver,{t:'wanted',op:'street-start',origin:{x:p.x,y:p.y,z:p.z},layoutV:p.layoutV});
+ await wait(()=>driver.events.some(e=>e.t==='wanted'&&e.active&&e.id===driver.w.id),'actual active lease driver');console.log('actual active lease driver ready');
+ send(driver,p);await delay(500);send(driver,{t:'cv',op:'claim-active',id:bay.id});await wait(()=>driver.events.some(e=>e.t==='cv'&&e.op==='granted'&&e.id===bay.id),'actual occupied north sedan lease');console.log('actual north curb lease granted');
+ await delay(1400);
+ const drive=(x,z)=>send(driver,{...p,x,z,cv:[x,z,bay.yaw]});
+ drive(4.1,67.5);await delay(650);await wait(()=>Math.abs(lease(observers[0])?.[3]-67.5)<.05,'first actual accepted lease move');
+ drive(4.1,62);await delay(650);await wait(()=>Math.abs(lease(observers[0])?.[3]-62)<.05,'actual lease occupies north zebra');
+ keep=setInterval(()=>drive(4.1,62),350);
+ // Real active resident confrontation with genuine fresh accepted walk pose.
+ const foot=ground(actor,2.8,55.8);send(actor,foot);await delay(500);send(actor,{t:'wanted',op:'street-start',origin:{x:foot.x,y:foot.y,z:foot.z},layoutV:foot.layoutV});
+ await wait(()=>actor.events.some(e=>e.t==='wanted'&&e.active&&e.id===actor.w.id),'actual active civic actor');
+ send(actor,foot);await delay(700);send(actor,{t:'wanted',op:'resident-confront',npc:'dex',layoutV:foot.layoutV});
+ await wait(()=>actor.events.some(e=>e.t==='wanted'&&e.why==='resident-confront'),'actual accepted resident event');console.log('actual civic confrontation accepted');
+ const earned=await wait(()=>{const a=observers[0].economy;return a?.state.revision===1?a:null;},'actual existing accepted completed duty salary',30000);
+ A.equal(earned.state.accounts['rowan-hale'].bank,24);A.equal(earned.state.accounts['rowan-hale'].cash,6);A.equal(earned.state.businesses.mart,0);
+ await wait(()=>observers[1].economy?.state.revision===1,'second actual observer salary');A.deepEqual(observers[1].economy,earned);
+ const waited=await wait(()=>{const r=martVisitRow(officer(observers[0].s));return r?.[9]==='wait'&&r[11]===1?r:null;},'actual shared officer waits at north curb',30000);
+ A.equal(waited[10],MART_CURB);A.equal(waited[5],0);
+ await wait(()=>observers[1].rows.has(waited[6]),'same wait revision');A.deepEqual(observers[1].rows.get(waited[6]),waited);
+ await delay(1200);A.deepEqual(officer(observers[0].s),waited);
+ console.log('actual earned salary and same occupied wait',JSON.stringify({earned:earned.state.accounts['rowan-hale'],waited,lease:lease(observers[0])}));
+ clearInterval(keep);keep=null;await delay(600);drive(9.2,62);await wait(()=>Math.abs(lease(observers[0])?.[2]-9.2)<.05,'actual lease clears north zebra',5000);
+ const admitted=await wait(()=>{const r=martVisitRow(officer(observers[0].s));return r?.[9]==='cross'&&r[11]===1?r:null;},'real north crossing admitted');
+ const grant=lease(observers[0]).slice(0,6),events=driver.events.length;await delay(500);drive(4.1,62);
+ await wait(()=>driver.events.slice(events).some(e=>e.t==='cv'&&e.op==='correct'&&e.id===bay.id),'north reservation rejects actual conflicting lease');
+ A.deepEqual(lease(observers[0]).slice(0,6),grant);keep=setInterval(()=>drive(9.2,62),350);
+ const arrived=await wait(()=>{const r=martVisitRow(officer(observers[0].s));return r?.[9]==='counter'?r:null;},'actual same officer reaches existing mart counter',50000);
+ A.equal(arrived[10],MART_END);A.equal(arrived[5],0);A.ok(Math.hypot(arrived[1]-MART_LOCATION.counter.x,arrived[3]-MART_LOCATION.counter.z)<.02);
+ await wait(()=>observers[1].rows.has(arrived[6]),'actual second peer same counter');A.deepEqual(observers[1].rows.get(arrived[6]),arrived);
+ if(native){
+  await Promise.all(views.map(async v=>{
+   try{
+    await v.p.waitForFunction(rev=>window.__martTrace?.some(q=>q.revision===rev&&q.rig&&q.tag?.includes('At the mart counter')),arrived[6],{timeout:12000});
+   }catch(e){console.log('counter native diagnostic',JSON.stringify({touch:v.touch,trace:await v.p.evaluate(()=>({player:window.__city.P.pos.toArray(),camera:window.__city.C.position.toArray(),rows:window.__martTrace.slice(-80)}))}));if(shots)await v.p.screenshot({path:shots+'/'+(v.touch?'phone':'desktop')+'-counter-failed.png'}).catch(()=>{});throw e;}
+   const trace=await v.p.evaluate(()=>window.__martTrace),counter=trace.find(q=>q.revision===arrived[6]&&q.rig&&q.tag?.includes('At the mart counter'));
+   A.ok(Math.hypot(counter.x-MART_LOCATION.counter.x,counter.z-MART_LOCATION.counter.z)<.5);A.ok(counter.root&&Math.hypot(counter.root[0]-counter.x,counter.root[2]-counter.z)<.1);A.ok(!counter.active);
+   A.deepEqual(v.rows.get(arrived[6]),arrived);A.ok(trace.some(q=>q.rig&&q.gait>.1&&q.distance>MART_FAR&&q.distance<MART_END-.3),'actual rig visible approaching mart');
+   A.ok(trace.some(q=>q.localCross&&Math.hypot(q.localCross.junction[0],q.localCross.junction[1]-62)<.2&&v.rows.get(q.localCross.revision)?.[9]==='cross'),'same actual north crossing reaches each local native traffic graph');
+   A.deepEqual(v.errors,[]);console.log('actual native counter',JSON.stringify({touch:v.touch,counter}));if(shots)await v.p.screenshot({path:shots+'/'+(v.touch?'phone':'desktop')+'-counter.png'});
+  }));
+ }
+ clearInterval(keep);keep=null;driver.ws.close();await wait(()=>driver.closed,'actual lease-holder disconnect');
+ const crossedBack=await wait(()=>{const r=martVisitRow(officer(observers[0].s));return r?.[9]==='cross'&&r[11]===-1?r:null;},'actual reverse crossing',50000);
+ const home=await wait(()=>{const r=martVisitRow(officer(observers[0].s));return r?.[9]==='home'?r:null;},'actual returned original beat endpoint',50000);A.equal(home[10],0);A.deepEqual(home.slice(1,4),[-3,0,59]);
+ await wait(()=>observers[1].rows.has(home[6]),'second observer same return');A.deepEqual(observers[1].rows.get(home[6]),home);
+ let prev=null,common=0;for(const r of observers[0].rows.values()){if(!martVisitRow(r))continue;if(prev)A.ok(Math.abs(r[10]-prev[10])<=.6);prev=r;if(observers[1].rows.has(r[6])){A.deepEqual(observers[1].rows.get(r[6]),r);common++;}}A.ok(common>50);
+ for(const c of [...observers,...views]){A.deepEqual(c.economy,earned,'no purchase or balance mutation');A.ok(!c.events.some(e=>e.active&&e.id===c.w.id),'passive observers remain passive');}
+ A.ok(!officer(sol.s)&&!officer(sui.s));A.equal(sol.economy,undefined);A.equal(sui.economy,undefined);
+ console.log('actual north visit and return, no shop authority or balance mutation',JSON.stringify({admitted,arrived,crossedBack,home,common,native}));
+}finally{if(keep)clearInterval(keep);for(const s of sockets)s.ws.close();for(const b of browsers)await b.close();}

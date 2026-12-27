@@ -16,7 +16,7 @@ const point=(x,z)=>Object.freeze({x,y:0,z});
 const local=(x,z)=>Object.freeze(worldShopPoint(shell,x,0,z));
 const approach=local(2.6,-.8),door=local(2.6,-.2),inside=local(2.6,3.2),counter=local(2.6,6.2);
 const route=Object.freeze([point(-3,59),point(4,58.8),point(4.2,66.5),point(10,65.1),approach,door,inside,counter]);
-const SPEC=Object.freeze({id:'mart',scene:'xrpl',layoutV:VERSION,anchor:ANCHOR,approach,door,inside,counter,route,
+export const MART_LOCATION=Object.freeze({id:'mart',scene:'xrpl',layoutV:VERSION,anchor:ANCHOR,approach,door,inside,counter,route,
   northCrossing:Object.freeze({junction:point(0,62),zebra:point(3.99722569,61.87101249),curb:route[1],farCurb:route[2]}),
   solids:Object.freeze([...BASE_SOLIDS,HIGH_SOLID]),visitAuthority:false,shopAuthority:false});
 const close=(a,b)=>Number.isFinite(a)&&Math.abs(a-b)<1e-6;
@@ -37,14 +37,14 @@ function realNorthZebra(streets){
  const j=list[0],ring=j.s.filter(i=>streets[i].type==='ring'&&streets[i].r===62&&Math.hypot(streets[i].c.x,streets[i].c.z)<.1);
  if(ring.length!==1)return false;
  const s=streets[ring[0]],m=mOn(s,j.x,j.z),len=streetLen(s);
- return [1,-1].map(side=>streetAt(s,(m+side*(STOP-1.6)+len)%len)).some(p=>Math.hypot(p.x-SPEC.northCrossing.zebra.x,p.z-SPEC.northCrossing.zebra.z)<.02);
+ return [1,-1].map(side=>streetAt(s,(m+side*(STOP-1.6)+len)%len)).some(p=>Math.hypot(p.x-MART_LOCATION.northCrossing.zebra.x,p.z-MART_LOCATION.northCrossing.zebra.z)<.02);
 }
 // The server accepts only its own current layout. No client coordinates or
 // readiness claims can populate this registry. It is not added to fight shops[].
 export function canonicalMartForLayout(full,scene){
  if(scene!=='xrpl'||full?.v!==VERSION||!full.index||!realNorthZebra(full.streets))return null;
  if(!samples((p,cross)=>isMapped(full,p)&&!segmentBlocked(full.index,p,p)&&(cross||full.streets.every(s=>distToStreet(s,p.x,p.z)>=2.85))))return null;
- return SPEC;
+ return MART_LOCATION;
 }
 // Client-side observation only; does not send or decide authority. Require
 // same version, exact actually mounted store and geometry, all route points
@@ -69,5 +69,5 @@ export function bindVisibleMart({scene,eco,shops,streets,colliders,taken,props,l
    const at={x:p.x+dx,y,z:p.z+dz};return shopOccludes(s.layout,at,at);
   }))));
  }))return null;
- return SPEC;
+ return MART_LOCATION;
 }

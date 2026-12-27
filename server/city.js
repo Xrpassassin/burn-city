@@ -101,7 +101,7 @@ function roomOf(key) {
         snapshot:()=>npcEconomy.snapshot(),
         completedDuty:receipt=>{const ok=npcEconomy.completedDuty(receipt);if(ok)room.npcEconomyDirty=true;return ok;}
       };
-      room.residents=makeResidents(()=>{room.dirty=true;},{officer:process.env.CITY_SHARED_RESIDENT_OFFICER==='1',social:process.env.CITY_SHARED_RESIDENT_SOCIAL==='1',routine:namedRelease.routine,routineStore,economy:room.npcEconomy,westCrossing:process.env.CITY_SHARED_RESIDENT_WEST_CROSSING==='1'&&!!room.vehicles,leaseRows:at=>room.vehicles?.snapshot(at)||[]});
+      room.residents=makeResidents(()=>{room.dirty=true;},{officer:process.env.CITY_SHARED_RESIDENT_OFFICER==='1',social:process.env.CITY_SHARED_RESIDENT_SOCIAL==='1',routine:namedRelease.routine,routineStore,economy:room.npcEconomy,westCrossing:process.env.CITY_SHARED_RESIDENT_WEST_CROSSING==='1'&&!!room.vehicles,martVisit:process.env.CITY_SHARED_RESIDENT_MART_VISIT==='1'&&!!room.vehicles&&!!room.npcEconomy,leaseRows:at=>room.vehicles?.snapshot(at)||[]});
     }
     // Base street presence is independent of Wanted; only the existing explicit
     // interaction preview still needs a citywide Wanted authority.

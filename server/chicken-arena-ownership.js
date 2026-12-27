@@ -79,6 +79,10 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim,
     const birdColumns=new Set(db.prepare('PRAGMA table_info(roost_birds)').all().map(x=>x.name));
     if(!birdColumns.has('name'))db.exec("ALTER TABLE roost_birds ADD COLUMN name TEXT NOT NULL DEFAULT 'Deckhand'");
     if(!birdColumns.has('wardrobe_revision'))db.exec('ALTER TABLE roost_birds ADD COLUMN wardrobe_revision INTEGER NOT NULL DEFAULT 0');
+    // Per-bird character look + laser (t649u). Defaults keep every existing row looking as before.
+    for(const [column,ddl] of [['look_alignment','INTEGER NOT NULL DEFAULT 0'],['look_temperament','INTEGER NOT NULL DEFAULT 0'],['look_fear','INTEGER NOT NULL DEFAULT 0'],['look_intensity','INTEGER NOT NULL DEFAULT 60'],['laser','INTEGER NOT NULL DEFAULT 0']]){
+      if(!birdColumns.has(column))db.exec('ALTER TABLE roost_birds ADD COLUMN '+column+' '+ddl);
+    }
     db.exec('CREATE UNIQUE INDEX IF NOT EXISTS roost_open_quote ON roost_orders(buyer) WHERE tx_hash IS NULL AND expired_at IS NULL');
     db.exec('DROP INDEX IF EXISTS roost_one_open_per_buyer');
     db.exec('CREATE UNIQUE INDEX IF NOT EXISTS roost_payload_uuid ON roost_orders(payload_uuid)');
@@ -212,10 +216,17 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim,
   // Wardrobe changes do not alter combat power, XP, race strength, or results.
   function setWardrobe(owner,id,patch,revision){
     const fields=['name','finish','face','neck'];
+    const lookFields={look_alignment:[-100,100],look_temperament:[-100,100],look_fear:[-100,100],look_intensity:[0,100]};
     if(!isValidClassicAddress(owner)||!ORDER.test(id)||!Number.isSafeInteger(revision)||revision<0||
        !patch||typeof patch!=='object'||Array.isArray(patch))return {status:'invalid'};
     const keys=Object.keys(patch);
-    if(!keys.length||keys.some(k=>!fields.includes(k)||typeof patch[k]!=='string'||patch[k].length>96))return {status:'invalid'};
+    const known=k=>fields.includes(k)||Object.hasOwn(lookFields,k)||k==='laser';
+    if(!keys.length||keys.some(k=>!known(k)))return {status:'invalid'};
+    if(keys.some(k=>fields.includes(k)&&(typeof patch[k]!=='string'||patch[k].length>96)))return {status:'invalid'};
+    for(const [k,[lo,hi]] of Object.entries(lookFields)){
+      if(Object.hasOwn(patch,k)&&(!Number.isInteger(patch[k])||patch[k]<lo||patch[k]>hi))return {status:'invalid'};
+    }
+    if(Object.hasOwn(patch,'laser')&&![0,1,true,false].includes(patch.laser))return {status:'invalid'};
     if((Object.hasOwn(patch,'finish')&&!Object.hasOwn(ROOST_FINISHES,patch.finish))||
        (Object.hasOwn(patch,'face')&&!Object.hasOwn(ROOST_ACCESSORIES.face,patch.face))||
        (Object.hasOwn(patch,'neck')&&!Object.hasOwn(ROOST_ACCESSORIES.neck,patch.neck)))return {status:'invalid'};
@@ -225,9 +236,13 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim,
       if(row.wardrobe_revision!==revision)return {status:'stale',revision:row.wardrobe_revision};
       if(patch.finish==='midnight'&&row.sku!=='deluxe')return {status:'locked'};
       const name=Object.hasOwn(patch,'name')?roostCompanionName(patch.name):row.name;
-      const fields=[name,patch.finish??row.finish,patch.face??row.face,patch.neck??row.neck];
-      if(fields.every((item,i)=>item===[row.name,row.finish,row.face,row.neck][i]))return {status:'saved',bird:row};
-      const changed=db.prepare('UPDATE roost_birds SET name=?,finish=?,face=?,neck=?,wardrobe_revision=wardrobe_revision+1 WHERE owner=? AND id=? AND wardrobe_revision=?')
+      const laser=Object.hasOwn(patch,'laser')?(patch.laser===true||patch.laser===1?1:0):(row.laser?1:0);
+      const fields=[name,patch.finish??row.finish,patch.face??row.face,patch.neck??row.neck,
+        patch.look_alignment??row.look_alignment??0,patch.look_temperament??row.look_temperament??0,
+        patch.look_fear??row.look_fear??0,patch.look_intensity??row.look_intensity??60,laser];
+      const before=[row.name,row.finish,row.face,row.neck,row.look_alignment??0,row.look_temperament??0,row.look_fear??0,row.look_intensity??60,row.laser?1:0];
+      if(fields.every((item,i)=>item===before[i]))return {status:'saved',bird:row};
+      const changed=db.prepare('UPDATE roost_birds SET name=?,finish=?,face=?,neck=?,look_alignment=?,look_temperament=?,look_fear=?,look_intensity=?,laser=?,wardrobe_revision=wardrobe_revision+1 WHERE owner=? AND id=? AND wardrobe_revision=?')
         .run(...fields,owner,id,revision);
       if(changed.changes!==1)return {status:'stale'};
       return {status:'saved',bird:birdFor.get(owner,id)};

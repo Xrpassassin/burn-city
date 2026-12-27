@@ -87,7 +87,19 @@ export const SHIPS = Object.freeze(Object.fromEntries([
   ['talon', 'Talon Fighter', 1200, { hull: 150, cargo: 16, speed: 1.08, mounts:2, cls: 'Fighter' }],
   ['prospector', 'Prospector Hauler', 1800, { hull: 145, cargo: 48, speed: .92, mounts:1, cls: 'Gunship' }],
   ['raptor', 'Raptor Interceptor', 2600, { hull: 180, cargo: 24, speed: 1.14, mounts:3, cls: 'Interceptor' }],
+  // Dec 26 2026 terminal shipyards: the hangar's tier-III hulls (pilot-market.mjs Striker 2,150 needs Talon, Zenith 3,300
+  // needs Warden; same prices + prerequisites). The Warden is sold here too so the Zenith's ladder exists at the terminals.
+  ['warden', 'Warden Gunship', 2400, { hull: 260, cargo: 24, speed: .95, mounts:3, cls: 'Gunship' }],
+  ['striker', 'Striker Heavy Fighter', 2150, { hull: 215, cargo: 20, speed: 1.1, mounts:3, cls: 'Fighter', requires: 'talon' }],
+  ['zenith', 'Zenith Battlecruiser', 3300, { hull: 330, cargo: 40, speed: .9, mounts:3, cls: 'Gunship', requires: 'warden' }],
 ].map(([id, name, price, s]) => [id, Object.freeze({ id, name, price, ...s })])));
+// kill switch (server env SPACE_GOF_T3=0, or ?gofships=0 for a local client): the three Dec 26 hulls leave the terminal
+// shipyards. Hulls already bought stay owned and flyable (validShip keeps every SHIPS id).
+export const T3_HULLS = Object.freeze(['warden', 'striker', 'zenith']);
+export const t3On = () => { try { if (globalThis.process?.env?.SPACE_GOF_T3 === '0') return false; return new URLSearchParams(globalThis.location?.search || '').get('gofships') !== '0'; } catch { return true; } };
+export const forSale = () => Object.values(SHIPS).filter(x => t3On() || !T3_HULLS.includes(x.id));
+// Tier-III hulls need their line's previous hull owned first (same rule as pilot-market hullUnlocked).
+export const shipUnlocked = (s, id) => { const sh = SHIPS[id]; return !!sh && (!sh.requires || !!s?.ships?.[sh.requires]); };
 export const SLOTS = Object.freeze(['weapon', 'shield', 'engine', 'cargo']);
 export const EQUIP = Object.freeze({
   weapon: Object.freeze({ name: 'Weapon', cost: Object.freeze([0, 0, 450, 1100]), mk: Object.freeze([0, 1, 1.25, 1.55]), frontier: Object.freeze([null, 'gun-basic', 'gun-ion', 'gun-lance']) }),
@@ -347,6 +359,8 @@ export function buyShip(state,id,{move=[],from,quote,expected}={}) {
   const s=copy(state),st=STATIONS[s.docked];
   if(!st?.shipyard)return fail('no_shipyard');
   if(!validShip(id))return fail('bad_ship');
+  if(!s.ships[id]&&!forSale().some(x=>x.id===id))return fail('bad_ship');
+  if(!s.ships[id]&&!shipUnlocked(s,id))return fail('locked_hull');
   if(!Array.isArray(move)||move.length>SLOTS.length||new Set(move).size!==move.length||move.some(x=>!SLOTS.includes(x)))return fail('bad_transfer');
   if((move.length||from!==undefined)&&from!==s.ship)return fail('loadout_changed');
   const owned=!!s.ships[id],old=s.ship,source=hullEq(s,old),target=hullEq(s,id);
@@ -464,7 +478,8 @@ export function view(s, now, shockFn = null) {
     factions: Object.values(FACTIONS).map(F => ({ ...F, rep: repOf(s, F.id), rank: rankOf(repOf(s, F.id)), member: s.faction === F.id, join: joinOpen(s, F.id) })), missions: s.missions.map(m => ({ ...m, ready: missionReady(s, m, now) })), done: s.done,
     day: { ...s.day, caps: { earned: CAPS.earnedPerDay, missions: CAPS.missionsPerDay, ore: CAPS.orePerDay } },
     market: s.docked ? market(s.docked, t, s, shockFn) : null, hostile: Object.fromEntries(Object.entries(s.hostile || {}).filter(([, v]) => v > now)), board: s.docked ? board(s.docked, boardEpoch(t), s.faction).map(m => ({ ...m, open: missionOpen(s, m), taken: s.missions.some(x => x.id === m.id), pay: missionPay(s, m) })) : null,
-    shipyard: s.docked && STATIONS[s.docked].shipyard ? Object.values(SHIPS).map(x => ({ id: x.id, name: x.name, price: shipPrice(x.id, s, s.docked), owned: !!s.ships[x.id], cargo: x.cargo, hull: x.hull, cls: x.cls })) : null,
+    shipyard: s.docked && STATIONS[s.docked].shipyard ? forSale().concat(Object.values(SHIPS).filter(x => s.ships[x.id] && !forSale().includes(x))).map(x => ({ id: x.id, name: x.name, price: shipPrice(x.id, s, s.docked), owned: !!s.ships[x.id], cargo: x.cargo, hull: x.hull, cls: x.cls, mounts: x.mounts,
+      ...(x.requires && { requires: x.requires, requiresName: SHIPS[x.requires].name, locked: !s.ships[x.id] && !shipUnlocked(s, x.id) }) })) : null,
     activeWeapon:activeWeaponLevel(s),
     hangar:s.docked?Object.keys(s.ships).filter(validShip).map(id=>{
       const eq=hullEq(s,id),guns=weaponBays(s,id,eq),fit={...s,ship:id,eq};

@@ -43,6 +43,9 @@ export const ITEMS = makeCatalog([
   ['talon', 'Talon Fighter', 'Hulls', 620, { hull: 150, cargoLimit: 24, wingSlots: 3 }],
   ['mender', 'Mender Support', 'Hulls', 980, { hull: 170, cargoLimit: 30, wingSlots: 4 }],
   ['warden', 'Warden Gunship', 'Hulls', 1450, { hull: 260, cargoLimit: 36, wingSlots: 3 }],
+  // Dec 26 2026 hangar pass: tier-III hulls at the top of the fighter and gunship lines (Quaternius Striker / Zenith, CC0)
+  ['striker', 'Striker Heavy Fighter', 'Hulls', 2150, { hull: 215, cargoLimit: 30, wingSlots: 3, requires: 'talon' }],
+  ['zenith', 'Zenith Battlecruiser', 'Hulls', 3300, { hull: 330, cargoLimit: 64, wingSlots: 5, requires: 'warden' }],
 ]);
 const station = (id, name, region, description, local, gear) => Object.freeze({
   id, name, region, description, local: Object.freeze(local), gear: Object.freeze(gear),
@@ -50,13 +53,13 @@ const station = (id, name, region, description, local, gear) => Object.freeze({
 export const STATIONS = Object.freeze({
   cinder: station('cinder', 'Cinder Gate', 'Near Orbit', 'A well-supplied port close to home. Good prices on food and structural parts.',
     { food: 70, alloys: 81, iron: 125, cobalt: 120, ice: 98, titanium: 120, iridium: 125, 'intact-core': 115, circuits: 108 },
-    ['laser-basic', 'laser-pulse', 'shield-basic', 'shield-vector', 'boost-basic', 'boost-ion', 'gun-basic', 'gun-ion', 'gun-plasma', 'cb1', 'prospector', 'talon', 'mender']),
+    ['laser-basic', 'laser-pulse', 'shield-basic', 'shield-vector', 'boost-basic', 'boost-ion', 'gun-basic', 'gun-ion', 'gun-plasma', 'cb1', 'prospector', 'talon', 'mender', 'striker', 'zenith']),
   helios: station('helios', 'Helios Refinery', 'Foundry Belt', 'Ore is plentiful here. The refinery crew pays a premium for food, fuel and medical supplies.',
     { iron: 62, cobalt: 65, titanium: 70, silica: 72, alloys: 68, food: 144, meds: 136, fuel: 132, fabric: 127, 'intact-core': 143 },
-    ['laser-basic', 'laser-pulse', 'laser-deep', 'shield-basic', 'boost-basic', 'gun-basic', 'gun-acid', 'cb1', 'prospector', 'warden']),
+    ['laser-basic', 'laser-pulse', 'laser-deep', 'shield-basic', 'boost-basic', 'gun-basic', 'gun-acid', 'cb1', 'prospector', 'warden', 'striker', 'zenith']),
   veil: station('veil', 'Veil Outpost', 'Outer Reach', 'A remote patrol base that exports rare ore and avionics, and pays extra for supplies.',
     { iridium: 65, circuits: 65, ice: 75, food: 148, meds: 145, fuel: 133, fabric: 132, alloys: 129, 'intact-core': 106 },
-    ['laser-basic', 'shield-basic', 'shield-vector', 'shield-bastion', 'boost-ion', 'boost-fusion', 'gun-basic', 'gun-ion', 'gun-lance', 'gun-plasma', 'gun-acid', 'gun-beam', 'cb1', 'raptor', 'vanguard', 'talon', 'mender', 'warden']),
+    ['laser-basic', 'shield-basic', 'shield-vector', 'shield-bastion', 'boost-ion', 'boost-fusion', 'gun-basic', 'gun-ion', 'gun-lance', 'gun-plasma', 'gun-acid', 'gun-beam', 'cb1', 'raptor', 'vanguard', 'talon', 'mender', 'warden', 'striker', 'zenith']),
 });
 
 const cap = 9_999_999;
@@ -142,6 +145,7 @@ export function tradeAtStation(state, stationId, itemId, side, quantity = 1) {
     if (state.credits < total) return failure(state, 'Not enough credits.');
     if (!item.volume) {
       if (state.inventory[itemId]) return failure(state, 'You already own this equipment or hull.');
+      if (!hullUnlocked(state, itemId)) return failure(state, `Own the ${ITEMS[item.requires].name} first: the ${item.name} is the next step on its line.`);
       return { ok: true, total, state: { ...state, credits: state.credits - total, inventory: { ...state.inventory, [itemId]: 1 } } };
     }
     const load = addCargo(state, itemId, quantity);
@@ -156,6 +160,8 @@ export function tradeAtStation(state, stationId, itemId, side, quantity = 1) {
   return { ok: true, total, state: { ...state, credits: state.credits + total, [key]: next } };
 }
 
+// Upgrade path (Dec 26 2026): a tier-III hull (`requires`) is sold only to pilots who own the hull before it on its line.
+export const hullUnlocked = (state, id) => { const it = lookup(ITEMS, id); return !it?.requires || state?.inventory?.[it.requires] === 1; };
 export function fitItem(state, itemId) {
   const item = lookup(ITEMS, itemId);
   if (!item || state.inventory[itemId] !== 1) return failure(state, 'You must own that hull or equipment.');

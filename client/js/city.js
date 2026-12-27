@@ -1,4 +1,7 @@
 import './raccoon-companion.mjs';
+import './chicken-companion.mjs';
+import { chickenWire } from './chicken-companion.mjs';
+import { peerChickenFlock } from './chicken-companion-core.mjs';
 import { companionWire } from './raccoon-companion.mjs';
 import { peerCompanionOn } from './raccoon-companion-core.mjs';
 import { makeCityWanted } from './city-wanted.mjs';
@@ -7,7 +10,7 @@ import {sharedHelpPresentation} from './shared-help-presentation.mjs';
 import { sharedTrafficReceipt } from './city-shared-traffic-core.mjs';
 import { civicPrecinctChannel } from './civic-precinct-channel.mjs';
 import {readPublicEconomy} from './city-npc-economy-core.mjs';
-import { makeCurbClaimBudget } from './city-curb-confirm.mjs';
+import { makeCurbClaimBudget,curbDriveHeartbeatReady } from './city-curb-confirm.mjs';
 import { enabledPlanet, universeRoutes } from './planet-entry-policy.mjs';
 import { chainCity } from './chain-city.mjs';
 // Burn City: interactive city layer.
@@ -189,8 +192,8 @@ function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)re
   ws.onopen=()=>{retry=0;panel.classList.add('on')};
   ws.onmessage=onMsg=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}
     if(residentSocket===ws&&!document.hidden&&!window.__estatesCityPresencePaused&&(m?.t==='w'||m?.t==='civic'))civicPrecinctChannel.accept(residentSocket,m,navigator.onLine!==false);
-    if(m.t==='w'){publishResident(m,true);myId=m.id;if(residentSocket===ws)window.__cityCurbCars={enabled:m.curbVehicles===true,self:myId,rows:Array.isArray(m.cv)?m.cv:[],seatReady:navigator.onLine!==false&&Array.isArray(m.cv),seatAwaitWelcome:navigator.onLine===false};if(m.curbVehicles)dispatchEvent(new Event('bc-curb-vehicles'));cityWanted.welcome(m.wantedPreview,m.wantedCitywide,m.fightLayout);if(m.room)window.__cityRoom=m.room;canChat=m.canChat;window.__myName=m.name||'';window.__jetOK=!!m.jet;if(m.name){window.__myColor=colOf(m.name);dispatchEvent(new CustomEvent('bc-mycolor',{detail:window.__myColor}))}log.replaceChildren();(m.msgs||[]).forEach(x=>addMsg({...x},false));renderFoot();log.scrollTop=log.scrollHeight}
-    else if(m.t==='s'){publishResident(m);if(residentSocket===ws&&residentWelcomed&&window.__cityCurbCars?.enabled&&navigator.onLine!==false)window.__cityCurbCars={...window.__cityCurbCars,rows:Array.isArray(m.cv)?m.cv:[],seatReady:window.__cityCurbCars.seatAwaitWelcome!==true&&Array.isArray(m.cv)};if(m.room)window.__cityRoom=m.room;online=m.n;badge();const ids=new Set();for(const [id,name,guest,x,y,z,r,b,k,md,j,fs,fl,bt,pm,sh] of m.p){ids.add(id);upsert(id,name,guest,x,y,z,r);const q=peers.get(id);if(q){q.cv=Array.isArray(m.cv)&&m.cv.some(v=>v[1]===id);q.sh=Array.isArray(sh)&&(sh.length===6||sh.length===7)?sh:null;   /* Space Fleet: ship state [x,y,z,yaw,pitch,pad(,hull)] (space-fleet.mjs draws it) */q.em=m.emotes?.[id]||null;q.rc=peerCompanionOn(m.rc,id);q.pm=modelFromWire(pm);q.b=b;q.bt=bt||'skiff';q.k=k;q.md=md||(b?'b':'f');q.j=j;q.fs=fs||0;setFlair(q,fl)}}for(const id of [...peers.keys()])if(!ids.has(id))drop(id);applyWantedSnapshot(m)}
+    if(m.t==='w'){publishResident(m,true);myId=m.id;if(residentSocket===ws)window.__cityCurbCars={enabled:m.curbVehicles===true,self:myId,rows:Array.isArray(m.cv)?m.cv:[],receivedAt:performance.now(),seatReady:navigator.onLine!==false&&Array.isArray(m.cv),seatAwaitWelcome:navigator.onLine===false};if(m.curbVehicles)dispatchEvent(new Event('bc-curb-vehicles'));cityWanted.welcome(m.wantedPreview,m.wantedCitywide,m.fightLayout);if(m.room)window.__cityRoom=m.room;canChat=m.canChat;window.__myName=m.name||'';window.__jetOK=!!m.jet;if(m.name){window.__myColor=colOf(m.name);dispatchEvent(new CustomEvent('bc-mycolor',{detail:window.__myColor}))}log.replaceChildren();(m.msgs||[]).forEach(x=>addMsg({...x},false));renderFoot();log.scrollTop=log.scrollHeight}
+    else if(m.t==='s'){publishResident(m);if(residentSocket===ws&&residentWelcomed&&window.__cityCurbCars?.enabled&&navigator.onLine!==false)window.__cityCurbCars={...window.__cityCurbCars,rows:Array.isArray(m.cv)?m.cv:[],receivedAt:performance.now(),seatReady:window.__cityCurbCars.seatAwaitWelcome!==true&&Array.isArray(m.cv)};if(m.room)window.__cityRoom=m.room;online=m.n;badge();const ids=new Set();for(const [id,name,guest,x,y,z,r,b,k,md,j,fs,fl,bt,pm,sh] of m.p){ids.add(id);upsert(id,name,guest,x,y,z,r);const q=peers.get(id);if(q){q.cv=Array.isArray(m.cv)&&m.cv.some(v=>v[1]===id);q.sh=Array.isArray(sh)&&(sh.length===6||sh.length===7)?sh:null;   /* Space Fleet: ship state [x,y,z,yaw,pitch,pad(,hull)] (space-fleet.mjs draws it) */q.em=m.emotes?.[id]||null;q.rc=peerCompanionOn(m.rc,id);q.cc=peerChickenFlock(m.cc,id);q.pm=modelFromWire(pm);q.b=b;q.bt=bt||'skiff';q.k=k;q.md=md||(b?'b':'f');q.j=j;q.fs=fs||0;setFlair(q,fl)}}for(const id of [...peers.keys()])if(!ids.has(id))drop(id);applyWantedSnapshot(m)}
     else if(m.t==='aion-economy'){
       if(residentSocket===ws&&residentWelcomed&&cityRoom==='xrpl'&&m.room==='xrpl'&&!document.hidden&&navigator.onLine!==false&&window.__cityAionEconomy){
         const economy=readPublicEconomy(m.aionEconomy);
@@ -236,11 +239,26 @@ addEventListener('pagehide',()=>{civicPrecinctChannel.suspend(ws);clearAionEcono
 const _v=new THREE.Vector3(),_d=new THREE.Vector3();
 function myPos(){const c=W(),m=c.getMode();if(m==='explore')return [c.P.pos.x,c.P.pos.y,c.P.pos.z];if(m==='fly'){const d=c.drone&&c.drone();const q=d&&d.visible?d.position:c.C.position;return [q.x,q.y-2.4,q.z]}return [c.C.position.x,Math.max(0,c.C.position.y-2.4),c.C.position.z]}
 window.__cityWanted=cityWanted;
-function sendPos(now,urgent=false){const loaners=window.__traffic?.loaners,cv=loaners?.publicDrive;if(cityWanted.active&&!cityWanted.citywide||!ws||ws.readyState!==1||(!urgent&&(now-lastSend<250||(loaners?.pendingClaimQueued&&!curbClaimBudget.allows(3,performance.now())))))return false;const hold=window.__citySpace?.isInfamousIntercept?.()?cityWanted.streetPose:null,sh=hold?null:window.__fleetShip?.()||null,p=(hold?[hold.x,hold.y,hold.z]:sh?sh.slice(0,3):loaners?.pendingOrigin??myPos()).map(v=>Math.round(v*10)/10),c=W();c.C.getWorldDirection(_d);const em=window.__moonwalk?.active&&c.getMode()==='explore'?'moonwalk':'',r=em?c.avatar.rotation.y:Math.round(Math.atan2(_d.x,_d.z)*100)/100,bt=window.__boat&&window.__boat.active?1:0,boatId=(bt&&window.__boat.cur?.id)||(window.__boat?.getSelectedBoat?.().id)||'skiff',sk=localStorage.bcDroneSkin==='drone_burncoin'?1:0,md=hold?'w':sh?'f':bt?'b':c.getMode()==='explore'?'w':'f',jt=!hold&&window.__jetThrust?1:0,pm=modelToWire(getPlayerModel()),k=p.join()+r+bt+boatId+sk+md+jt+pm+em+companionWire()+(sh?sh.join():'')+(cv?cv.join():'');
+function sendPos(now,urgent=false){const loaners=window.__traffic?.loaners,cv=loaners?.publicDrive;if(cityWanted.active&&!cityWanted.citywide||!ws||ws.readyState!==1||(!urgent&&(now-lastSend<250||(loaners?.pendingClaimQueued&&!curbClaimBudget.allows(3,performance.now())))))return false;const hold=window.__citySpace?.isInfamousIntercept?.()?cityWanted.streetPose:null,sh=hold?null:window.__fleetShip?.()||null,p=(hold?[hold.x,hold.y,hold.z]:sh?sh.slice(0,3):loaners?.pendingOrigin??myPos()).map(v=>Math.round(v*10)/10),c=W();c.C.getWorldDirection(_d);const em=window.__moonwalk?.active&&c.getMode()==='explore'?'moonwalk':'',r=em?c.avatar.rotation.y:Math.round(Math.atan2(_d.x,_d.z)*100)/100,bt=window.__boat&&window.__boat.active?1:0,boatId=(bt&&window.__boat.cur?.id)||(window.__boat?.getSelectedBoat?.().id)||'skiff',sk=localStorage.bcDroneSkin==='drone_burncoin'?1:0,md=hold?'w':sh?'f':bt?'b':c.getMode()==='explore'?'w':'f',jt=!hold&&window.__jetThrust?1:0,pm=modelToWire(getPlayerModel()),k=p.join()+r+bt+boatId+sk+md+jt+pm+em+companionWire()+chickenWire()+(sh?sh.join():'')+(cv?cv.join():'');
   // Keep the existing presence heartbeat comfortably inside Wanted’s 6.5s idle limit.
   const pursuing=cityWanted.active&&cityWanted.citywide,layoutV=cityWanted.citywide&&Number.isInteger(cityWanted.layoutV)?cityWanted.layoutV:undefined;
-  if(!urgent&&k===lastPos&&now-lastSend<(pursuing||cv||window.__traffic?.loaners?.acceptsPublic()?1000:5000))return false;lastPos=k;lastSend=now;return sendCityPacket({t:'p',x:p[0],y:p[1],z:p[2],r,b:bt,bt:boatId,k:sk,md,j:jt,pm,...(em?{em}:{}),...(sh?{sh}:{}),...(cv?{cv}:{}),...(layoutV!=null?{layoutV}:{}),...(companionWire()?{rc:1}:{})})}
+  if(!urgent&&k===lastPos&&now-lastSend<(pursuing||cv||window.__traffic?.loaners?.acceptsPublic()?1000:5000))return false;lastPos=k;lastSend=now;return sendCityPacket({t:'p',x:p[0],y:p[1],z:p[2],r,b:bt,bt:boatId,k:sk,md,j:jt,pm,...(em?{em}:{}),...(sh?{sh}:{}),...(cv?{cv}:{}),...(layoutV!=null?{layoutV}:{}),...(companionWire()?{rc:1}:{}),...(chickenWire()?{cc:1}:{})})}
 
+// The same truthful position sender also runs from a bounded wall-clock
+// check while the actual foreground public lease is still valid. No extra
+// packet when normal rendering is keeping the existing pose cadence.
+function curbDriveHeartbeat(){
+ const loaners=window.__traffic?.loaners,id=loaners?.publicHeartbeatId;
+ if(!id||document.hidden||navigator.onLine===false||ws?.readyState!==1)return;
+ const now=performance.now(),c=W();
+ if(curbDriveHeartbeatReady({
+   visible:!document.hidden&&document.visibilityState==='visible',online:navigator.onLine,
+   socketReady:ws?.readyState===1,accessible:!!c&&c.getMode()==='explore'&&!window.__estatesCityPresencePaused&&!window.__jetThrust&&!window.__fleetShip?.(),
+   wanted:cityWanted.citywide&&cityWanted.curbClaimReady,room:window.__cityRoom,
+   snapshot:window.__cityCurbCars,self:myId,id,pose:loaners?.publicDrive,
+   lastSend,budget:curbClaimBudget.allows(1,now)
+ },now))sendPos(now);
+}
 let fr=0,lastLoop=0,lastCivicPoll=0;function loop(now){requestAnimationFrame(loop);
   if(civicRequested&&now>=lastCivicPoll){lastCivicPoll=now+1000;civicPrecinctChannel.poll();}
   const c=W();const ldt=lastLoop?Math.min(.25,Math.max(0,(now-lastLoop)/1000)):1/60;lastLoop=now;if(!c||!peers.size&&!ws){return}fr++;sendPos(now);cityWanted.update(now);if(!peers.size){if(IB)for(const k in IB)IB[k].count=0;return}drawInst(now/1000);
@@ -255,7 +273,7 @@ let fr=0,lastLoop=0,lastCivicPoll=0;function loop(now){requestAnimationFrame(loo
     if(!vis){if(p.tag.style.display!=='none')p.tag.style.display='none';continue}if(p.tag.style.display)p.tag.style.display='';
     p.tag.style.transform=`translate3d(${((_v.x+1)/2*w).toFixed(1)}px,${((1-_v.y)/2*h).toFixed(1)}px,0) translate(-50%,-100%) scale(${Math.max(.75,Math.min(1,160/dist)).toFixed(2)})`}}
 if(/[?&]debug=1/.test(location.search))window.__cityChat={bubble,upsert,peers,me:()=>myId};
-(function boot(){if(!window.__ready||!W())return setTimeout(boot,500);setTimeout(()=>{connect();pingCityVisit({server:SRV,token:token()});requestAnimationFrame(loop)},MOB?1500:400)})();
+(function boot(){if(!window.__ready||!W())return setTimeout(boot,500);setTimeout(()=>{connect();pingCityVisit({server:SRV,token:token()});requestAnimationFrame(loop);if(window.__cityScene==='xrpl')setInterval(curbDriveHeartbeat,500)},MOB?1500:400)})();
 window.__cityNet={peers,get ws(){return ws},open:setOpen,setPaused(paused){
   window.__estatesCityPresencePaused=Boolean(paused);
   if(paused){civicPrecinctChannel.suspend(ws);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();if(ws){ws.onopen=null;ws.onclose=null;ws.onmessage=null;ws.close();ws=null;}online=0;badge();for(const id of [...peers.keys()])drop(id);if(IB)for(const k in IB)IB[k].count=0;}

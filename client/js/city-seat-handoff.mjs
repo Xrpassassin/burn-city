@@ -65,11 +65,14 @@ export function sharedSeatReceipt(row,bay,self){
 }
 // A slow renderer may have already shown the open-door exit beat when
 // the next authoritative snapshot removes its expired cinematic receipt.
+// The open-door exit is visible before the mandatory catch-up beat. Judge
+// actual exit progress rather than that timing landmark: a naturally rendered
+// early step-out is just as eligible.
 // Finish that already-seen action once, door closed, only while the exact
 // bay/driver remains leased and vacant. Never restart or extend the receipt.
 const SHARED_SEAT_FINISH_GRACE_MS=4000;
 function finishSharedSeat(previous,lease,now){
- if(!previous||previous.expired||previous.settling||previous.time<HANDOFF_BEAT||previous.time>=SEAT_HANDOFF_SECONDS||
+ if(!previous||previous.expired||previous.settling||citySeatPose(previous.time).exit<.75||previous.time>=SEAT_HANDOFF_SECONDS||
     !Number.isFinite(previous.arrived)||now<previous.arrived||now-previous.arrived>SHARED_SEAT_MS+SHARED_SEAT_FINISH_GRACE_MS||
     lease?.[0]!==previous.id||lease[1]!==previous.driver||lease[5]!==1||
     (lease[6]&&lease[6][0]!==previous.at))return null;

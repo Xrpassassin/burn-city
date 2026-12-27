@@ -9,6 +9,7 @@ import { addCinderMarket, cinderMarketAvailable } from './npc-cinder-enterprise.
 
 const Q = new URLSearchParams(location.search);
 let creditsPreview;
+const VOICE_ENABLED=Q.get('npcvoice')!=='0';
 const OFF = Q.get('npcchat') === '0', EVENTS_OFF = Q.get('npcevents') === '0';
 const TEXT_MAX = 280, HISTORY_MAX = 6;
 // Ordinary conversation is passive-only. Keep the prompt/picker and opener in
@@ -20,6 +21,21 @@ let sharedPaused=false, sharedPauseStatus; const interruptedDrafts=new Map();
 let confrontation, confrontationButton, confrontationStatus, confrontationBackOff, warned=false;
 let civicView=null,supportBox,supportButton,supportStatus,supportKey='',supportPending=null,supportResult=null;
 const state = { open: false, npc: null, sent: 0, lastReply: null, lastAi: null };
+let voicePlayback=null,voiceInit=null,voiceEpoch=0;
+function stopNpcVoice(){if(!VOICE_ENABLED)return;voiceEpoch++;voicePlayback?.cancel();}
+// The current rendered subtitle and exact conversation object are the authority.
+// No replayed history, stale reply, active INFAMOUS, or hidden actor can speak.
+function voiceVisible(npc){return window.__cityScene==='xrpl'&&!document.hidden&&document.hasFocus()&&!document.querySelector('#bcGameMenu.on,#bcGameMenu.vis')&&state.open&&current===npc&&!sharedPaused&&!npc.agent?.hidden&&conversationAvailable()&&sharedResidentChatAvailable(npc.id,npc.agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled);}
+async function speakNpcReply(npc,reply){
+ if(!VOICE_ENABLED||!voiceVisible(npc)||window.__city?.soundOn?.()!==true)return;
+ const epoch=++voiceEpoch;
+ try{
+  voiceInit??=Promise.all([import('./npc-voice-playback.mjs'),import('./npc-voice-reviewed.mjs')]).then(([m,pack])=>m.createNpcVoicePlayback({rows:pack.REVIEWED_NPC_VOICE_ROWS,city:()=>window.__city,visible:()=>state.open&&!sharedPaused&&conversationAvailable()}));
+  voicePlayback=await voiceInit;
+  if(epoch===voiceEpoch&&voiceVisible(npc)&&window.__city?.soundOn?.()===true)await voicePlayback?.speak(npc.id,reply,()=>voiceVisible(npc));
+ }catch{/* Existing subtitle is already rendered. Audio must never block chat. */}
+}
+
 
 // Visual attention follows the exact actor selected by the open dialog.
 export function activeNpcChatAgent() { return state.open && !sharedPaused ? current?.agent ?? null : null; }
@@ -231,6 +247,7 @@ function resetConfrontation(text='') {
 export function openNpcChat(npc) {
   if (!conversationAvailable() || !npc?.id || npc.agent?.sharedResidentState==='startled' || !sharedResidentChatAvailable(npc.id,npc.agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled)) return false;
   build();
+  stopNpcVoice();
   if(state.open&&sharedPaused&&current){
     const draft=sheet.querySelector('input').value;
     if(draft)interruptedDrafts.set(current.id,draft);
@@ -261,6 +278,7 @@ export function openNpcChat(npc) {
 }
 export function closeNpcChat({preserveDraft=false}={}) {
   if (!sheet || sheet.hidden) return;
+  stopNpcVoice();
   if(current&&(preserveDraft||sharedPaused)){
     const draft=sheet.querySelector('input').value;
     if(draft)interruptedDrafts.set(current.id,draft);
@@ -283,6 +301,7 @@ export function syncSharedNpcChat(agent,row) {
   const available=sharedResidentChatAvailable(current.id,agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled);
   const pause=!available;
   if(sharedPaused===pause){renderSupport();return;}
+  if(pause)stopNpcVoice();
   sharedPaused=pause;sheet.dataset.sharedPaused=String(pause);
   const input=sheet.querySelector('input');
   input.disabled=pause;sheet.querySelector('button[type=submit]').disabled=pause||busy;
@@ -304,6 +323,7 @@ function currentSharedChatReady(){
 }
 async function send(raw) {
   const text = String(raw || '').trim().slice(0, TEXT_MAX); if (!text || busy || !current || !currentSharedChatReady()) return;
+  stopNpcVoice();
   const npc = current, input = sheet.querySelector('input'), btn = sheet.querySelector('button[type=submit]');
   const h = histories.get(npc.id) || []; histories.set(npc.id, h);
   const history = h.slice(-HISTORY_MAX).map(m => ({ role: m.role, text: m.text }));
@@ -327,6 +347,8 @@ async function send(raw) {
   let ev = null;
   for (const f of window.__npcChatOnReply || []) { try { const t = f({ npc, data, text }); if (t) ev = t; } catch { /* optional module */ } }
   if (current?.id === npc.id) line('npc', reply, ev);
+  // Caption comes first; voice admission is asynchronous and never changes it.
+  if(VOICE_ENABLED&&current===npc)void speakNpcReply(npc,reply);
   h.push({ role: 'npc', text: reply, ...(ev ? { ev } : {}) }); state.lastReply = reply; state.lastAi = ai; state.lastEvent = ev; state.lastTone = data?.tone || null;
   if (npc.agent?.bub) {
     // A reply already delivered to the open sheet should not reappear as a
@@ -367,6 +389,17 @@ export function startNpcChat({ server = '', token } = {}) {
     };
   }
   window.__npcChatStarted = true; base = server || ''; if (token) tokenOf = token;
+  // Protect the lazy-import window too: mute or focus loss invalidates even a
+  // not-yet-created voice session. No voice initializer runs when the rollback flag is set.
+  if(VOICE_ENABLED){
+    const mute=()=>{if(window.__city?.soundOn?.()!==true)stopNpcVoice();};
+    const sound=document.getElementById('audio');if(sound)new MutationObserver(mute).observe(sound,{attributes:true,attributeFilter:['aria-pressed','data-sound-status']});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)stopNpcVoice();});
+    addEventListener('blur',stopNpcVoice);addEventListener('pagehide',stopNpcVoice);
+    // Settings emits this synchronously before its two animation frames. Stop
+    // now rather than letting a short cue play behind the opening menu.
+    addEventListener('bc:navigation-open',e=>{if(e.detail?.id==='settings')stopNpcVoice();});
+  }
   // app.js pointerup calls this before tower/sign picking; true = handled.
   window.__npcChatPick = e => { if (!conversationAvailable() || (state.open && e.target !== window.__city?.R?.domElement)) return false; const c = pickNpcAt(e.clientX, e.clientY, e.pointerType === 'touch'); return c ? openNpcChat(c) : false; };
   // Walking right up to someone offers "Talk to …" on the E / Tap-here prompt.

@@ -10,15 +10,16 @@ export const SHIP_MODELS_ON = (() => { try { return new URLSearchParams(location
 export const SHIP_DIR = new URL('../assets/space/ships/', import.meta.url);
 // wingmen fly their class; player hulls fly their own model (cb1 keeps the CB1 GLB from city-space.mjs)
 export const ALLY_MODEL = Object.freeze({ fighter: 'talon', interceptor: 'raptor', gunship: 'warden', support: 'mender' });
-export const HULL_MODEL = Object.freeze({ talon: 'talon', raptor: 'raptor', prospector: 'prospector', warden: 'warden', mender: 'mender', vanguard: 'vanguard' });
+export const HULL_MODEL = Object.freeze({ talon: 'talon', raptor: 'raptor', prospector: 'prospector', warden: 'warden', mender: 'mender', vanguard: 'vanguard',
+  striker: 'striker', zenith: 'zenith' });
 // one silhouette per enemy type, faction colour variant baked into the texture
 export const ENEMY_MODEL = Object.freeze({ 'cor-skiff': 'cor-skiff', 'cor-brute': 'cor-brute', 'rai-dart': 'rai-dart', 'rai-hex': 'rai-hex', 'syn-lancer': 'syn-lancer', 'syn-dread': 'syn-dread',
   // NPC races + convoys: ids in client/space/race-models.mjs (own GLB or a pack hull fallback)
   'vorr-stinger': 'vorr-stinger', 'vorr-reaver': 'vorr-reaver', 'lattice-drone': 'lattice-drone', 'lattice-sentinel': 'lattice-sentinel', 'lea-escort': 'lea-escort', 'cov-escort': 'cov-escort',
   'frt-star': 'frt-star', 'frt-bulk': 'frt-bulk', 'frt-felipe': 'frt-felipe', 'frt-old': 'frt-old', 'frt-flatbed': 'frt-flatbed', 'frt-rigger': 'frt-rigger' });
-export const MODEL_IDS = Object.freeze(['talon', 'raptor', 'prospector', 'warden', 'mender', 'vanguard', 'cor-skiff', 'cor-brute', 'rai-dart', 'rai-hex', 'syn-lancer', 'syn-dread']);
-// hangar thumbnails: one 896x128 sprite strip (hull-thumbs.webp), 128 px per cell in this order
-export const THUMB_ORDER = Object.freeze(['cb1', 'talon', 'raptor', 'prospector', 'warden', 'mender', 'vanguard']);
+export const MODEL_IDS = Object.freeze(['talon', 'raptor', 'prospector', 'warden', 'mender', 'vanguard', 'striker', 'zenith', 'cor-skiff', 'cor-brute', 'rai-dart', 'rai-hex', 'syn-lancer', 'syn-dread']);
+// fallback hangar thumbnails (?shipportraits=0): one 1152x128 strip (hull-thumbs.webp) captured from ship-portraits.mjs, 128 px per cell
+export const THUMB_ORDER = Object.freeze(['cb1', 'talon', 'raptor', 'prospector', 'warden', 'mender', 'vanguard', 'striker', 'zenith']);
 export const thumbStyle = id => { const i = THUMB_ORDER.indexOf(id); return i < 0 ? null : `background:url(${new URL('hull-thumbs.webp', SHIP_DIR).href}) ${(i * 100 / (THUMB_ORDER.length - 1)).toFixed(3)}% 0/${THUMB_ORDER.length * 100}% 100% no-repeat`; };
 export const shipFile = lo => lo ? 'ships-lo.glb' : 'ships.glb';
 

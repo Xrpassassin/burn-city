@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'client/js/npc-chat.mjs'
+      - 'client/js/npc-voice-*.mjs'
+      - 'client/assets/npc-voices/**'
+      - 'docs/npc-voice-kokoro-*'
+      - 'scripts/npc-voice-kokoro-native-browser.mjs'
       - 'client/js/citizens.mjs'
       - 'client/js/app.js'
       - 'scripts/npc-chat-browser-smoke.mjs'
@@ -17,6 +21,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Exact NPC voice pack, playback and asset receipt tests
+        run: npm run test:npc-voice
       - name: Install Chromium and browser harness
         timeout-minutes: 10
         run: |

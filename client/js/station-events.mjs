@@ -11,7 +11,8 @@ const TEST = Q.get('stationtest') === '1' || Q.get('debug') === '1';
 const KEY = 'bc_station_log';
 const SPACE_Y = 60000;   // SPACE_ORIGIN.y (space-roam-core.mjs); x/z are 0
 
-const CSS = `#bcStLogBtn{pointer-events:auto;position:relative;min-width:44px;min-height:40px;padding:0 10px;border-radius:10px;border:1px solid #ffd24a;background:#1c1606e6;color:#fff6d8;font:700 13px system-ui;cursor:pointer;touch-action:manipulation;white-space:nowrap}
+const CSS = `#bcStLogBtn .ic{width:20px;height:20px;display:inline-block;vertical-align:-5px}
+#bcStLogBtn{pointer-events:auto;position:relative;min-width:44px;min-height:44px;padding:0 10px;border-radius:10px;border:1px solid #ffd24a;background:#1c1606e6;color:#fff6d8;font:700 13px system-ui;cursor:pointer;touch-action:manipulation;white-space:nowrap}
 #bcStLogBtn b{position:absolute;right:-5px;top:-5px;min-width:16px;height:16px;border-radius:8px;background:#ffd24a;color:#1a0d00;font:800 10px/16px system-ui;text-align:center;padding:0 3px}
 #bcStLogBtn b:empty{display:none}
 #bcSpaceHud .bot #bcStLogBtn{min-height:44px;padding:0 10px;border-color:#ffd24a;background:#1c1606e6;color:#fff6d8;font:700 13px system-ui}
@@ -59,7 +60,7 @@ export function startStationEvents() {
 
   // ---- the log button (one element; moved between the space HUD row and the station's top-right row)
   const btn = document.createElement('button'); btn.type = 'button'; btn.id = 'bcStLogBtn'; btn.setAttribute('aria-label', 'Station Log');
-  btn.innerHTML = '📓<span class="lbl"> Log</span><b></b>'; btn.hidden = true;
+  btn.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h11a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M6 3v18M4 7h4M4 12h4M4 17h4M10 8h6M10 11.5h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span class="lbl"> Log</span><b></b>';   // inline SVG (the 📓 emoji drew an empty box on some phones) btn.hidden = true;
   for (const ev of ['pointerdown', 'pointerup', 'touchstart']) btn.addEventListener(ev, e => e.stopPropagation(), { passive: true });
   btn.addEventListener('click', e => { e.stopPropagation(); sheet.hidden ? openLog() : closeLog(); });
   const badge = btn.querySelector('b');

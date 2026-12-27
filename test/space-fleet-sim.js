@@ -30,7 +30,7 @@ const open = (url, ip) => { const w = new WS(url, { headers: { 'fly-client-ip': 
   ok(snap && row(snap, ids[0])[15][1] === 1300 && row(snap, ids[0])[15][5] === 5, 'positions and pad index are clamped');
   sp(conns[4], [220, 320, -610, .5, 0, 3, 2]); snap = await until(() => { const s = last(conns[5]); return s && row(s, ids[4])?.[15]?.length === 7 ? s : null; });
   ok(snap && row(snap, ids[4])[15][6] === 2, 'flown hull index rides the ship field (index 6)');
-  sp(conns[4], [220, 320, -610, .5, 0, 3, 40]); snap = await until(() => { const s = last(conns[5]); return s && row(s, ids[4])?.[15]?.[6] === 6 ? s : null; });
+  sp(conns[4], [220, 320, -610, .5, 0, 3, 40]); snap = await until(() => { const s = last(conns[5]); return s && row(s, ids[4])?.[15]?.[6] === 8 ? s : null; });   // FLEET_HULLS has 9 entries since Dec 26 2026 (striker, zenith)
   ok(!!snap, 'hull index clamped to the known hulls');
   sp(conns[4], [220, 320, -610, .5, 0, 3, 0]); snap = await until(() => { const s = last(conns[5]); return s && row(s, ids[4])?.[15]?.length === 6 ? s : null; });
   ok(!!snap, 'CB1 (hull 0) keeps the 6-field form');

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as G from './gof-core.mjs';
+import { ITEMS as ITEMS_PM } from './pilot-market.mjs';
 
 const T0 = Date.UTC(2026, 11, 7, 12), sec = T0 / 1000;
 let n = 0; const ok = (name, f) => { f(); n++; console.log('ok', name); };
@@ -57,7 +58,7 @@ ok('mining: only in the belt, cooldown, yield, hold and daily caps', () => {
   s.cargo = {}; s.day.ore = G.CAPS.orePerDay; assert.equal(G.mine(s, 1, t += 3000).reason, 'daily_cap');
 });
 ok('ships + equipment stats, prices and upgrades', () => {
-  assert.equal(Object.keys(G.SHIPS).length, 4);
+  assert.equal(Object.keys(G.SHIPS).length, 7);
   let s = G.migrate({ credits: 5000 }); s.docked = 'burn-station';
   const base = G.shipStats(s); assert.equal(base.cargo, 20);
   let r = G.buyShip(s, 'prospector'); assert.ok(r.ok); s = r.state; assert.equal(s.ship, 'prospector'); assert.equal(G.shipStats(s).cargo, 48);
@@ -67,6 +68,32 @@ ok('ships + equipment stats, prices and upgrades', () => {
   assert.equal(G.buyShip({ ...s, docked: 'ashfall-rig' }, 'raptor').reason, 'no_shipyard');
   assert.equal(G.buyShip(s, 'cb1').swapped, true);
   for (const k of G.SLOTS) assert.equal(G.EQUIP[k].cost.length, 4);
+});
+ok('terminal shipyards sell the tier-III hulls with the hangar prerequisites + prices', () => {
+  const PM = ITEMS_PM;
+  assert.equal(G.SHIPS.striker.price, PM.striker.price); assert.equal(G.SHIPS.zenith.price, PM.zenith.price);
+  assert.equal(G.SHIPS.striker.requires, PM.striker.requires); assert.equal(G.SHIPS.zenith.requires, PM.zenith.requires);
+  for (const id of Object.keys(G.SHIPS)) assert.ok(PM[id]?.group === 'Hulls', id + ' is a frontier hull too');
+  for (const st of ['burn-station', 'redline']) {
+    let s = G.migrate({ credits: 20000 }); s.docked = st;
+    const yard = G.view(s, T0).shipyard, ids = yard.map(x => x.id);
+    for (const id of ['striker', 'zenith', 'warden']) assert.ok(ids.includes(id), st + ' sells ' + id);
+    assert.equal(yard.find(x => x.id === 'striker').locked, true); assert.equal(yard.find(x => x.id === 'striker').requiresName, 'Talon Fighter');
+    assert.equal(G.buyShip(s, 'striker').reason, 'locked_hull'); assert.equal(G.buyShip(s, 'zenith').reason, 'locked_hull');
+    let r = G.buyShip(s, 'talon'); assert.ok(r.ok); s = r.state;
+    assert.equal(G.view(s, T0).shipyard.find(x => x.id === 'striker').locked, false);
+    r = G.buyShip(s, 'striker'); assert.ok(r.ok, r.reason); assert.equal(r.total, 2150); s = r.state;
+    r = G.buyShip(s, 'warden'); assert.ok(r.ok); s = r.state; r = G.buyShip(s, 'zenith'); assert.ok(r.ok, r.reason); s = r.state;
+    assert.equal(s.ship, 'zenith'); assert.equal(G.shipStats(s).hull, 330);
+    const again = G.migrate(JSON.parse(JSON.stringify(s))); assert.ok(again.ships.zenith && again.ships.striker, 'saves keep the new hulls');
+  }
+  // kill switch: off-sale hulls stay owned + flyable but cannot be bought
+  process.env.SPACE_GOF_T3 = '0';
+  try {
+    let s = G.migrate({ credits: 20000 }); s.docked = 'burn-station'; s.ships.talon = 1;
+    assert.ok(!G.view(s, T0).shipyard.some(x => x.id === 'striker')); assert.equal(G.buyShip(s, 'striker').reason, 'bad_ship');
+    s.ships.striker = 1; assert.ok(G.view(s, T0).shipyard.some(x => x.id === 'striker' && x.owned)); assert.ok(G.buyShip(s, 'striker').ok);
+  } finally { delete process.env.SPACE_GOF_T3; }
 });
 ok('mission board: courier, bounty, defend, mining; pay scales with difficulty; accept/complete', () => {
   const ep = G.boardEpoch(sec), b = G.board('burn-station', ep);

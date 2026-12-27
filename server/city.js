@@ -101,7 +101,7 @@ function roomOf(key) {
         snapshot:()=>npcEconomy.snapshot(),
         completedDuty:receipt=>{const ok=npcEconomy.completedDuty(receipt);if(ok)room.npcEconomyDirty=true;return ok;}
       };
-      room.residents=makeResidents(()=>{room.dirty=true;},{officer:process.env.CITY_SHARED_RESIDENT_OFFICER==='1',social:process.env.CITY_SHARED_RESIDENT_SOCIAL==='1',routine:namedRelease.routine,routineStore,economy:room.npcEconomy});
+      room.residents=makeResidents(()=>{room.dirty=true;},{officer:process.env.CITY_SHARED_RESIDENT_OFFICER==='1',social:process.env.CITY_SHARED_RESIDENT_SOCIAL==='1',routine:namedRelease.routine,routineStore,economy:room.npcEconomy,westCrossing:process.env.CITY_SHARED_RESIDENT_WEST_CROSSING==='1'&&!!room.vehicles,leaseRows:at=>room.vehicles?.snapshot(at)||[]});
     }
     // Base street presence is independent of Wanted; only the existing explicit
     // interaction preview still needs a citywide Wanted authority.
@@ -161,6 +161,7 @@ function attach(ws, url, pass, ip, routes) {
       const existing=room.vehicles.driver(id);
       const v=room.vehicles.move(c,m.cv,n,pose=>
         (!room.movingTraffic||room.movingTraffic.clearLeaseMove(existing.bay.id,existing,pose,n))&&
+        (!room.residents||room.residents.clearLeaseMove(existing.bay.id,existing,pose,n))&&
         room.wanted.roam(c,{...m,x:pose.x,y:0,z:pose.z,md:'w'},n)!==false);
       if(!v){
         const q=room.vehicles.driver(id);

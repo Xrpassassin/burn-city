@@ -1,4 +1,4 @@
-import { BASIC_MODEL, OWNER_LOOK, freeHumanLook, selectableLook } from './wardrobe-catalog.mjs';
+import { BASIC_MODEL, OWNER_LOOK, freeLook as freeHumanLook, selectableLook } from './wardrobe-catalog.mjs';
 
 const KEY = 'bc-equipped-character';
 const GUEST_KEY = 'bc-guest-human-look';

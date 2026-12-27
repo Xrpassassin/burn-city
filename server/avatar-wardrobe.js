@@ -1,5 +1,5 @@
 'use strict';
-const { BASIC_MODEL, OWNER_LOOK, WARDROBE, freeHumanLook, wardrobeModel, wardrobeWire, wardrobeItem } = require('../client/js/wardrobe-catalog.mjs');
+const { BASIC_MODEL, OWNER_LOOK, WARDROBE, freeLook: freeHumanLook, wardrobeModel, wardrobeWire, wardrobeItem } = require('../client/js/wardrobe-catalog.mjs');
 const { MOONWALK } = require('../client/js/emote-core.mjs');
 const Jetpack = require('./jetpack');
 const Pay = require('./payments');

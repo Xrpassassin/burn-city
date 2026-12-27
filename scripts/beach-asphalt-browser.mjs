@@ -8,11 +8,51 @@ if(shots)mkdirSync(shots,{recursive:true});
 const snaps=new Map(['/data.js','/launchpad.js','/burned.js'].map(p=>[p,readFileSync(new URL('../client'+p,import.meta.url))]));
 const browser=await chromium.launch({...(process.env.BEACH_CHROMIUM?{executablePath:process.env.BEACH_CHROMIUM}:{}),args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 const devices=[['desktop',960,640,false,'medium'],['phone',390,844,true,'low']].filter(v=>!process.env.BEACH_ASPHALT_DEVICE||process.env.BEACH_ASPHALT_DEVICE===v[0]);
-async function move(page,ctx,mobile,forward,test,arg){
- if(!mobile){const key=forward?'KeyW':'KeyS';await page.keyboard.down(key);try{await page.waitForFunction(test,arg,{timeout:90000});}finally{await page.keyboard.up(key);}return;}
- const b=await page.locator('#joy').boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2,cdp=await ctx.newCDPSession(page);
- assert.equal(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('#joy')?.id,{x,y}),'joy');
- try{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y+(forward?-34:34),id:1}]});await page.waitForFunction(test,arg,{timeout:90000});}finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();}
+// Observe actual physics frames without changing the simulation, position or input.
+// One continuous native hold still covers the complete route; the checkpoints
+// distinguish a slow renderer (dt is capped at .05) from a physically stuck player.
+async function move(page,ctx,mobile,forward,checkpoints){
+ const start=await page.evaluate(({forward,checkpoints})=>{
+  const c=window.__city,park=c.S.getObjectByName('city-beach-parking');
+  const read=()=>{const p=park.worldToLocal(c.P.pos.clone()),input=c.input;
+   const expected=park.localToWorld(c.P.pos.clone().set(0,0,18)).sub(park.position).normalize();
+   const heading=expected.x*-Math.sin(input.yp.yaw)+expected.z*-Math.cos(input.yp.yaw);
+   return {x:p.x,z:p.z,ground:c.P.onGround,heading,mode:c.getMode(),locked:!!window.__exploreLock?.(),
+    wet:c.isCitySurfaceWet(c.P.pos.x,c.P.pos.z),key:!!input.keys[forward?'KeyW':'KeyS'],joy:input.joy.y,
+    focus:document.activeElement?.id||document.activeElement?.tagName,draws:c.R.info.render.calls,
+    nearby:c.colliders.filter(o=>o.r>0&&Math.hypot(o.x-c.P.pos.x,o.z-c.P.pos.z)<o.r+1).length};};
+  const origin=read(),stats={origin,last:origin,frames:0,simSeconds:0,firstAt:null,lastAt:null,maxX:0,progress:0,stalled:0,maxStalled:0,lost:0,bad:0};
+  const hooks=window.__preRender||(window.__preRender=[]);
+  const reached={};
+  const sample=dt=>{if(reached[checkpoints.at(-1)])return;const now=read(),held=now.key||(forward?now.joy<-.1:now.joy>.1);stats.last=now;
+   if(!held){if(stats.frames)stats.lost++;return;}
+   const time=performance.now();stats.firstAt??=time;stats.lastAt=time;stats.frames++;stats.simSeconds+=dt;stats.maxX=Math.max(stats.maxX,Math.abs(now.x));
+   if(!now.ground||now.wet||now.locked||now.mode!=='explore'||now.heading<.999||Math.abs(now.x)>=1)stats.bad++;
+   const advance=(now.z-origin.z)*(forward?1:-1);
+   if(advance>stats.progress+.01){stats.progress=advance;stats.stalled=0;}else stats.stalled+=dt;
+   stats.maxStalled=Math.max(stats.maxStalled,stats.stalled);
+   for(const z of checkpoints)if(!reached[z]&&(forward?now.z>=Math.min(z,window.__estate.beach.walkEnd-1):now.z<z)&&Math.abs(now.x)<1&&now.ground)reached[z]=JSON.parse(JSON.stringify(stats));
+  };
+  hooks.push(sample);window.__beachWalkProof={stats,reached,remove:()=>hooks.splice(hooks.indexOf(sample),1)};return origin;
+ },{forward,checkpoints});
+ assert.ok(start.ground&&start.mode==='explore'&&!start.locked&&!start.wet&&!start.key&&Math.abs(start.joy)<.1&&start.focus!=='chatIn'&&start.heading>.999&&Math.abs(start.x)<1,'native route precondition '+JSON.stringify(start));
+ let release=async()=>{},cdp;
+ try{
+  if(!mobile){const key=forward?'KeyW':'KeyS';release=()=>page.keyboard.up(key);await page.keyboard.down(key);}
+  else{const b=await page.locator('#joy').boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2;cdp=await ctx.newCDPSession(page);
+   assert.equal(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('#joy')?.id,{x,y}),'joy');
+   release=()=>cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y+(forward?-34:34),id:1}]});
+  }
+  for(const z of checkpoints){
+   const result=await page.waitForFunction(z=>{const {stats,reached}=window.__beachWalkProof;
+     if(reached[z])return {ok:!reached[z].bad&&!reached[z].lost&&reached[z].maxStalled<=.8,stats:reached[z]};
+     if(stats.bad||stats.lost||stats.stalled>.8)return {ok:false,stats};
+   },z,{timeout:90000});
+   const proof=await result.jsonValue();console.log('native continuous checkpoint',forward?'out':'back',z,JSON.stringify(proof.stats));assert.ok(proof.ok,'actual native walk invalid or blocked');
+  }
+ }catch(error){console.error('native route diagnosis',JSON.stringify(await page.evaluate(()=>window.__beachWalkProof?.stats).catch(()=>null)));throw error;}
+ finally{await release();if(cdp)await cdp.detach();await page.evaluate(()=>{window.__beachWalkProof?.remove();delete window.__beachWalkProof;});}
 }
 async function visual(page,mobile,day,enabled,save){
  await page.evaluate(d=>document.getElementById('tod').value=d,day);
@@ -71,12 +111,14 @@ try{for(const [name,w,h,mobile,q] of devices){
    }
    await page.evaluate(()=>document.getElementById('tod').value=.72);await page.waitForFunction(()=>window.__city.U.day.value===.72);
    await page.evaluate(()=>{const c=window.__city,park=c.S.getObjectByName('city-beach-parking'),p=park.localToWorld(c.P.pos.clone().set(0,0,2)),face=park.localToWorld(c.P.pos.clone().set(0,0,18));if(!window.__walkTo(p.x,p.z,face))throw Error('native park entry');});
-   await page.waitForFunction(()=>window.__city.P.onGround&&window.__burnMode()==='explore'&&!window.__exploreLock?.());
-   const reach=z=>{const c=window.__city,p=c.S.getObjectByName('city-beach-parking').worldToLocal(c.P.pos.clone());return p.z>=Math.min(z,window.__estate.beach.walkEnd-1)&&Math.abs(p.x)<1&&c.P.onGround};
-   await move(page,ctx,mobile,true,reach,30);
+   const ready=await page.waitForFunction(()=>{const c=window.__city,park=c.S.getObjectByName('city-beach-parking'),p=park.worldToLocal(c.P.pos.clone()),dir=park.localToWorld(c.P.pos.clone().set(0,0,18)).sub(park.position).normalize(),heading=dir.x*-Math.sin(c.input.yp.yaw)+dir.z*-Math.cos(c.input.yp.yaw);
+    const look=c.C.getWorldDirection(c.P.pos.clone()).setY(0).normalize(),cameraDot=look.dot(dir);
+    if(c.P.onGround&&c.getMode()==='explore'&&!window.__exploreLock?.()&&Math.abs(p.x)<.05&&Math.abs(p.z-2)<.05&&heading>.999&&cameraDot>.99)return {x:p.x,z:p.z,heading,cameraDot,focus:document.activeElement?.id||document.activeElement?.tagName};
+   },null,{timeout:30000});
+   console.log(name,enabled,'native route origin and settled heading',JSON.stringify(await ready.jsonValue()));
+   await move(page,ctx,mobile,true,[15,30]);
    if(shots)await page.screenshot({path:shots+'/'+name+'-'+(enabled?'after':'before')+'-native-waterfront.png'});
-   const returned=()=>{const c=window.__city,p=c.S.getObjectByName('city-beach-parking').worldToLocal(c.P.pos.clone());return p.z<4&&Math.abs(p.x)<1&&c.P.onGround;};
-   await move(page,ctx,mobile,false,returned,null);
+   await move(page,ctx,mobile,false,[18,4]);
    if(shots)await page.screenshot({path:shots+'/'+name+'-'+(enabled?'after':'before')+'-native-return.png'});
    console.log(name,enabled,'native parking to waterfront and return passed');assert.deepEqual(errors,[]);
   }finally{await ctx.close();}

@@ -77,17 +77,20 @@ window.__cityMusic={playing:()=>!!(au&&!au.paused),rate:r=>{if(!au)return;try{au
 // It never starts on first visit, and its local preference cannot turn city sound on.
 if(!Q.has('ambient')||Q.get('ambient')==='1'){
  const section=document.createElement('section');section.className='mambient';section.setAttribute('aria-labelledby','ambientTitle');
- section.innerHTML='<h3 id="ambientTitle">City ambience</h3><button type="button" id="ambientToggle" aria-pressed="false">Off</button><label for="ambientVolume">Ambience volume <output id="ambientPercent">18%</output></label><input id="ambientVolume" type="range" min="0" max="45" step="1" value="18"><p id="ambientStatus" aria-live="polite">Off</p><p class="ambient-credit">Made with ElevenMusic · <a href="city-credits.html#ambient-music">Credits</a></p>';
+ section.innerHTML='<h3 id="ambientTitle">City ambience</h3><button type="button" id="ambientToggle" aria-pressed="false">Off</button><label for="ambientVolume">Ambience volume <output id="ambientPercent">18%</output></label><input id="ambientVolume" type="range" min="0" max="45" step="1" value="18"><p id="ambientStatus" aria-live="polite">Off</p><span class="binaural-label">Binaural texture</span><button type="button" id="binauralToggle" aria-label="Binaural texture" aria-describedby="binauralNote" aria-pressed="false">Off</button><p id="binauralNote">Headphones only · gentle stereo tones in calm areas while ambience plays. Resets on reload.</p><p class="ambient-credit">Made with ElevenMusic · <a href="city-credits.html#ambient-music">Credits</a></p>';
  m.querySelector('.mlinks').after(section);
- const toggle=section.querySelector('#ambientToggle'),slider=section.querySelector('#ambientVolume'),percent=section.querySelector('#ambientPercent'),status=section.querySelector('#ambientStatus');
+ const toggle=section.querySelector('#ambientToggle'),slider=section.querySelector('#ambientVolume'),percent=section.querySelector('#ambientPercent'),status=section.querySelector('#ambientStatus'),binauralToggle=section.querySelector('#binauralToggle'),binauralNote=section.querySelector('#binauralNote');
  ambient=makeAmbientDirector({radio:()=>radioStarting||!!(au&&!au.paused),notify:s=>{
   const label=s.enabled?'On':'Off';if(toggle.textContent!==label)toggle.textContent=label;toggle.setAttribute('aria-pressed',String(s.enabled));
   const level=String(Math.round(s.volume*100));if(slider.value!==level)slider.value=level;percent.textContent=level+'%';
   const next=s.status==='playing'?'Playing · '+s.title:s.status==='city sound off'?'Enable city sound to listen':s.status==='radio playing'?'Paused for BURN radio':s.status==='resting'?'Quiet interval':s.status==='unavailable'?'Ambient cue unavailable':s.status==='loading'?'Loading local cue…':s.status==='awaiting gesture'?'Tap to enable playback':s.status==='muted'?'Ambience muted':s.status==='paused'?'Paused outside city exploration':'Off';
   if(status.textContent!==next)status.textContent=next;
+  binauralToggle.textContent=s.binauralEnabled?'On':'Off';binauralToggle.setAttribute('aria-pressed',String(s.binauralEnabled));
+  binauralNote.textContent=s.binauralBlocked?'Headphones only · stereo texture unavailable on this audio output. Resets on reload.':'Headphones only · gentle stereo tones in calm areas while ambience plays. Resets on reload.';
  }});
  toggle.addEventListener('click',e=>ambient?.setEnabled(!ambient.view().enabled,e));
  slider.addEventListener('input',e=>ambient?.setVolume(Number(slider.value)/100,e));
+ binauralToggle.addEventListener('click',e=>ambient?.setBinaural(!ambient.view().binauralEnabled,e));
  if(ambient)window.__cityAmbientMusic=Object.freeze({snapshot:()=>ambient.snapshot()});
 }
 if('mediaSession' in navigator){navigator.mediaSession.setActionHandler('nexttrack',()=>play(cur+1));navigator.mediaSession.setActionHandler('previoustrack',()=>play(cur-1))}

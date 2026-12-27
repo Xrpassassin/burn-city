@@ -17,8 +17,10 @@
   <div class="reticle" aria-hidden="true"></div>
   <div id="location" class="location">SAFE HUB</div>
   <div id="target" class="target">Aim at rock</div>
-  <div class="meter"><progress id="progress" max="1" value="0" aria-label="Mining progress"></progress></div>
-  <div id="message" role="status" aria-live="polite">Ready · drag to look.</div>
+  <div class="extraction-feedback">
+   <div id="mining-meter" class="meter" hidden><progress id="progress" max="1" value="0" aria-label="Mining progress"></progress></div>
+   <div id="message" role="status" aria-live="polite">Ready · drag to look.</div>
+  </div>
  </section>
  <nav class="controls" aria-label="Mining controls">
   <button id="turn-left" aria-label="Turn left">↶ Turn</button>
@@ -30,7 +32,7 @@
   <button id="right" aria-label="Move right">Right →</button>
   <button id="lower" aria-label="Climb down">⇩ Lower</button>
   <button id="aim-up" aria-label="Aim up">Aim ↑</button>
-  <button id="dig" class="primary" aria-label="Hold to dig">⛏ Hold to dig</button>
+  <button id="dig" class="primary" aria-label="Hold to dig"><span class="dig-full">⛏ Hold to dig</span><span class="dig-short" aria-hidden="true">Hold dig</span></button>
   <button id="aim-down" aria-label="Aim down">Aim ↓</button>
   <button id="surface" aria-label="Return to surface">Surface</button>
  </nav>

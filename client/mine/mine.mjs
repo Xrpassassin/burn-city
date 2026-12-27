@@ -93,7 +93,12 @@ function hud(){
  text('tool',PICKAXES[s.tier].name+' pickaxe');text('sell',s.worth?'Sell · '+s.worth:'Sell ore');$('sell').disabled=!s.hub||!s.worth;
  text('upgrade',next?'Upgrade · '+next.cost:'Max tool');$('upgrade').disabled=!s.hub||!next||s.credits<next.cost;
  text('location',inHub(s.pos)?'SAFE HUB':'MINE · LOCAL');text('target',!m?'Open passage':m.tier===99?'Protected rock':m.label+(m.tier>s.tier?' · '+PICKAXES[m.tier].name+' required':''));
- text('message',s.note||'Clear head + feet to move. Surface preserves cargo.');$('progress').value=mine.progress();
+ // The progress and instruction belong to the same active native hold.
+ // Keep the live status static during a hold; the accessible progress
+ // element reports its real value without repeatedly announcing messages.
+ const extracting=held&&s.pending;
+ $('mining-meter').hidden=!extracting;
+ text('message',extracting&&m?'Extracting '+m.label+' · keep holding':s.note||'Clear head + feet to move. Surface preserves cargo.');$('progress').value=mine.progress();
 }
 let frames=0;
 function frame(){

@@ -1,0 +1,51 @@
+name: Hot Beans common visual location
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/city-coffee-pin-preview.yml'
+      - 'client/js/city-coffee-pin-core*.mjs'
+      - 'client/js/citylife.js'
+      - 'client/js/cityprops*.mjs'
+      - 'client/js/streetprops.js'
+      - 'client/js/traffic*.mjs'
+      - 'client/js/walk-in-shop-core.mjs'
+      - 'client/js/shop-fitout*.mjs'
+      - 'scripts/city-coffee-pin-*.mjs'
+      - 'scripts/city-officer-mart-visit-local-only.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mounted-location:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm ci --ignore-scripts
+      - run: node --test client/js/city-coffee-pin-core.test.mjs client/js/city-aion-mart-core.test.mjs client/js/cityprops-core.test.mjs server/city-residents-routine.test.js server/city-npc-mart-locker.test.js server/city-npc-mart-stock.test.js server/city-npc-economy.test.js server/city-traffic-occupancy.test.js
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Actual low world comparison, real day/night walk and old-site clearance, other-chain isolation
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8414 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 MARKET_HOLOGRAM=0 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=0 CITY_SHARED_RESIDENT=0 CITY_SHARED_RESIDENT_OFFICER=0 CITY_AION_ECONOMY=0 BURN_UNIVERSE_PILOT=1 node --require ./scripts/city-officer-mart-visit-local-only.cjs scripts/city-preview-server.cjs >/tmp/coffee-pin-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..40}; do curl -fsS http://127.0.0.1:8414/health && break; sleep .3; done
+          test "$(curl -s -o /tmp/coffee-pin-chart.json -w "%{http_code}" http://127.0.0.1:8414/api/market-hologram?city=xrpl)" = 404
+          mkdir -p /tmp/coffee-pin-shots
+          set +e
+          (node scripts/city-coffee-pin-world-compare.mjs http://127.0.0.1:8414 /tmp/coffee-pin-shots/world.json &&
+           node scripts/city-coffee-pin-walk-browser.mjs http://127.0.0.1:8414 /tmp/coffee-pin-shots &&
+           node scripts/city-coffee-pin-chain-browser.mjs http://127.0.0.1:8414) & testpid=$!
+          wait -n -p ended "$pid" "$testpid"; status=$?
+          if [[ "$ended" == "$pid" ]]; then kill "$testpid" 2>/dev/null || true; [[ "$status" == 0 ]] && status=1; fi
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coffee-pin-native
+          path: /tmp/coffee-pin-shots
+          if-no-files-found: ignore

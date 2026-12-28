@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { TEST, DEEP, dEll, colorize, solid, jitter, M, canvasTex, signTex } from './wilds-gate.js';
 import { mats } from './wilds-creatures.js';
 import { buildWalker, poseWalker } from './walker.js';
+import { buildFolkNpc, wearFolk } from './folk-npc.mjs';
 import * as DD from './wilds-deep-data.js';
 import { createAmbientWildsSpawns } from './wilds-ambient-spawns.mjs';
 
@@ -128,9 +129,13 @@ async function build(progress) {
     root.add(g); S.picks.push({ ...p, g, beam }); }
   await step(.7, 'Orrick\'s camp, Sable\'s stones…');
   // --- NPCs (walkers, idle + face you)
-  for (const n of DD.NPCS) { const g = buildWalker({ ...n.walker, lite: c.MOBILE }); g.position.set(n.x, 0, n.z); g.rotation.y = Math.atan2(-(n.look[0] - n.x), -(n.look[1] - n.z)); g.userData.home = g.rotation.y; root.add(g);
-    if (n.id === 'orrick_vale') g.add(new THREE.Mesh(M([solid(new THREE.CylinderGeometry(.32, .36, .1, 12).translate(0, 1.95, 0), 0x6a5034), solid(new THREE.CylinderGeometry(.2, .22, .2, 12).translate(0, 2.05, 0), 0x6a5034)]), MAT));
-    else g.add(new THREE.Mesh(M([solid(new THREE.BoxGeometry(.36, .42, .16).translate(0, 1.2, .2), 0x5a4030), solid(new THREE.BoxGeometry(.05, .05, .05).translate(.12, 1.32, .29), 0x5ff0d0)]), MAT));
+  for (const n of DD.NPCS) { const g = buildFolkNpc({ ...n.walker, ...(n.id === 'sable_kest' ? { sex: 'f' } : {}), lite: c.MOBILE }); g.position.set(n.x, 0, n.z); g.rotation.y = Math.atan2(-(n.look[0] - n.x), -(n.look[1] - n.z)); g.userData.home = g.rotation.y; root.add(g);
+    if (n.id === 'orrick_vale') { const hat = new THREE.Mesh(M([solid(new THREE.CylinderGeometry(.32, .36, .1, 12).translate(0, 1.95, 0), 0x6a5034), solid(new THREE.CylinderGeometry(.2, .22, .2, 12).translate(0, 2.05, 0), 0x6a5034)]), MAT); g.add(hat);
+      // folk body: a head-sized surveyor's hat (brim bottom at the origin) seated on the real head and riding the Head bone
+      wearFolk(g, hat, 'head', M([solid(new THREE.CylinderGeometry(.2, .215, .03, 14).translate(0, .015, 0), 0x6a5034), solid(new THREE.CylinderGeometry(.13, .14, .14, 14).translate(0, .095, 0), 0x6a5034), solid(new THREE.CylinderGeometry(.143, .143, .025, 14).translate(0, .043, 0), 0x3a2a1a)])); }
+    else { const pack = new THREE.Mesh(M([solid(new THREE.BoxGeometry(.36, .42, .16).translate(0, 1.2, .2), 0x5a4030), solid(new THREE.BoxGeometry(.05, .05, .05).translate(.12, 1.32, .29), 0x5ff0d0)]), MAT); g.add(pack);
+      // folk body: a slimmer tinker's pack (front face centre at the origin) strapped to the real upper back (spine_03)
+      wearFolk(g, pack, 'back', M([solid(new THREE.BoxGeometry(.3, .36, .13).translate(0, -.04, .065), 0x5a4030), solid(new THREE.BoxGeometry(.32, .03, .14).translate(0, .1, .065), 0x3a2a1a), solid(new THREE.BoxGeometry(.045, .045, .03).translate(.09, .06, .14), 0x5ff0d0)])); }
     addStatic(n.x, n.z, .45, 2, true); const tg = Z.tag(n.name + ' · ' + n.role, 'npc');
     const npc = { ...n, mind:attachJobNpc(n.id.replaceAll('_','-'),'warden',n.name,'wilds-deep'), rig: g, tagEl: tg, face: () => { const P = C().P; g.userData.faceT = Math.atan2(-(P.pos.x - n.x), -(P.pos.z - n.z)); g.userData.faceUntil = performance.now() + 6000; } };
     if (n.id === 'sable_kest') npc.onClaim = () => Z.toast('Sable Kest: "Next time, bring two companions who trust you."', 3600);

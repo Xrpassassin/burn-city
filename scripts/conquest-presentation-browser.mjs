@@ -28,7 +28,7 @@ try {
       assert.equal(models.player, touch ? 'ashenborn' : 'human');
       assert.equal(models.fallback, 0);
       assert.ok(models.infantry < 12);
-      assert.ok(Object.keys(models.cast).length >= 1 && Object.keys(models.cast).every(k => ['army-officer', 'patrol-officer'].includes(k)), 'two shared soldier models at most (one far model on low tier)');
+      assert.ok(Object.keys(models.cast).length >= 1 && Object.keys(models.cast).every(k => ['army-officer', 'patrol-officer', 'infantry'].includes(k)), 'two shared soldier models at most (one far model on low tier)');
       const hud = await page.evaluate(() => {
         const copy = id => {
           const b = document.getElementById(id).getBoundingClientRect();

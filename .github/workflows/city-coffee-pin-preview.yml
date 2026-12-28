@@ -22,7 +22,7 @@ permissions:
 jobs:
   mounted-location:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 60  # Three full on-foot routes on software WebGL, plus shop suites
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

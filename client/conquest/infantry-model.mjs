@@ -1,6 +1,12 @@
 // Reuses licensed city crowd meshes and baked walks, one instanced draw per loaded model.
 import * as THREE from 'three';
-const ASSETS = new URL('../assets/citizens/', import.meta.url);
+const ASSETS = new URL('../assets/citizens/', import.meta.url), TROOPS = new URL('../assets/conquest/troops/', import.meta.url);
+// Dec 28, 2026: 'infantry' = the Incursion soldier (soldier-kit.mjs), baked beside its full rig; the citizen ids are ?soldiers=classic
+const baseOf = id => id === 'infantry' ? TROOPS : ASSETS;
+// Distant soldiers never shrink below a readable silhouette: the crowd shader pushes each vertex out along its normal by up to
+// x.y pixels' worth of world size (capped at x.z m), so 6–10 cm limbs stay ~1–2 px wide at 60 m on a 1x phone screen instead of
+// breaking into dots. x.x = drawing-buffer height (set by the page on resize). x.y = 0 = off (classic look).
+export const crowdGrow = { value: new THREE.Vector3(720, 0, 0) };
 
 const PRIMARY = 'army-officer';
 // Dec 10, 2026: two shared soldier models for every faction (faction told apart by tint), so phones load two bodies, not
@@ -11,12 +17,13 @@ const ALT = Object.freeze({
 });
 
 // low tier (phones) loads ONE far crowd model (the smallest); the near pool (troops-near.mjs) still shows both bodies close up
-export const conquestInfantryRoster = (me, foe, { low = false } = {}) =>
-  low ? [ALT[foe] || PRIMARY] : [...new Set([PRIMARY, ALT[me], ALT[foe]].filter(Boolean))];
+export const conquestInfantryRoster = (me, foe, { low = false, soldiers = false } = {}) =>
+  soldiers ? ['infantry'] : low ? [ALT[foe] || PRIMARY] : [...new Set([PRIMARY, ALT[me], ALT[foe]].filter(Boolean))];
 
 // Existing stable bot IDs are serialized to co-op guests. Don't use random choice
 // or current class (classes may change on respawn).
-export function conquestInfantrySkin(faction, id) {
+export function conquestInfantrySkin(faction, id, soldiers = false) {
+  if (soldiers) return 'infantry';
   return Number.isSafeInteger(id) && id % 3 !== 0 ? ALT[faction] || PRIMARY : PRIMARY;
 }
 
@@ -45,8 +52,11 @@ function farMaterial(meta, tex, vatP, vatN) {
   const vatInfo = new THREE.Vector4(meta.verts, meta.frames, meta.walkFrames, meta.idleFrame);
   m.onBeforeCompile = sh => {
     soldierFog(sh);
-    Object.assign(sh.uniforms, { vatP: { value: vatP }, vatN: { value: vatN }, vatInfo: { value: vatInfo } });
-    sh.vertexShader = `attribute float vid;\nattribute vec2 aAnim;\nuniform sampler2D vatP;\nuniform sampler2D vatN;\nuniform vec4 vatInfo;\n` + sh.vertexShader
+    Object.assign(sh.uniforms, { vatP: { value: vatP }, vatN: { value: vatN }, vatInfo: { value: vatInfo }, vatGrow: crowdGrow });
+    sh.vertexShader = `attribute float vid;\nattribute vec2 aAnim;\nuniform sampler2D vatP;\nuniform sampler2D vatN;\nuniform vec4 vatInfo;\nuniform vec3 vatGrow;\n` + sh.vertexShader
+      .replace('#include <project_vertex>', `#include <project_vertex>
+{ float vatPx = -mvPosition.z * 2.0 / (projectionMatrix[1][1] * vatGrow.x);
+  mvPosition.xyz += normalize(transformedNormal) * min(vatPx * vatGrow.y, vatGrow.z); gl_Position = projectionMatrix * mvPosition; }`)
       .replace('#include <beginnormal_vertex>', `float vatF = fract(aAnim.x) * vatInfo.z;
 float vf0 = floor(vatF), vft = vatF - vf0, vf1 = mod(vf0 + 1.0, vatInfo.z);
 vec2 vu0 = vec2((vid + .5) / vatInfo.x, (vf0 + .5) / vatInfo.y), vu1 = vec2(vu0.x, (vf1 + .5) / vatInfo.y);
@@ -60,9 +70,9 @@ vec3 objectNormal = normalize(mix(texture2D(vatN, vuIdle).xyz, mix(texture2D(vat
 
 export async function loadConquestInfantry(cap, id = PRIMARY) {
   const [meta, bin, tex] = await Promise.all([
-    fetch(new URL(`${id}.far.json`, ASSETS)).then(r => { if (!r.ok) throw Error('Infantry metadata unavailable'); return r.json(); }),
-    fetch(new URL(`${id}.far.bin`, ASSETS)).then(r => { if (!r.ok) throw Error('Infantry mesh unavailable'); return r.arrayBuffer(); }),
-    new THREE.TextureLoader().loadAsync(new URL(`${id}.far.webp`, ASSETS).href)]);
+    fetch(new URL(`${id}.far.json`, baseOf(id))).then(r => { if (!r.ok) throw Error('Infantry metadata unavailable'); return r.json(); }),
+    fetch(new URL(`${id}.far.bin`, baseOf(id))).then(r => { if (!r.ok) throw Error('Infantry mesh unavailable'); return r.arrayBuffer(); }),
+    new THREE.TextureLoader().loadAsync(new URL(`${id}.far.webp`, baseOf(id)).href)]);
   tex.flipY = false; tex.colorSpace = THREE.SRGBColorSpace;
   const V = meta.verts, Fr = meta.frames;
   const uv = new Float32Array(bin, meta.uvOffset, V * 2), idx = new Uint16Array(bin, meta.idxOffset, meta.indices);

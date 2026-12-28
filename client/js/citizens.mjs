@@ -7,6 +7,8 @@ import {sharedHelpPresentation} from './shared-help-presentation.mjs';
 //    (a small pool, see BUDGET in citizens-core.mjs).
 //  * NAMED citizens: driven by client/data/citizens/<id>.json life scripts (daily schedule between named places).
 // Disable with ?citizens=0 (capsules come back). Credits: city-credits.html.
+import { fleeTarget } from './infamous-crowd-core.mjs';
+const THREATS_ON = new URLSearchParams(location.search).get('infamous') !== 'classic';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -225,6 +227,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
   const fr = new THREE.Frustum(), pm = new THREE.Matrix4(), sph = new THREE.Sphere(new THREE.Vector3(), 1.2), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), pv = new THREE.Vector3();
   let nearSet = [], pickT = 0, last = performance.now(), lastSocialFrame=last, fpsN = 0;
   const grid = makeGrid(2), liveMotion = {...MOTION, snap: Infinity};
+  const FLEE_MOTION = {...MOTION, snap: Infinity, maxSpeed: 4.6, accel: 4.5, catchUp: 3.2, turnWalk: 4.2};
   const cityNav = lives ? cityNpcNavigation() : null;
   const collisionFree = cityNav?.segment;
   agents.forEach((a,i)=>{a.crowdSlot=i;a.crowdSample={actor:a,x:a.x,z:a.z};});
@@ -465,12 +468,17 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         if (a.hidden) { a.walkWeight = 0; a.init = false; a.ptx = undefined; continue; }
         tx = e[o + 12]; tz = e[o + 14]; tyaw = Math.atan2(e[o + 8], e[o + 10]);
       }
+      // INFAMOUS (infamous-crowd-core.mjs): anywhere in the city, people back off wanted players and scatter from
+      // shots, blasts and cruisers. window.__cityThreats is kept by city-wanted.mjs from shared room events.
+      let fleeing = null;
+      if (THREATS_ON && window.__cityThreats?.length && !a.named && !a.beach && a !== activeNpcChatAgent()) fleeing = fleeTarget(a.x, a.z, window.__cityThreats, now, a.flee || (a.flee = {}));
+      if (fleeing) { tx = fleeing.x; tz = fleeing.z; tyaw = fleeing.yaw; }
       const close = Math.abs(a.x - cx) < 45 && Math.abs(a.z - cz) < 45;
       const push = (close || lives) ? avoidPush(a, grid, P && Math.hypot(P.x - a.x, P.z - a.z) < 4 ? P : null, a.push || (a.push = { x: 0, z: 0 })) : null;
       const prevYaw = a.yaw;
       const oldX = a.x, oldZ = a.z;
       const canStep=a.beach?(from,to)=>beachWorld.segment(from,to)&&(!collisionFree||collisionFree(from,to)):collisionFree;
-      let step = stepMotion(a, tx, tz, tyaw, dt, push, a.beachMotion|| (a.mind ? liveMotion : MOTION));
+      let step = stepMotion(a, tx, tz, tyaw, dt, push, fleeing ? FLEE_MOTION : a.beachMotion|| (a.mind ? liveMotion : MOTION));
       if (canStep && !canStep({ x: oldX, z: oldZ }, a)) {
         a.x = oldX; a.z = oldZ; a.v = 0; step = 0;
         if (a.navigation) { a.navigation.x = oldX; a.navigation.z = oldZ; a.navigation.status = 'blocked'; a.navigation.retry = now + 1500; }

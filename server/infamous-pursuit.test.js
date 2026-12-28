@@ -97,3 +97,19 @@ test('a hook listener that throws never breaks the room', () => {
   assert.doesNotThrow(() => w.handle(a, { op: 'street-start', origin: { x: 4, y: 0, z: 54 }, layoutV: v }, 1000));
   assert.ok(w.position(a));
 });
+
+test('shots fired in public (no rival in sights) is a crime: heat +1, re-spotted, room-wide cue, 4 s cooldown', () => {
+  const { a, w, events, hooks, v } = setup({ pulse: true });
+  w.handle(a, { op: 'street-start', origin: { x: 4, y: 0, z: 54 }, layoutV: v }, 1000);
+  w.roam(a, { md: 'w', x: 4, y: 0, z: 54, layoutV: v }, 1500);
+  w.handle(a, { op: 'shots-fired', yaw: 0.5, layoutV: v }, 2000);
+  assert.equal(w.roster().find(r => r[0] === 1)[4], 2, 'heat 2');
+  const cue = events.find(e => e.t === 'wanted-shot');
+  assert.ok(cue && cue.id === 1 && cue.yaw === 0.5 && cue.x === 4);
+  assert.ok(hooks.some(([k, d]) => k === 'crime' && d.kind === 'shots-fired'));
+  w.handle(a, { op: 'shots-fired', yaw: 0.5, layoutV: v }, 3000);
+  assert.equal(events.filter(e => e.t === 'wanted-shot').length, 1, 'cooldown');
+  w.roam(a, { md: 'w', x: 4, y: 0, z: 54, layoutV: v }, 6000);
+  w.handle(a, { op: 'shots-fired', yaw: 9, layoutV: v }, 6200);
+  assert.equal(events.filter(e => e.t === 'wanted-shot').length, 1, 'invalid yaw ignored');
+});

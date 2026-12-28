@@ -419,9 +419,11 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     return out;
   }
   const ahead = (d) => ({ x: b.player.x + b.player.dir.x * d, y: b.player.y + b.player.dir.y * d, z: b.player.z + b.player.dir.z * d });
-  const killHooks = [];
+  const killHooks = [], downHooks = [];
   function onKill(e,shared=false) {
-    if(!shared)for (const f of killHooks) try { f({ faction: e.ship.faction, type: e.ship.type, tag: e.ship.ev || null }); } catch {}
+    const killer = !shared && e.by != null ? b.ships.find(o => o.uid === e.by) : null, mine = shared || e.by === b.player?.uid || killer?.kind === 'wing';
+    if(!shared)for (const f of killHooks) try { f({ faction: e.ship.faction, type: e.ship.type, tag: e.ship.ev || null, mine }); } catch {}
+    if (killer?.kind === 'ally') { flash(e.at, 0xffa040, 26, .8); return; }   // space Conquest militia kills: no credits/XP for you
     setCredits(credits() + e.credits);
     const ups = b.ships.filter(s => s.kind === 'wing' && s.hull > 0);
     const before = save.troops.map(t => W.upgradeOptions(t).some(o => o.ready));
@@ -444,6 +446,9 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     say(`${s.name} ejected · wounded`); flash(e.at, 0x9fe8ff, 20, .7); store();
   }
   function onPlayerDown(e) {
+    // space Conquest (space-conquest.mjs): a battle hook may take the death over (swap into a wingman / redeploy at a
+    // beacon). It revives you through ev.revive/ev.takeWing; no credit penalty, no tow, the fight stays.
+    for (const h of downHooks) { let took = false; try { took = !!h(e); } catch (err) { console.warn('down hook', err); } if (took) { logEv({ k: 'dead' }); flash(e.at, 0xff6040, 40, 1); dmgAt = 0; return null; } }
     const loss = W.deathPenalty(credits()); setCredits(credits() - loss); logEv({ k: 'dead' });
     flash(e.at, 0xff6040, 40, 1);
     clearFoes(); b.ships = b.ships.filter(s => s.kind !== 'wing'); vit = null; b.anchor = null;
@@ -718,6 +723,26 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       addTurrets(list, tag) { if (!b.player) return []; return list.map(o => { const s = W.addTurret(b, { x: o.x, y: o.y, z: o.z, faction: o.faction, home: { x: o.x, y: o.y, z: o.z } }); s.ev = tag; return s; }); },
       despawn(tag) { const n = b.ships.filter(s => s.ev === tag).length; b.ships = b.ships.filter(s => s.ev !== tag); return n; },
       onKill: f => { killHooks.push(f); },
+      // ---- space Conquest (Dec 27 2026, space-conquest.mjs): sided AI with goals, death take-over, component crits
+      // spawnSide: like spawnTypes but returns the ship objects; opt { team: 'ally'|'enemy', scale (battle rating), goal }
+      spawnSide(types, point, tag, opt = {}) { if (!b.player) return []; const out = W.spawnTypes(b, types, point, W.playerLevel(save), ((now() / 1000 | 0) ^ types.length) + (b.uid | 0), opt); for (const s of out) { s.ev = tag; if (opt.goal) s.goal = opt.goal; } return out; },
+      onPlayerDown: f => { downHooks.push(f); return () => { const i = downHooks.indexOf(f); if (i >= 0) downHooks.splice(i, 1); }; },
+      wingsUp: () => b.ships.filter(s => s.kind === 'wing' && !s.raccoon && s.hull > 0).length,
+      squad: () => b.ships.filter(s => s.kind === 'wing' && s.hull > 0),
+      hurt: d => { if (b.player) W.applyDamage(b.player, Math.max(0, +d || 0)); },
+      // Enlisted: take the healthiest squadron wingman's ship (they eject: wounded like a shoot-down). Returns its pose.
+      takeWing() {
+        const w = b.ships.filter(s => s.kind === 'wing' && !s.raccoon && s.hull > 0).sort((a, c) => c.hull / c.maxHull - a.hull / a.maxHull)[0];
+        if (!w || !b.player) return null;
+        b.ships = b.ships.filter(o => o !== w);
+        if (w.troop) { const t = save.troops.find(x => x.uid === w.troop); if (t) t.wounded = now() + W.WOUND_MS; }
+        if (w.crew) save.crewWounded[w.crew] = now() + W.WOUND_MS;
+        store(); api.ev.revive(); say(`You take ${w.name}'s ship · ${w.name} ejects`, 4);
+        return { x: w.x, y: w.y, z: w.z, dir: { ...(w.dir || b.player.dir) }, name: w.name };
+      },
+      revive() { if (!b.player) return false; b.player.hull = b.player.maxHull; b.player.shield = b.player.maxShield; b.player.jam = 0; b.player.overheat = false; b.player.heat = 0; vit = true; dmgAt = 0; return true; },
+      jam: sec => { if (b.player) b.player.jam = Math.max(b.player.jam || 0, +sec || 0); },
+      vit: () => b.player ? { hull: b.player.hull, shield: b.player.shield, maxHull: b.player.maxHull, jam: b.player.jam || 0 } : null,
       award(cr, why) { cr = clamp(Math.round(cr) || 0, 0, 200); if (cr) { setCredits(credits() + cr); say(`+${cr} cr · ${why}`); } return cr; },
       repair() { save = W.healAll(save); store(); if (b.player) { b.player.hull = b.player.maxHull; b.player.shield = b.player.maxShield; } vit = b.player ? vit : null; return true; },
       hire(name, price) {

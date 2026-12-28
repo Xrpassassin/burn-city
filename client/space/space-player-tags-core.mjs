@@ -41,6 +41,7 @@ export function planTags(items, { vw, vh, fight = false, keepout = null, obstacl
     if (detail !== 'dot' && hitsObs(detail)) { below = true; if (hitsObs(detail)) { below = false; detail = 'dot'; } }
     if (detail !== 'dot' && placed.some(p => overlap(p, box(detail)))) detail = 'dot';
     if (detail === 'dot' && placed.some(p => overlap(p, box('dot')))) { out.set(i.id, { show: false, hidden: 'overlap' }); return; }
+    if (detail === 'dot' && obstacles.some(o => o.hard && overlap(o, box('dot')))) { out.set(i.id, { show: false, hidden: 'obstacle' }); return; }   // a pin under a hard obstacle (action chip, log ticker, status card) hides; nav labels keep it (Dec 27 2026)
     if (detail !== 'dot') full++;
     const b = box(detail);
     // keep the box on screen (phones: 320 px wide) — the anchor still points at the ship

@@ -1,7 +1,7 @@
 import {mountMap} from './hole-map.mjs';
 import * as THREE from 'three';
 import {COURSE,CLUBS,createPractice,WINDS,readBest,saveBest,recommend,bearing,distance,clamp,SWING_DURATION,shotFeedback,greenRead,greenReadText} from './physics.mjs';
-import {HOLES,FOUR_HOLES,FIVE_HOLES,SIX_HOLES,modelFor} from './course.mjs';
+import {HOLES,FOUR_HOLES,FIVE_HOLES,SIX_HOLES,SEVEN_HOLES,modelFor} from './course.mjs';
 import {createRound,readRoundBest,saveRoundBest} from './round.mjs';
 import {makeScene} from './scene.mjs';
 import {makeGolfer} from './avatar.mjs';
@@ -54,17 +54,17 @@ try{
   $('message').textContent='Golf needs WebGL. Your city position is saved; use City to return.';$('controls').querySelectorAll('input,button,select').forEach(e=>e.disabled=true);$('roundFormat').disabled=true;throw new Error('Golf WebGL unavailable');
 }
 const params=new URLSearchParams(leave?'swing=1&compact=1&courseart=1':location.search),debug=params.has('debug');
-let round4=params.get('round')==='4',round5=params.get('round')==='5',round6=params.get('round')==='6',roundPreview=params.get('round')==='1'||round4||round5||round6;
+let round4=params.get('round')==='4',round5=params.get('round')==='5',round6=params.get('round')==='6',round7=params.get('round')==='7',roundPreview=params.get('round')==='1'||round4||round5||round6||round7;
 const gesturePreview=params.get('swing')==='1'||roundPreview,greenReadEnabled=params.get('greenread')!=='0';
 const compactPreview=gesturePreview&&(params.get('compact')==='1'||roundPreview&&params.get('compact')!=='0');
 const artPreview=params.get('courseart')==='1'||roundPreview&&params.get('courseart')!=='0';
 const cypressGrove=!params.has('cypressgrove')||params.get('cypressgrove')==='1';
-let roundHoles=round6?SIX_HOLES:round5?FIVE_HOLES:round4?FOUR_HOLES:HOLES,roundOpts={extended:round4,five:round5,six:round6};
+let roundHoles=round7?SEVEN_HOLES:round6?SIX_HOLES:round5?FIVE_HOLES:round4?FOUR_HOLES:HOLES,roundOpts={extended:round4,five:round5,six:round6,seven:round7};
 let round=0,activeRound=roundPreview?createRound(roundOpts):null;
 const newPractice=()=>createPractice(gesturePreview?{wind:WINDS[round%WINDS.length]}:{});
 let course=activeRound?.course??COURSE,model=modelFor(course),game=activeRound?.game??newPractice();
 const format=$('roundFormat');
-let currentFormat=round6?'6':round5?'5':round4?'4':roundPreview?'1':'0';
+let currentFormat=round7?'7':round6?'6':round5?'5':round4?'4':roundPreview?'1':'0';
 format.value=currentFormat;
 function canChangeFormat(){
  const state=game.state,score=activeRound?.snapshot();
@@ -72,14 +72,14 @@ function canChangeFormat(){
 }
 on(format,'change',()=>{
  const choice=format.value;
- if(!canChangeFormat()||!['0','1','4','5','6'].includes(choice)||choice===currentFormat){format.value=currentFormat;return}
+ if(!canChangeFormat()||!['0','1','4','5','6','7'].includes(choice)||choice===currentFormat){format.value=currentFormat;return}
  if(leave){
    // Reset in place. Keep the canvas, rig, map and input bindings across formats.
    releaseGesture();
    currentFormat=choice;
-   round4=choice==='4';round5=choice==='5';round6=choice==='6';roundPreview=choice!=='0';
-   roundHoles=round6?SIX_HOLES:round5?FIVE_HOLES:round4?FOUR_HOLES:HOLES;
-   roundOpts={extended:round4,five:round5,six:round6};
+   round4=choice==='4';round5=choice==='5';round6=choice==='6';round7=choice==='7';roundPreview=choice!=='0';
+   roundHoles=round7?SEVEN_HOLES:round6?SIX_HOLES:round5?FIVE_HOLES:round4?FOUR_HOLES:HOLES;
+   roundOpts={extended:round4,five:round5,six:round6,seven:round7};
    round=0;lastRoundAction=-Infinity;
    activeRound=roundPreview?createRound(roundOpts):null;
    setFormatLabels();
@@ -103,6 +103,7 @@ function setFormatLabels(){
   classes.toggle('golf-round-four',round4);
   classes.toggle('golf-round-five',round5);
   classes.toggle('golf-round-six',round6);
+  classes.toggle('golf-round-seven',round7);
   $('best').parentElement.firstChild.textContent=roundPreview?'Round best':'Best';
   $('result').replaceChildren();
   $('result').setAttribute('role','status');
@@ -269,7 +270,7 @@ function roundHUD(s){
   $('course-label').textContent='EMBER LINKS · '+(course===COURSE?'CINDER GREEN':course.name.toUpperCase());
   $('best').textContent=readRoundBest(getStorage(),roundOpts)??'—';
   $('restart').textContent=s.phase==='holed'?(score.complete?'New round':'Next hole'):'Restart';
-  $('restart').setAttribute('aria-label',s.phase==='holed'?(score.complete?'Start new '+(round6?'six':round5?'five':round4?'four':'three')+'-hole round':'Continue to hole '+(course.hole+1)):'Restart '+(round6?'six':round5?'five':round4?'four':'three')+'-hole round');
+  $('restart').setAttribute('aria-label',s.phase==='holed'?(score.complete?'Start new '+(round7?'seven':round6?'six':round5?'five':round4?'four':'three')+'-hole round':'Continue to hole '+(course.hole+1)):'Restart '+(round7?'seven':round6?'six':round5?'five':round4?'four':'three')+'-hole round');
   if(s.phase!=='holed')return;
   const result=$('result'),title=document.createElement('strong'),summary=document.createElement('small'),card=document.createElement('div');
   title.textContent=score.complete?'Round complete · '+score.total+' strokes':'Hole '+course.hole+' · '+s.strokes+' strokes · '+scoreName(s.strokes-course.par);
@@ -291,7 +292,7 @@ function updateUI(force=false){
   if(!force&&s.phase===lastPhase&&s.strokes===lastStrokes)return;
   lastPhase=s.phase;lastStrokes=s.strokes;
   $('strokes').textContent=s.strokes;$('lie').textContent=model.surfaceAt(s.ball.x,s.ball.z).replace(/^./,x=>x.toUpperCase());
-  if(!roundPreview)$('best').textContent=readBest(getStorage())??'—';$('message').textContent=shotFeedback(s,course)??(ready&&s.strokes===0&&!s.shot&&!s.message.includes('cancelled')?(course.river?'Lay up or carry river. Water: +1 stroke, re-hit.':course.split?'Broad left fairway · narrow right crosses sand.':course.drop?'Elevated tee · 4.8 m downhill · bunkers flank approach.':s.message):s.message);
+  if(!roundPreview)$('best').textContent=readBest(getStorage())??'—';$('message').textContent=shotFeedback(s,course)??(ready&&s.strokes===0&&!s.shot&&!s.message.includes('cancelled')?(course.valley?'Wide fairway or lake carry. Water: +1 stroke, re-hit.':course.river?'Lay up or carry river. Water: +1 stroke, re-hit.':course.split?'Broad left fairway · narrow right crosses sand.':course.drop?'Elevated tee · 4.8 m downhill · bunkers flank approach.':s.message):s.message);
   for(const e of [$club,$aim,$power,$fineAim,$finePower,$('swing')])e.disabled=!ready;
   if(pad){pad.setAttribute('aria-disabled',String(!ready));ballControl.setAttribute('aria-disabled',String(!ready));$('swingMode').disabled=!ready;spinChoice.disabled=!ready||$club.value==='putter';if($club.value==='putter')spinChoice.value='neutral';}
   $('cancel').disabled=!canCancel;$('restart').disabled=!['ready','holed'].includes(s.phase);

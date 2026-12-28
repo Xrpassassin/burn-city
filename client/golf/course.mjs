@@ -87,12 +87,23 @@ export const RIVER_REACH=Object.freeze({
   river:true, waterLevel:-1.05, baseY:-1.8,greenSlope:Object.freeze({x:.005,z:-.007})
 });
 export const SIX_HOLES=Object.freeze([...FIVE_HOLES,RIVER_REACH]);
+// Original par five: a lake splits a wide landward route from a narrower
+// direct landing, then a rising valley leads toward a tucked hilltop green.
+export const SLATEWATER_VALE=Object.freeze({
+  ...authoredHole({id:'ember-links-slatewater',name:'Slatewater Vale',hole:7,par:5,
+    tee:{x:-26,z:0},pin:{x:16,z:366},bounds:{minX:-70,maxX:65,minZ:-14,maxZ:392},
+    bunkers:[{x:-55,z:151,rx:8,rz:12},{x:18,z:182,rx:6,rz:8},{x:-17,z:291,rx:8,rz:13},{x:0,z:349,rx:8,rz:9},{x:31,z:360,rx:9,rz:11},{x:19,z:385,rx:9,rz:4}],
+    green:{rx:13,rz:14},apron:{rx:16,rz:17},fairwayWidth:14,bend:4,relief:1.5,seed:60757}),
+  river:true,valley:true,loch:Object.freeze({x:-5,z:101,rx:14,rz:23}),
+  waterLevel:-1.4,baseY:-1.8,greenSlope:Object.freeze({x:.007,z:-.006})
+});
+export const SEVEN_HOLES=Object.freeze([...SIX_HOLES,SLATEWATER_VALE]);
 const riverShore=z=>43-47*Math.exp(-sq((z-76)/26))-8*Math.exp(-sq((z-185)/56));
 // Isolated samplers: no mutable active-course global, so independent rounds
 // can be simulated concurrently. Hole 1 keeps its exact original functions.
 export function modelFor(course=COURSE){
   if(course===COURSE)return {course,surfaceAt,heightAt,slopeAt,inside};
-  if(!SIX_HOLES.includes(course))throw new TypeError('Unknown authored golf hole');
+  if(!SEVEN_HOLES.includes(course))throw new TypeError('Unknown authored golf hole');
   const {tee,pin,bounds,bunkers}=course, g={...pin,...course.green},a={...pin,...course.apron};
   const teeShape={...tee,rx:5,rz:7},teeSlope={...tee,rx:8,rz:12};
   const progress=z=>clamp((z-tee.z)/(pin.z-tee.z),0,1);
@@ -100,6 +111,11 @@ export function modelFor(course=COURSE){
   const width=z=>course.fairwayWidth+3*Math.sin(Math.PI*progress(z));
   function fairwayRoute(x,z){
     const c=center(z),w=width(z);
+    if(course.valley){
+      const fork=Math.sin(Math.PI*clamp((progress(z)-.035)/.69,0,1));
+      const left=Math.abs(x-(c-25*fork))<w,right=Math.abs(x-(c+26*fork))<w*(1-.40*fork);
+      return left&&right?'shared':left?'left':right?'right':null;
+    }
     if(!course.split)return Math.abs(x-c)<w?'shared':null;
     // Smoothly reconnect both routes near the tee and green; the narrow
     // right side is shorter, but must cross/avoid real mapped sand.
@@ -107,7 +123,7 @@ export function modelFor(course=COURSE){
     const left=Math.abs(x-(c-19*fork))<w,right=Math.abs(x-(c+15*fork))<w*(1-.42*fork);
     return left&&right?'shared':left?'left':right?'right':null;
   }
-  const shoreDistance=(x,z)=>riverShore(z)-x;
+  const shoreDistance=(x,z)=>course.valley?(Math.sqrt(ell(x,z,course.loch))-1)*Math.min(course.loch.rx,course.loch.rz):riverShore(z)-x;
   function lie(x,z){
     if(course.river&&shoreDistance(x,z)<=0)return 'water';
     if(ell(x,z,teeShape)<=1)return 'tee';
@@ -122,6 +138,13 @@ export function modelFor(course=COURSE){
     let y=(.28*Math.sin(z*.047)+.25*Math.sin(x*.093+z*.036)+.16*Math.cos(x*.17-z*.071)+course.relief*Math.sin(Math.PI*t))*greenWeight*teeWeight;
     y+=(1-greenWeight)*((course.greenSlope?.x??.003)*(x-pin.x)+(course.greenSlope?.z??.002)*(z-pin.z));
     if(course.drop)y+=course.drop*(1-smooth(t));
+    if(course.valley){
+      // Ground rises over the far shoulder into a hilltop green. Smooth
+      // shoulders leave both routes playable, never a discontinuous collision.
+      y+=2.1*(1-smooth(t/.36))+2.8*smooth((t-.55)/.39);
+      y+=(3.7*Math.exp(-sq((z-246)/63))*(.68+.32*Math.cos((x+12)*.028))
+        +2.6*Math.exp(-sq((x+64)/23)-sq((z-216)/119)))*greenWeight*teeWeight;
+    }
     for(const b of bunkers){const q=ell(x,z,b);if(q<1)y-=.42*Math.pow(1-q,2);}
     if(course.river){
       const bank=shoreDistance(x,z);

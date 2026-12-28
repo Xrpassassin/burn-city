@@ -29,7 +29,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: node --test client/golf/physics.test.mjs client/golf/wind-readout.test.mjs client/golf/swing.test.mjs client/golf/course-art.test.mjs client/golf/frame-viewport.test.mjs client/golf/round.test.mjs client/golf/return.test.mjs client/golf/hole-map.test.mjs client/js/experience-registry.test.mjs
+      - run: node --test client/golf/physics.test.mjs client/golf/wind-readout.test.mjs client/golf/swing.test.mjs client/golf/course-art.test.mjs client/golf/frame-viewport.test.mjs client/golf/round.test.mjs client/golf/return.test.mjs client/golf/hole-map.test.mjs client/golf/slatewater.test.mjs client/js/experience-registry.test.mjs
       - run: node scripts/golf-rig-test.mjs
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps chromium
@@ -209,4 +209,49 @@ jobs:
         with:
           name: firekeepers-golf
           path: /tmp/firekeepers-golf/*.png
+          if-no-files-found: ignore
+
+  # Separate seven-hole native proof; previous round/Lounge gates stay intact.
+  golf-slatewater-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm ci --ignore-scripts
+      - run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Native seven-hole standalone, City and protected Lounge
+        env:
+          DRY_RUN: 'true'
+          PORT: '8391'
+          BURN_JOB_IN_SERVER: 'false'
+          XRPL_WSS: ws://127.0.0.1:1
+          ECO_NO_WS: '1'
+          MARKET_HOLOGRAM: '0'
+          CITY_INFAMOUS: '1'
+          CITY_INFAMOUS_STREETS: '1'
+          CITY_INFAMOUS_PULSE: '1'
+          BURN_UNIVERSE_PILOT: '1'
+        run: |
+          export DATA_DIR=$(mktemp -d)
+          guard=./scripts/city-officer-mart-visit-local-only.cjs
+          node --require "$guard" scripts/city-preview-server.cjs >/tmp/slatewater-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8391/health >/dev/null
+          GOLF_SHOTS=/tmp/slatewater-shots node --require "$guard" scripts/golf-slatewater-browser.cjs http://127.0.0.1:8391
+          mkdir -p /tmp/slatewater-lounge
+          GOLF_ROUND_SIZE=7 WIDTH=568 GOLF_SHOTS=/tmp/slatewater-lounge node --require "$guard" scripts/golf-vip-browser.mjs http://127.0.0.1:8391
+          kill -0 "$pid"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: slatewater-native
+          path: |
+            /tmp/slatewater-shots
+            /tmp/slatewater-lounge
+            /tmp/slatewater-server.log
           if-no-files-found: ignore

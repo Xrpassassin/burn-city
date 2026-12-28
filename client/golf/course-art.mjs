@@ -47,7 +47,7 @@ export function courseGroundArt(course=COURSE){
   // Copper Ridge's narrower second mowing pattern catches slightly more
   // sun; mapped sand has a shallow darker lip at the real lie boundary.
   // The entire effect lives in the existing single terrain texture.
-  if(course.split||course.drop){
+  if(course.split||course.drop||course.valley){
    if(lie==='fairway'&&fairwayRoute?.(x,z)==='right')light+=.045;
    if(lie==='sand'){
     let edge=0;for(const [di,dj] of [[-1,0],[1,0],[0,-1],[0,1],[-2,0],[2,0],[0,-2],[0,2]]){
@@ -104,4 +104,20 @@ export function cypressCrownVertex(x,y,z,secondary=false){
  const nx=x/r,nz=z/r,ny=y-(x*x+z*z)*dy/r,len=Math.hypot(nx,ny,nz)||1;
  const shade=.69+.23*t+.055*Math.cos(v)+.025*Math.sin(w);
  return {position:[x*r,y,z*r],normal:[nx/len,ny/len,nz/len],shade:clamp(shade,.57,1)};
+}
+
+// The long seventh hole has a curved water bank. Spend the existing terrain
+// budget on that steep edge, not acres of smooth distant rough. Shared axis
+// boundaries mean identical vertices on adjacent cells (no T-junctions).
+export function valleyTerrainAxes(course){
+ if(!course.valley)throw new TypeError('Valley terrain only');
+ const {bounds:b,loch:l}=course;
+ const axis=(min,max,c,r)=>{
+  const coords=[min],lo=c-r-7,hi=c+r+7;
+  while(coords.at(-1)<max){
+   const x=coords.at(-1);coords.push(Math.min(x+(x>=lo&&x<hi?.6:1.35),max));
+  }
+  return coords;
+ };
+ return {x:axis(b.minX,b.maxX,l.x,l.rx),z:axis(b.minZ,b.maxZ,l.z,l.rz)};
 }

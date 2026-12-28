@@ -2,7 +2,10 @@ import {fixture} from './golf-vip-local.mjs';
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 import {ROUND6_PLAN} from './golf-round-test-plan.mjs';
-const base='http://127.0.0.1:8382',auth=await fixture();
+import {ROUND7_PLAN,ROUND7_TOTAL} from './golf-slatewater-plan.mjs';
+const seven=process.env.GOLF_ROUND_SIZE==='7',plan=seven?ROUND7_PLAN:ROUND6_PLAN,format=seven?'7':'6',expected=seven?ROUND7_TOTAL:15;
+const base=new URL(process.argv[2]||'http://127.0.0.1:8382').origin,auth=await fixture();
+assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
 // Chromium 141 can block a cross-port continue() before the GET reaches
 // the fixture. Relay the original request and the handler's unmodified reply.
 async function forwardAccess(route){
@@ -25,7 +28,7 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
   if(url===base+'/api/tower/penthouse')return forwardAccess(r);
   return url.startsWith(base+'/')?r.continue():r.abort();
  });
- await p.routeWebSocket(u=>u.origin!=='ws://127.0.0.1:8382',ws=>ws.close());
+ await p.routeWebSocket(u=>u.origin!==base.replace(/^http/,'ws'),ws=>ws.close());
  const click=s=>touch?p.tap(s):p.click(s),use=()=>touch?p.tap('#tUse'):p.keyboard.press('e');
  const btn=label=>{const b=p.getByRole('button',{name:label});return touch?b.tap():b.click()}; 
  // The tower's nearestInteract score is distance minus its prompt radius.
@@ -55,11 +58,15 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
   }finally{await c.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await c.detach()}
  }
  try{
- await p.goto(base+'/?mode=explore&'+(rollback?'loungegolf=0&':'')+'towertest=1&penthousetest=1&q=low&noenv=1&noguide=1&live=0&noaegis=1&synccompile=1&citysrv='+base,{waitUntil:'commit'});
+ await p.goto(base+'/?mode=explore&'+(rollback?'loungegolf=0&':'')+(seven?'pos=4,-164,0&':'')+'towertest=1&penthousetest=1&q=low&noenv=1&noguide=1&live=0&noaegis=1&synccompile=1&citysrv='+base,{waitUntil:'commit'});
  await p.waitForFunction(()=>window.__ready&&window.__towerTest&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:240000});
  console.log('spawn',await p.evaluate(()=>[__city.N.BURN.w,__city.N.BURN.pos.toArray(),__city.P.pos.toArray(),__city.P.near?.label]));
- // Turn before the center planter at z=-143.
- await walk('w',()=>__city.P.pos.z<-139);await walk('d',()=>__city.P.pos.x>4);await walk('w',towerReady);
+ // Keep the existing six-hole full walk from ordinary spawn; the new
+ // seven-hole-specific proof starts at a supported near-tower test pose,
+ // then physically walks the final approach through the real entry prompt.
+ if(!seven){await walk('w',()=>__city.P.pos.z<-139);await walk('d',()=>__city.P.pos.x>4)}
+ else assert.ok(await p.evaluate(()=>Math.hypot(__city.P.pos.x-4,__city.P.pos.z+164)<.1));
+ await walk('w',towerReady);
  await shot('entrance');await towerEntry();
  console.log('entered tower');await shot('tower');
  const lift=async()=>{await btn(/^GALLERIES$/);await btn(/OPEN LIFT CONTROLS/);await btn(/PENTHOUSE · VIP LOUNGE/)};
@@ -114,7 +121,7 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
  const pose=()=>p.evaluate(()=>({xyz:__towerTest.P.pos.toArray(),yaw:__city.input.yp.yaw,pitch:__city.input.yp.pitch,inside:__penthouse.state.inside,crew:__penthouse.crew().filter(c=>c.visible).length}));
  const before=await pose(),url=p.url();
  assert.ok(before.inside&&before.crew>0);
- const el=s=>p.locator('#towerGolf '+s),count=6;
+ const el=s=>p.locator('#towerGolf '+s),count=plan.length;
  const returned=async()=>{
   await p.waitForSelector('#towerGolf',{state:'detached'});
   await p.waitForFunction(()=>__towerTest.near?.id==='vip-golf');
@@ -133,7 +140,8 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
  await use();await p.waitForSelector('#towerGolf #trackball');
  const context=await el('#course').evaluateHandle(c=>c.getContext('webgl2'));
  const canvas=await el('#course').elementHandle();
- for(const c of ['4','1','5','0','6']){
+ assert.deepEqual(await el('#roundFormat option').allTextContents(),['1 hole','3 holes','4 holes','5 holes','6 holes','7 holes']);
+ for(const c of ['4','1','5','0','6',...(seven?['7']:[])]){
   await p.selectOption('#towerGolf #roundFormat',c);
   assert.equal(await el('#roundFormat').inputValue(),c);assert.equal(await canvas.evaluate(e=>e.isConnected),true);
  }
@@ -142,7 +150,7 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
  let total=0;
  for(let i=0;i<count;i++){
   const h=i+1;
-  for(const [club,angle,power,spin] of ROUND6_PLAN[i]){
+  for(const [club,angle,power,spin] of plan[i]){
    await p.selectOption('#towerGolf #club',club);if(club!=='putter')await p.selectOption('#towerGolf #spinMode',spin);
    for(const [id,n] of [['#fineAim',angle],['#finePower',power]]){
     await el(id).fill(String(n));await el(id).press('Tab');
@@ -170,11 +178,11 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
  assert.equal(await el('#best').innerText(),String(total));
  await p.selectOption('#towerGolf #roundFormat','0');assert.equal(await el('#strokes').innerText(),'0');
 
- assert.equal(total,15);
+ assert.equal(total,expected);
  await click('#towerGolf #return');await returned();await shot('returned');
  await p.waitForFunction(gl=>gl.isContextLost(),context);
- await use();await p.waitForSelector('#towerGolf #trackball');await el('#roundFormat').selectOption('6');
- assert.equal(await el('#best').innerText(),'15');
+ await use();await p.waitForSelector('#towerGolf #trackball');await el('#roundFormat').selectOption(format);
+ assert.equal(await el('#best').innerText(),String(expected));
  await p.keyboard.press('Escape');await returned();assert.deepEqual(errors,[]);
  if(!touch){
   // A genuine cross-tab storage event while a stroke is in progress.
@@ -192,7 +200,7 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
   await shot('access-lost');console.log('cross-tab sign-out closes practice and disables bay');
   assert.deepEqual(errors,[]);
  }
- console.log(width,'15 strokes, lost golf context, repeat, best and return OK',before);
+ console.log(width,expected+' strokes, lost golf context, repeat, best and return OK',before);
  }catch(e){console.log('failed',await p.evaluate(()=>[__city.P.pos.toArray(),__towerTest?.P?.pos.toArray(),__city.P.near?.label,__towerTest?.near?.id,__penthouse.state.lastAccess,document.querySelector('#towerGolf')?.innerText]));await shot('failure');throw e}
  await ctx.close();
 }

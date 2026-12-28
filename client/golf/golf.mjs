@@ -232,7 +232,7 @@ function updateUI(force=false){
   if(!force&&s.phase===lastPhase&&s.strokes===lastStrokes)return;
   lastPhase=s.phase;lastStrokes=s.strokes;
   $('strokes').textContent=s.strokes;$('lie').textContent=model.surfaceAt(s.ball.x,s.ball.z).replace(/^./,x=>x.toUpperCase());
-  if(!roundPreview)$('best').textContent=readBest(getStorage())??'—';$('message').textContent=shotFeedback(s,course)??(ready&&s.strokes===0&&!s.shot&&!s.message.includes('cancelled')?(course.river?'Lay up landward, or carry the river bend. Water: one penalty and re-hit.':course.split?'Broad left fairway · narrow right crosses sand.':course.drop?'Elevated tee · 4.8 m downhill · bunkers flank approach.':s.message):s.message);
+  if(!roundPreview)$('best').textContent=readBest(getStorage())??'—';$('message').textContent=shotFeedback(s,course)??(ready&&s.strokes===0&&!s.shot&&!s.message.includes('cancelled')?(course.river?'Lay up or carry river. Water: +1 stroke, re-hit.':course.split?'Broad left fairway · narrow right crosses sand.':course.drop?'Elevated tee · 4.8 m downhill · bunkers flank approach.':s.message):s.message);
   for(const e of [$club,$aim,$power,$fineAim,$finePower,$('swing')])e.disabled=!ready;
   if(pad){pad.setAttribute('aria-disabled',String(!ready));ballControl.setAttribute('aria-disabled',String(!ready));$('swingMode').disabled=!ready;spinChoice.disabled=!ready||$club.value==='putter';if($club.value==='putter')spinChoice.value='neutral';}
   $('cancel').disabled=!canCancel;$('restart').disabled=!['ready','holed'].includes(s.phase);

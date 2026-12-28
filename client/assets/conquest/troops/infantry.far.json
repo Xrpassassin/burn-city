@@ -1,0 +1,28 @@
+{
+ "id": "infantry",
+ "walkFrames": 16,
+ "idleFrame": 16,
+ "height": 1.793,
+ "walkCycleSec": 1.167,
+ "strideMetersPerCycle": 3.967,
+ "verts": 1409,
+ "indices": 4713,
+ "frames": 17,
+ "tris": 1571,
+ "nearTris": 14450,
+ "uvOffset": 0,
+ "idxOffset": 11272,
+ "posOffset": 20700,
+ "nrmOffset": 164418,
+ "min": [
+  -0.3533879101819642,
+  0,
+  -0.91549061014524
+ ],
+ "size": [
+  0.6297897696886592,
+  1.7931359774687372,
+  1.6318859714976457
+ ],
+ "walkBake": "bake-infantry.mjs (Dec 2026)"
+}

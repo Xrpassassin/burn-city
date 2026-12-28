@@ -43,12 +43,20 @@ try{
   async function layout(gesture){
    const v=await page.evaluate(()=>{
     const box=id=>{const r=document.getElementById(id).getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom}};
-    return {field:box('field'),dock:box('controls'),wind:box('windCue'),ball:box('trackball'),scroll:document.documentElement.scrollHeight,scrollWidth:document.documentElement.scrollWidth};
+    const status=document.querySelector('#message');
+    return {field:box('field'),dock:box('controls'),wind:box('windCue'),ball:box('trackball'),
+     message:box('message'),messageText:status.textContent,messageScrollWidth:status.scrollWidth,messageClientWidth:status.clientWidth,
+     header:getComputedStyle(document.body).gridTemplateRows,dockRows:getComputedStyle(document.querySelector('#controls')).gridTemplateRows,
+     hole:window.__golfDebug().course.hole,scroll:document.documentElement.scrollHeight,scrollWidth:document.documentElement.scrollWidth};
    });
    assert.ok(v.scroll<=height+1&&v.scrollWidth<=width+1,'round controls no document scroll '+JSON.stringify(v));
    assert.ok(side?v.dock.x>=v.field.right-.1:v.dock.y>=v.field.bottom-.1,'round field and dock separate');
    assert.ok(v.wind.x>=v.field.x&&v.wind.right<=v.field.right+1&&v.wind.y>=v.field.y&&v.wind.bottom<=v.field.bottom+1);
-   if(gesture)assert.ok(v.field.h>=height*.45&&v.ball.w>=82&&Math.abs(v.ball.w-v.ball.h)<.1,'native compact field and trackball');
+   if(gesture){
+    const compactFit=v.field.h>=height*.45&&v.ball.w>=82&&Math.abs(v.ball.w-v.ball.h)<.1;
+    if(!compactFit&&shots)await page.screenshot({path:shots+'/layout-failure-round-'+roundFlag+'-hole-'+v.hole+'-'+width+'x'+height+'.png'});
+    assert.ok(compactFit,'native compact field and trackball '+JSON.stringify(v));
+   }
    else assert.ok(v.field.h>=120,'visible course with fine controls');
    for(const el of await page.locator('#controls button:visible,#controls select:visible,#controls input:visible,#return,#roundFormat').all()){
     const r=await el.boundingBox();assert.ok(r&&r.width>=44&&r.height>=44&&r.x>=-.1&&r.y>=-.1&&r.x+r.width<=width+1&&r.y+r.height<=height+1,'round 44px control fits '+JSON.stringify({id:await el.getAttribute('id'),r}));
@@ -119,6 +127,11 @@ try{
     holeIds.push(v.course.id);terrainHashes.push(v.courseArt.terrain);
     if(!await ball.isVisible()){await press(toggle);await readyHole(i+1,v.renderCount)}
     const visible=await layout(true);const image=await pixels('round-hole-'+(i+1)+'-tee');
+    if(six&&i===5){
+     assert.equal(visible.messageText,'Lay up or carry river. Water: +1 stroke, re-hit.');
+     assert.ok(visible.messageScrollWidth<=visible.messageClientWidth,'River Reach hint is not horizontally clipped');
+     if(width<=360&&height<=600)assert.ok(visible.message.h<=13.1,'full River Reach tee hint stays on one line '+JSON.stringify(visible));
+    }
     evidence.push({id:v.course.id,tee:v.course.tee,pin:v.course.pin,field:visible.field,memory:v.gpuMemory,pixels:image});
     const art=await ball.evaluate(e=>e.toDataURL());
     await drag([[.5,.34],[.5,.86]],touch);assert.equal((await snap()).state.strokes,0);assert.notEqual(await ball.evaluate(e=>e.toDataURL()),art,'native spinner movement without accidental shot');
@@ -135,6 +148,16 @@ try{
      const failed=(await snap()).state;assert.equal(failed.contactCount,1);assert.equal(failed.ball.x,v.course.tee.x);assert.equal(failed.ball.z,v.course.tee.z);
      assert.equal(failed.shot.firstLanding.lie,'water');assert.ok(failed.shot.waterHazard);assert.match(await page.locator('#message').textContent(),/Water hazard.*penalty/);
      if(shots)await page.screenshot({path:shots+'/river-water-reset-'+width+'.png'});
+     // The explanatory penalty status also fits while playing with the actual
+     // spinner, and changing the input mode never rolls back the penalty.
+     if(await map.getAttribute('aria-expanded')==='true')await press(map);
+     let frame=(await snap()).renderCount;await press(toggle);await readyHole(i+1,frame);
+     const postWater=await layout(true);assert.match(postWater.messageText,/Water hazard.*penalty/);
+     assert.ok(postWater.messageScrollWidth<=postWater.messageClientWidth,'water penalty status is not horizontally clipped');
+     assert.equal((await snap()).state.strokes,2);
+     if(shots)await page.screenshot({path:shots+'/river-water-reset-gesture-'+width+'.png'});
+     frame=(await snap()).renderCount;await press(toggle);await readyHole(i+1,frame);await layout(false);
+     assert.equal((await snap()).state.penalties,1);
     }
     for(let j=0;j<plan[i].length;j++){
      const [id,angle,power,spin]=plan[i][j];
@@ -231,6 +254,7 @@ try{
    // location for the actual native small-phone entry.
    await press(page.locator('#return'));await page.waitForURL(u=>u.origin===base&&(u.pathname==='/'||u.pathname==='/index.html'),{timeout:120000});
    if(start){const ret=await readyCity();assert.equal(ret.mode,'explore');assert.ok(Math.hypot(...ret.p.map((v,i)=>v-start.p[i]))<.05);assert.ok(Math.abs(ret.yaw-start.yaw)<.01);if(five){assert.ok(Math.abs(ret.pitch-start.pitch)<.01,'same originating camera pitch');assert.ok(await page.evaluate(()=>!sessionStorage.getItem('bc_golf_return_v1')&&!sessionStorage.getItem('bc_golf_city_return_v2')&&!new URL(location.href).searchParams.has('golfReturn')),'bound return consumed once');console.log('five-hole exact City return pose',width,JSON.stringify({start,ret}));}}
+   if(six&&start&&shots)await page.screenshot({path:shots+'/river-return-city-'+width+'.png'});
    assert.deepEqual(errors,[]);
    console.log('round '+roundFlag+' '+width+'x'+height,JSON.stringify({total,evidence,terrainHashes,exactCityReturn:!!start}));
   }finally{await cdp?.detach();await ctx.close()}

@@ -88,6 +88,11 @@
   "client/assets/buildings/scifi-b6.gltf": "d70baa428bb55c8eff0f61574445ac1c2872dc903cc41d024ca4de563e99cbd8",
   "client/assets/buildings/scifi-b7.bin": "dbb1f3b6501b3f7d1fd063722b08d2c41ad8cb9739f4784f0d25075beef13c20",
   "client/assets/buildings/scifi-b7.gltf": "483589cdf5c081243bb42080bb9c4fd955d6dc9b2e897d54663c3cc70425889e",
+  "client/assets/chicken-apparel/aviator-goggles.glb": "ec12015a9fcfa13fe05b256f4a0a7d9f16794909f347cf33a882f6dd69b2c54d",
+  "client/assets/chicken-apparel/aviator-sunglasses.glb": "45880d80dbcfcbe19b8aa121dfcc49c3c1bc24e2b831a4304f42e5323008f75b",
+  "client/assets/chicken-apparel/bandana.glb": "340118d915643c9169bd98f0b56d9991e3c817c6bca21c0f6ec074319358e147",
+  "client/assets/chicken-apparel/gold-crown.glb": "4a650542d2a8b73d9e0e490dac80a2b41e56f2ac4542bd3cd5dc21e5bfd1ea1b",
+  "client/assets/chicken-apparel/spiked-collar.glb": "b8e8e08ef0a93544bc91ad7bacb6e5071aff0c074adf713e0271db3ab0fd7881",
   "client/assets/chicken-arena/blacktide-hen.glb": "2c0ccbb58c65587a19814cd1d00a041bebafb249e67377b8c741acbb0c6a0fc2",
   "client/assets/citizens/army-officer.bin": "e651ca5040d0b82c3cc60e39aa7e0320f85cdb67a5b23dd4d35fbe8d7782c373",
   "client/assets/citizens/army-officer.classic.far.bin": "4d3aedb8b2d234f9b6d9fccb4baadc7016062ad2e7b12faba5c22ac4c1e9a40b",
@@ -315,6 +320,8 @@
   "client/assets/infamous-vehicles/warden-mech.glb": "b5bf8842cfb43e11fe60d32e0781fc3850a239d61f7605543b87471ebc140558",
   "client/assets/nft-avatars/prototypes/burned-knight-local-far.glb": "f103d8f0d6fe44c54e0e0046992ef53310b5b12d1c807dbad949bfeb349cc83a",
   "client/assets/nft-avatars/prototypes/burned-knight-local-near.glb": "910800457c6ee69d30bd9697d83a20a5bbb5ee5107e450fe3c2cbc777c8454c2",
+  "client/assets/players/fire-wolf.glb": "8301ea79b01641e71221d3e3bbe8973f2efe5d8fce4541a4b04f785bd5ab943e",
+  "client/assets/players/firekeeper-wolf.glb": "1b47016e151a772cc4c8dcf4981085feba1c4b0d1465b408c85d3d4cfdc81e59",
   "client/assets/players/gas-mask-guy-body.bin": "2c366e229ca742b6d782358f1d30ed724d6f9edc51e854d230276e41d75d58e7",
   "client/assets/players/gas-mask-guy-body.gltf": "a596906a2793a6fe0b8792c3f1209bf3649fedadf876490a46da4a3fb6ab95e7",
   "client/assets/players/gas-mask-guy-lod.bin": "55a9a03943f20745be178bc3e010784f79d14657fad91a2a7d2820f9a01579c5",
@@ -323,6 +330,7 @@
   "client/assets/players/gas-mask-guy.gltf": "3ce1bbbfc1bca81fc233042ef5c67891f9e45e646d5ffc238606ea320578dde2",
   "client/assets/players/hover-mage/hover-mage-lod.glb": "75c51d62bcee05d547b575b002592954b3d29038355f65e5ffd8d74a50d8407a",
   "client/assets/players/hover-mage/hover-mage.glb": "8ec3b872746cf270731c01280acf50ace283cae6a46415fe9012cf7c3c725503",
+  "client/assets/players/racc-companion.glb": "5e63105b536d28d90ba57a1a7d657e7c0690c6b01facc538ae2deda4eb46b6d5",
   "client/assets/props/arcade.bin": "b60e4c5f4ba87d99cca8ad78b2cb8b6749238200d3a9917dfb233c7ba421d45d",
   "client/assets/props/arcade.gltf": "a7ac6f96bec41bbb9e8c12b96d8ccbb6ffba4457950121df572f3752df553349",
   "client/assets/props/duck.bin": "3282ca3f67446ccb80ff7e01e9df73e06a8c52d958e5fc89252bd2d5376c3426",
@@ -392,13 +400,7 @@
   "client/undercroft/assets/models/dungeon_props.glb": "4f3e9b5b32a3815a6641d98869f30b229a5fad3b54e39bcaa42da080ce8bd9eb",
   "client/undercroft/assets/models/folk/folk_anims.glb": "ae368633002f0c9a7e93d3ff970868f143ce7285f2bd13540bb73474d0a709bd",
   "client/undercroft/assets/models/folk/folk_f.glb": "3ef6d2251e547e39885a777640882b2eb83767287a637fa1a66bf83ef63bec9e",
-  "client/undercroft/assets/models/folk/folk_m.glb": "a88d98060b6bded7b70a8c46797e12aabd4fb8232988dbed06ffa17077da3de2",
-  "client/assets/players/racc-companion.glb": "5e63105b536d28d90ba57a1a7d657e7c0690c6b01facc538ae2deda4eb46b6d5",
-  "client/assets/chicken-apparel/aviator-goggles.glb": "ec12015a9fcfa13fe05b256f4a0a7d9f16794909f347cf33a882f6dd69b2c54d",
-  "client/assets/chicken-apparel/aviator-sunglasses.glb": "45880d80dbcfcbe19b8aa121dfcc49c3c1bc24e2b831a4304f42e5323008f75b",
-  "client/assets/chicken-apparel/bandana.glb": "340118d915643c9169bd98f0b56d9991e3c817c6bca21c0f6ec074319358e147",
-  "client/assets/chicken-apparel/gold-crown.glb": "4a650542d2a8b73d9e0e490dac80a2b41e56f2ac4542bd3cd5dc21e5bfd1ea1b",
-  "client/assets/chicken-apparel/spiked-collar.glb": "b8e8e08ef0a93544bc91ad7bacb6e5071aff0c074adf713e0271db3ab0fd7881"
+  "client/undercroft/assets/models/folk/folk_m.glb": "a88d98060b6bded7b70a8c46797e12aabd4fb8232988dbed06ffa17077da3de2"
  },
  "masked": {}
 }

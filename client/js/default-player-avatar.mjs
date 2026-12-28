@@ -1,3 +1,4 @@
+import { isWolfModel, mountFireWolf } from './fire-wolf-avatar.mjs';
 import { wardrobeModel } from './wardrobe-catalog.mjs';
 import { mountFolkAvatar } from './folk-avatar.mjs';
 import * as THREE from 'three';
@@ -99,6 +100,8 @@ export function mountDefaultPlayerAvatar(root, {
   height = 2, yaw = 0, offset = [0, 0, 0], seated = false,
   variant = 'thirdPerson', lod = false, tint, fallback, model = 'gas-mask-guy', firekeeper = false, onFirekeeperVisual
 } = {}) {
+  if (!firekeeper && isWolfModel(model) && variant === 'thirdPerson') return mountFireWolf(root, { model, height, yaw, offset, seated, lod, fallback });
+  if (!firekeeper && isWolfModel(model)) return { update() {}, dispose() {}, setVisible() {} };
   if (!firekeeper && wardrobeModel(model) && variant === 'thirdPerson') return mountFolkAvatar(root, { height, yaw, offset, seated, fallback, model });
   if (!firekeeper && wardrobeModel(model)) return { update() {}, dispose() {}, setVisible() {} };
   if (!firekeeper && model === 'hover-mage' && variant === 'thirdPerson') return mountHoverMage(root, { height, yaw, offset, seated, lod, fallback });

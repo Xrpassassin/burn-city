@@ -13,7 +13,7 @@ process.env.JETPACK_FREE_CITY = configured;
 const Pay = require('../server/payments');
 const Wardrobe = require('../server/avatar-wardrobe');
 const Looks = require('../server/player-look');
-const { WARDROBE, FREE_HUMAN_LOOKS, wardrobeItem, SKIN_PRICE_DROPS } = require('../client/js/wardrobe-catalog.mjs');
+const { WARDROBE, FREE_HUMAN_LOOKS, FREE_WOLF_LOOKS, wardrobeItem, SKIN_PRICE_DROPS } = require('../client/js/wardrobe-catalog.mjs');
 
 async function main() {
   const owner = 'rNbR4Gw9d9JRLdkb4rAhkWDcJyKRk39FoA';
@@ -41,7 +41,7 @@ async function main() {
   Jetpack._db().prepare('INSERT INTO jp_grants VALUES(?,?,?,?,?)').run(other, 'city', 'paid', null, Date.now());
   assert(Jetpack.ownsCity(other));
   assert.equal(Wardrobe.state(other).exempt, false);
-  assert.deepEqual(Wardrobe.state(regular).owned, FREE_HUMAN_LOOKS.map(({ id }) => id));
+  assert.deepEqual(Wardrobe.state(regular).owned, [...FREE_HUMAN_LOOKS, ...FREE_WOLF_LOOKS].map(({ id }) => id));
   assert.equal(FREE_HUMAN_LOOKS.length, 6);
   for (const { id, wire } of FREE_HUMAN_LOOKS) {
     assert(Wardrobe.canEquip(null, id));

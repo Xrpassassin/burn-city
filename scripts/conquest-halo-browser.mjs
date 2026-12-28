@@ -13,7 +13,7 @@ try {
     try {
       const faults = []; page.on('pageerror', e => faults.push(e.message));
       await page.route('**/api/**', r => r.fulfill({ status: 404, json: {} }));
-      await page.goto(base + '/conquest/?conquesttest=1&coop=0&practice=0&tier=low&commander=0', { waitUntil: 'domcontentloaded' });
+      await page.goto(base + '/conquest/?incursion=0&conquesttest=1&coop=0&practice=0&tier=low&commander=0', { waitUntil: 'domcontentloaded' });
       await page.locator('#cqDeploy').waitFor({ timeout: 60000 });
       await page.evaluate(() => { const b = document.getElementById('cqAutoFire'); b.checked = false; b.dispatchEvent(new Event('change')); });
       if (!touch) await page.evaluate(() => { const b = document.getElementById('cqAutoMelee'); b.checked = false; b.dispatchEvent(new Event('change')); });
@@ -79,7 +79,7 @@ try {
   // kill switch: ?halo=0 = no shield bar, no buttons, no shields in the core
   const page = await browser.newPage({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true });
   await page.route('**/api/**', r => r.fulfill({ status: 404, json: {} }));
-  await page.goto(base + '/conquest/?conquesttest=1&coop=0&practice=0&tier=low&halo=0', { waitUntil: 'domcontentloaded' });
+  await page.goto(base + '/conquest/?incursion=0&conquesttest=1&coop=0&practice=0&tier=low&halo=0', { waitUntil: 'domcontentloaded' });
   await page.locator('#cqDeploy').click({ timeout: 60000 });
   await until(page, () => window.__conquest?.alive);
   const off = await page.evaluate(() => ({ halo: window.__conquest.halo(), melee: !!document.getElementById('cqMelee'), sh: window.__conquest.P.shMax || 0, st: window.__conquest.st.halo }));

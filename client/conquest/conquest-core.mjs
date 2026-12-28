@@ -4,6 +4,7 @@
 // tests. Sides: 'p' = the player's faction, 'e' = the enemy power (another faction, the Vorr or the Lattice).
 export const RING = 9, FIELD = 120, BLEED_S = 2.5, MAX_S = 480, RESPAWN_S = 4, TICKETS = 150;
 import { gunOf, falloff } from './gunplay-core.mjs';
+import { TERRAIN, terrainRocks } from './incursion-core.mjs';
 import { shieldMax, absorb, regen, onDeath, sees, noise, tactics, tickNades, formSquads, leaderOf, NADES, HEAR_R } from './combat-core.mjs';
 // Classes (Battlefront II style): three open from the start, three unlocked with renown (server-recorded, war-core
 // RENOWN; in-game only). One ability each (Q / the ability button; AI uses theirs too). unlock = renown needed.
@@ -91,8 +92,10 @@ export const SURFACE = Object.freeze({ burn: { name: 'Moon dust plain', ground: 
 export function rng(seed) { let s = (seed >>> 0) || 1; return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296); }
 export function hash32(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
 // the battlefield for a sector: 3 posts on a diagonal (attacker A, centre B, defender C), cover rocks (deterministic)
-export function makeMap(sector) {
+// terrain (Incursions, incursion-core.mjs): an id from TERRAIN reshapes the cover + height scale; none = the classic map
+export function makeMap(sector, terrain = null) {
   const r = rng(hash32('conquest:' + sector)), posts = [{ id: 'A', x: -78, z: 62 }, { id: 'B', x: (r() - .5) * 20, z: (r() - .5) * 20 }, { id: 'C', x: 78, z: -62 }];
+  if (terrain && TERRAIN[terrain]) { const T = TERRAIN[terrain]; return { sector, posts, rocks: terrainRocks(terrain, posts, r, { RING, FIELD }), terrain, hk: T.hk, slow: T.slow }; }
   const rocks = [];
   for (let i = 0; rocks.length < 22 && i < 400; i++) {
     const x = (r() - .5) * FIELD * 1.8, z = (r() - .5) * FIELD * 1.8, rad = 2.2 + r() * 3.6;
@@ -102,7 +105,7 @@ export function makeMap(sector) {
   }
   return { sector, posts, rocks };
 }
-export const heightAt = (map, x, z) => Math.sin(x * .045 + hash32(map.sector) % 7) * 1.1 + Math.cos(z * .038) * .9 + Math.sin((x + z) * .021) * 1.6;
+export const heightAt = (map, x, z) => (map.hk ?? 1) * (Math.sin(x * .045 + hash32(map.sector) % 7) * 1.1 + Math.cos(z * .038) * .9 + Math.sin((x + z) * .021) * 1.6);
 const inField = v => Math.max(-FIELD, Math.min(FIELD, v));
 export function pushOut(map, x, z, rad = .45) {   // slide out of rocks + clamp to the field
   for (const o of map.rocks) { const dx = x - o.x, dz = z - o.z, d = Math.hypot(dx, dz), m = o.r + rad; if (d < m) { const k = d > 1e-6 ? m / d : 0; x = o.x + dx * k || o.x + m; z = o.z + dz * k; } }
@@ -122,7 +125,7 @@ export function los(map, a, b) {   // line of sight (rocks are tall cylinders)
 // ---------- battle state
 // opts: { sector, me (power), foe (power), defend (player side holds B+C), cap (max units incl. humans), bonus (extra p tickets), seed }
 export function createBattle(o) {
-  const map = makeMap(o.sector), cap = Math.max(4, Math.min(24, o.cap | 0 || 12));
+  const map = makeMap(o.sector, o.terrain), cap = Math.max(4, Math.min(24, o.cap | 0 || 12));
   const own = o.defend ? ['e', 'p', 'p'] : ['p', null, 'e'];
   const st = { map, me: o.me, foe: o.foe, defend: !!o.defend, t: 0, tickets: { p: TICKETS + (o.bonus | 0), e: TICKETS }, bleed: 0, over: null, seq: 1, feed: [],
     posts: map.posts.map((p, i) => ({ ...p, own: own[i], prog: own[i] === 'p' ? 1 : own[i] === 'e' ? -1 : 0, who: '' })), units: [], cap, aim: o.aim !== false, halo: o.halo !== false, shots: [], shotSeq: 0, rand: rng(o.seed || hash32(o.sector + o.me + o.foe)) };
@@ -194,6 +197,7 @@ export function aimSpread(st, u, v) {
   s *= 1 + (u.sup || 0) * .6;
   if (aura(st, u)) s *= .85;
   if (u.focus) s *= .4;
+  if (st.spreadK) s *= st.spreadK[u.side] ?? 1;   // Incursion battle rating
   return s;
 }
 // shot log for the page FX: { n (seq), t, id (shooter), side, cls, to: [x,y,z], hit, kind: 'bolt'|'rocket', at (target id) }
@@ -258,9 +262,10 @@ export function ability(st, u) {
   if (!u.ai || st.feedAb) say(st, `${u.name}: ${a.name}`);
   return true;
 }
-export const speedOf = (st, u) => (u.wx?.id === u.cls ? u.wx.speed : CLASSES[u.cls].speed) * (u.buff === 'sprint' && u.buffT > st.t ? 1.6 : 1);
+export const speedOf = (st, u) => (u.wx?.id === u.cls ? u.wx.speed : CLASSES[u.cls].speed) * (u.buff === 'sprint' && u.buffT > st.t ? 1.6 : 1) * (st.map.slow ?? 1) * (u.slowT > st.t ? .65 : 1);   // terrain mud + leg crit (Incursions)
 export function hurt(st, v, dmg, by = null) {
-  if (!v.alive) return 0; if (v.buff === 'shield' && v.buffT > st.t) dmg *= .4; const total = dmg; dmg = absorb(st, v, dmg); v.hp -= dmg;
+  if (!v.alive) return 0; if (v.buff === 'shield' && v.buffT > st.t) dmg *= .4; if (st.toughK) dmg *= st.toughK[v.side] ?? 1; const total = dmg; dmg = absorb(st, v, dmg); v.hp -= dmg;
+  if (v.hp > 0 && st.crit) st.crit(st, v, dmg, by);   // Incursion component crits (jam / leg)
   if (v.hp <= 0) { v.hp = 0; v.alive = false; v.deaths++; v.respawn = RESPAWN_S; st.tickets[v.side] = Math.max(0, st.tickets[v.side] - 1); if (by) { by.kills++; if (!by.ai || !v.ai) say(st, `${by.name} ✖ ${v.name}`); } onDeath(st, v); }
   return total;
 }

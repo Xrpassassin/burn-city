@@ -152,7 +152,7 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
   function warViewFor(key, s) {
     const t=now(), w=WR.warView(WAR(),t/1000);
     if(outpostsOn())for(const sec of w.sectors){const site=store.outposts[sec.id]; sec.outpost=!!site&&site.faction===sec.own;}
-    return {on:warOn(),...w,me:WR.playerView(warRec(key),s.faction,t),serverTime:t,...(capOn()&&{cap:capView(key,t)})};
+    return {on:warOn(),incursion:process.env.INCURSIONS!=='0',...w,me:WR.playerView(warRec(key),s.faction,t),serverTime:t,...(capOn()&&{cap:capView(key,t)})};
   }
   function visitOp(key,s,b) {
     const t=now(), bad=reason=>({ok:false,reason}),sec=typeof b.sector==='string'&&Object.hasOwn(WR.SECTOR,b.sector)?WR.SECTOR[b.sector]:null;
@@ -194,7 +194,7 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
         if (at.system !== s.system || Math.hypot(p.x - at.x, p.y - at.y, p.z - at.z) > WR.WAR.wingKm * 1000) return { ok: false, reason: 'too_far' };
         const rec = warRec(key); rec.wing = { id: L.id, until: t + WR.WAR.wingMs }; warSave(key, rec); return { ok: true, wing: rec.wing };
       }
-      case 'war-battle-start': {   // Ground Conquest: your faction vs the sector's owner (or its top challenger when you hold it);
+      case 'war-battle-start': {   // Ground battles ("Incursions" in the UI; internal ids stay conquest): your faction vs the sector's owner (or its top challenger when you hold it);
         // practice:true = anyone, any joinable side, no territory/XP (renown only), own daily cap
         if (process.env.SPACE_CONQUEST === '0') return { ok: false, reason: 'closed' };
         const sec = WR.SECTOR[body.sector]; if (!sec || sec.home) return { ok: false, reason: 'bad_sector' };

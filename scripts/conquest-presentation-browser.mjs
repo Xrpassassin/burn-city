@@ -18,7 +18,7 @@ try {
         // Account-mismatched look falls back to Basic on desktop, named equipped look on mobile.
         localStorage.setItem('bc-equipped-character', JSON.stringify({ account: touch ? 'rFixture' : 'rOther', model: 'ashenborn' }));
       }, { touch });
-      await page.goto(base + '/conquest/?conquesttest=1&coop=0&tier=low', { waitUntil: 'domcontentloaded' });
+      await page.goto(base + '/conquest/?incursion=0&conquesttest=1&coop=0&tier=low', { waitUntil: 'domcontentloaded' });
       await page.locator('#cqDeploy').click({ timeout: 60000 });
       await page.waitForFunction(() => {
         const m = window.__conquest?.models();

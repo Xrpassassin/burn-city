@@ -23,6 +23,33 @@ export const NEAR_IN = 24, NEAR_OUT = 30;
 export const LOWER = /^(root|pelvis|thigh_|calf_|foot_|ball_)/;
 const TEAM_DEFAULT = [512 / 1024, 384 / 512, 64 / 1024, 64 / 512];
 
+// Skin tones (Dec 28 follow-up): the atlas skin region (glTF uv x .5–.75, y 0–.5; base tone #b88a6a) is multiplied per soldier by
+// one of these, in the near material (uniform) and in the far crowd (per instance), so a squad isn't one face. toneOf is stable per id.
+export const SKIN_RECT = Object.freeze([.5, 0, .25, .5]);
+export const TONES = Object.freeze([[1.12, 1.05, 1], [1, 1, 1], [.74, .62, .54], [.5, .4, .34]]);
+export const toneOf = id => { let h = Math.imul((id | 0) ^ 0x2545f491, 2654435761) >>> 0; h ^= h >>> 15; h = Math.imul(h, 0x85ebca6b) >>> 0; h ^= h >>> 13; return (h >>> 0) % TONES.length; };
+
+// AI crouch at cover (Dec 28 follow-up; the core has no crouch, so this is presentation + a lower hitbox, see gunplay-core rayHit):
+// an AI soldier crouches when he holds still at his cover point, or stands still while engaging right beside a cover piece that sits
+// between him and his target. He peeks up ~1.1 s of every 3.2 s to fire and stays down while reloading.
+export const CROUCH_H = 1.25;
+export function coverCrouch(u, rocks, tgt, t, gait = 0) {
+  if (!u?.alive || gait > .35) return false;
+  let cover = !!(u.coverPt && Math.hypot(u.coverPt.x - u.x, u.coverPt.z - u.z) < 1.4);
+  if (!cover && tgt && rocks) {
+    const tx = tgt.x - u.x, tz = tgt.z - u.z, tl = Math.hypot(tx, tz) || 1;
+    for (const o of rocks) {
+      let cx = o.x, cz = o.z;
+      if (o.x2 !== undefined) { const dx = o.x2 - o.x, dz = o.z2 - o.z, k = Math.max(0, Math.min(1, ((u.x - o.x) * dx + (u.z - o.z) * dz) / (dx * dx + dz * dz || 1))); cx = o.x + dx * k; cz = o.z + dz * k; }
+      const ox = cx - u.x, oz = cz - u.z, d = Math.hypot(ox, oz);
+      if (d - (o.r || 1) < 1.3 && (ox * tx + oz * tz) / ((d || 1) * tl) > .35) { cover = true; break; }
+    }
+  }
+  if (!cover) return false;
+  if (u.reload > 0) return true;
+  return ((t / 3.2 + (u.id * .618) % 1) % 1) > .35;
+}
+
 // lod for a soldier at distance d (m): 'near' (full rig), 'far' (instanced crowd); `held` = already in the near pool
 export const lodFor = (d, held = false) => d < (held ? NEAR_OUT : NEAR_IN) ? 'near' : 'far';
 export const classOf = cls => CLASSES.includes(cls) ? cls : 'trooper';
@@ -54,9 +81,25 @@ export async function loadSoldierKit(url = SOLDIER_URL) {
   return { scene: g.scene, mesh, geos, clips, lo, up, team, material: mesh.material, mats: new Map(), tris: Object.fromEntries(CLASSES.map(c => [c, geos[c].index.count / 3])) };
 }
 
-// one material per side (same program): a copy of the atlas with the team swatch painted the side's colour
-export function teamMaterial(kit, css) {
-  if (kit.mats.has(css)) return kit.mats.get(css);
+// skin tone on a soldier material: one shared program ('soldier-tone'), the tone + skin rect are per-material uniforms
+function toneMaterial(m, tone) {
+  const k = TONES[tone] || TONES[1];
+  m.userData.tone = tone;
+  m.onBeforeCompile = sh => {
+    sh.uniforms.skinTone = { value: new THREE.Vector3(...k) }; sh.uniforms.skinRect = { value: new THREE.Vector4(...SKIN_RECT) };
+    sh.fragmentShader = 'uniform vec3 skinTone;\nuniform vec4 skinRect;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+#ifdef USE_MAP
+if (vMapUv.x >= skinRect.x && vMapUv.x < skinRect.x + skinRect.z && vMapUv.y >= skinRect.y && vMapUv.y < skinRect.y + skinRect.w) diffuseColor.rgb *= skinTone;
+#endif`);
+  };
+  m.customProgramCacheKey = () => 'soldier-tone';
+  return m;
+}
+// one material per side and skin tone (same program): the side's copy of the atlas has the team swatch painted the side's colour
+export function teamMaterial(kit, css, tone = 1) {
+  const key = css + '|' + tone;
+  if (kit.mats.has(key)) return kit.mats.get(key);
+  if (tone !== -1 && kit.mats.has(css + '|-1')) { const m = toneMaterial(kit.mats.get(css + '|-1').clone(), tone); kit.mats.set(key, m); return m; }
   const m = kit.material.clone(), img = kit.material.map?.image;
   if (img && typeof document !== 'undefined' && img.width) {
     const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const x = c.getContext('2d'); x.drawImage(img, 0, 0);
@@ -65,7 +108,8 @@ export function teamMaterial(kit, css) {
     const t = new THREE.CanvasTexture(c), s = kit.material.map; t.flipY = s.flipY; t.colorSpace = s.colorSpace; t.wrapS = s.wrapS; t.wrapT = s.wrapT; t.anisotropy = s.anisotropy;
     m.map = t;
   }
-  kit.mats.set(css, m); return m;
+  kit.mats.set(css + '|-1', m);   // the side's untoned base (shares its atlas copy with every tone)
+  return teamMaterial(kit, css, tone);
 }
 
 // one soldier: a clone of the rig with layered actions. state: see driveSoldier
@@ -160,7 +204,8 @@ export function createSoldierPool(scene, kit, { lowTier = false, tint = {} } = {
         }
         want.add(u.id);
         setSoldierClass(s, kit, u.cls);
-        if (s.side !== u.side) { s.mesh.material = teamMaterial(kit, tint[u.side] || '#ffffff'); s.side = u.side; }
+        const tone = toneOf(u.id);
+        if (s.side !== u.side || s.tone !== tone) { s.mesh.material = teamMaterial(kit, tint[u.side] || '#ffffff', tone); s.side = u.side; s.tone = tone; }
         s.root.visible = true;
         if (u.alive) { s.root.position.set(u.x, yOf(u.x, u.z), u.z); s.root.rotation.y = Math.PI - u.yaw; s.at.set(u.x, 0, u.z); }
         else s.dieT += dt;
@@ -170,7 +215,7 @@ export function createSoldierPool(scene, kit, { lowTier = false, tint = {} } = {
       return want;
     },
     hideAll() { for (const s of slots) free(s); byUnit.clear(); },
-    stats: () => ({ pool: N, shown: slots.filter(s => s.root.visible).length, models: ['infantry'], classes: slots.filter(s => s.root.visible).map(s => s.cls), tris: kit.tris,
+    stats: () => ({ pool: N, shown: slots.filter(s => s.root.visible).length, models: ['infantry'], classes: slots.filter(s => s.root.visible).map(s => s.cls), tones: slots.filter(s => s.root.visible).map(s => s.tone), tris: kit.tris,
       slots: slots.filter(s => s.unit).map(s => ({ id: s.unit.id, alive: s.unit.alive, dead: s.dead, dieT: +(s.dieT || 0).toFixed(2), visible: s.root.visible, at: s.root.position.toArray().map(v => +v.toFixed(2)) })) }),
   };
 }

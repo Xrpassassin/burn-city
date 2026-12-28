@@ -121,12 +121,14 @@ jobs:
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for i in {1..30}; do curl -fsS http://127.0.0.1:8387/health && break; sleep .3; done
           GOLF_ROUND_SIZE=5 GOLF_SHOTS=/tmp/golf-five-shots node scripts/golf-round-browser.mjs http://127.0.0.1:8387
+          GOLF_ROUND_SIZE=6 GOLF_SHOTS=/tmp/golf-six-shots node scripts/golf-round-browser.mjs http://127.0.0.1:8387
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: golf-five-native-shots
           path: |
             /tmp/golf-five-shots
+            /tmp/golf-six-shots
             /tmp/golf-five-preview.log
           if-no-files-found: ignore
 

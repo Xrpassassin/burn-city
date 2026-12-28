@@ -16,6 +16,7 @@ export function predict(course,{ball,wind},{club,aim,power,spin}){
       bounce={...shot.firstLanding};
       path.push(bounce);
     }
+    if(shot.waterHazard){path.push(shot.waterHazard);return {path,bounce,end:null,out:false,water:shot.waterHazard};}
     // Physics has already returned the ball to its previous lie on OOB.
     if(shot.outOfBounds)return {path,bounce,end:null,out:true};
     if(s.phase==='moving'||s.phase==='holed'||s.phase==='ready')path.push({x,z});
@@ -41,7 +42,7 @@ function baseMap(course,world){
   const base=document.createElement('canvas');
   base.width=width;base.height=height;
   const ctx=base.getContext('2d'),{inside,surfaceAt}=modelFor(course);
-  const palette={rough:'#245444',fairway:'#55975b',green:'#a4d679',sand:'#f2cc8a',tee:'#84b283'};
+  const palette={rough:'#245444',fairway:'#55975b',green:'#a4d679',sand:'#f2cc8a',tee:'#84b283',water:'#397e9b'};
   for(let v=0;v<height;v++)for(let u=0;u<width;u++){
     const [x,z]=world(u+.5,v+.5);
     if(!inside(x,z))continue;
@@ -57,7 +58,7 @@ function draw(canvas,course,ball,estimate){
   ctx.setTransform(2,0,0,2,0,0);
   ctx.clearRect(0,0,width,height);
   ctx.drawImage(baseMap(course,world),0,0);
-  const {path,bounce,end}=estimate;
+  const {path,bounce,end,water}=estimate;
   function line(points,color,dashes){
     ctx.beginPath();
     for(const p of points)ctx.lineTo(...project(p));
@@ -65,7 +66,7 @@ function draw(canvas,course,ball,estimate){
   }
   const i=path.indexOf(bounce);
   if(i>0)line(path.slice(0,i+1),'#ffdf89',[4,3]);
-  line(path.slice(Math.max(0,i)),bounce||end?'#befaff':'#ffab80',[]);
+  line(path.slice(Math.max(0,i)),water?'#ffab80':bounce||end?'#befaff':'#ffab80',[]);
   ctx.lineWidth=1.6;ctx.strokeStyle='#09241f';
   const [tx,ty]=project(course.tee),[px,py]=project(course.pin);
   ctx.fillStyle='#fff';ctx.fillRect(tx-4,ty-1,8,3);
@@ -77,6 +78,7 @@ function draw(canvas,course,ball,estimate){
   }
   if(bounce)dot(bounce,7,'#ffdb76');
   if(end)dot(end,4.5,'#88f5ff');
+  if(water)dot(water,4.5,'#ff8264');
   dot(ball,4,'white');
 }
 
@@ -99,10 +101,10 @@ export function mountMap(button,read){
     const metres=p=>Number(distance(ball,p).toFixed(1))+' m';
     title.textContent=gesture?shot.power+'% guide −':'Estimate −';
     carry.textContent=!estimate?'Unavailable':shot.club==='putter'?'Roll only':estimate.bounce?'Carry '+metres(estimate.bounce):'Carry off map';
-    total.textContent=!estimate?'':estimate.out?'Out of bounds':'Total '+metres(estimate.end);
+    total.textContent=!estimate?'':estimate.water?'Water hazard':estimate.out?'Out of bounds':'Total '+metres(estimate.end);
     const note=gesture?'Nominal straight shot. Your flick changes power, direction and curve.':'Estimated shot.';
     const finish=estimate?.end?' Finish on '+modelFor(course).surfaceAt(estimate.end.x,estimate.end.z)+', '+Number(distance(estimate.end,course.pin).toFixed(1))+' m from pin.':'';
-    button.title=note+' White ball, red flag, gold first bounce, blue finish. Minimize map.';
+    button.title=note+(course.river?' White ball, red flag, gold first contact, blue finish, red dot marks predicted water contact.':' White ball, red flag, gold first bounce, blue finish.')+' Minimize map.';
     button.setAttribute('aria-label',button.title+' '+shot.power+'% power. '+carry.textContent+'. '+total.textContent+finish);
   }
   function update(){

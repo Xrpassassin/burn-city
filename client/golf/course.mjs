@@ -76,11 +76,23 @@ export const CYPRESS_HOLLOW=Object.freeze({
   drop:4.8,baseY:-1.8,greenSlope:Object.freeze({x:-.012,z:.006})
 });
 export const FIVE_HOLES=Object.freeze([...FOUR_HOLES,CYPRESS_HOLLOW]);
+// The first real water hazard: a river curls into a dry landward lay-up,
+// then recedes to make the more exposed approach across the bend possible.
+// All coordinates and the water level are shared by art, map and physics.
+export const RIVER_REACH=Object.freeze({
+  ...authoredHole({id:'ember-links-riverreach',name:'River Reach',hole:6,par:4,
+    tee:{x:-12,z:0},pin:{x:19,z:241},bounds:{minX:-57,maxX:52,minZ:-12,maxZ:264},
+    bunkers:[{x:-39,z:139,rx:7,rz:12},{x:-8,z:222,rx:8,rz:9},{x:13,z:257,rx:9,rz:4}],
+    green:{rx:12,rz:13},apron:{rx:16,rz:16},fairwayWidth:15,bend:-18,relief:1.7,seed:50671}),
+  river:true, waterLevel:-1.05, baseY:-1.8,greenSlope:Object.freeze({x:.005,z:-.007})
+});
+export const SIX_HOLES=Object.freeze([...FIVE_HOLES,RIVER_REACH]);
+const riverShore=z=>43-47*Math.exp(-sq((z-76)/26))-8*Math.exp(-sq((z-185)/56));
 // Isolated samplers: no mutable active-course global, so independent rounds
 // can be simulated concurrently. Hole 1 keeps its exact original functions.
 export function modelFor(course=COURSE){
   if(course===COURSE)return {course,surfaceAt,heightAt,slopeAt,inside};
-  if(!FIVE_HOLES.includes(course))throw new TypeError('Unknown authored golf hole');
+  if(!SIX_HOLES.includes(course))throw new TypeError('Unknown authored golf hole');
   const {tee,pin,bounds,bunkers}=course, g={...pin,...course.green},a={...pin,...course.apron};
   const teeShape={...tee,rx:5,rz:7},teeSlope={...tee,rx:8,rz:12};
   const progress=z=>clamp((z-tee.z)/(pin.z-tee.z),0,1);
@@ -95,7 +107,9 @@ export function modelFor(course=COURSE){
     const left=Math.abs(x-(c-19*fork))<w,right=Math.abs(x-(c+15*fork))<w*(1-.42*fork);
     return left&&right?'shared':left?'left':right?'right':null;
   }
+  const shoreDistance=(x,z)=>riverShore(z)-x;
   function lie(x,z){
+    if(course.river&&shoreDistance(x,z)<=0)return 'water';
     if(ell(x,z,teeShape)<=1)return 'tee';
     if(ell(x,z,g)<=1)return 'green';
     if(bunkers.some(b=>ell(x,z,b)<1))return 'sand';
@@ -109,6 +123,12 @@ export function modelFor(course=COURSE){
     y+=(1-greenWeight)*((course.greenSlope?.x??.003)*(x-pin.x)+(course.greenSlope?.z??.002)*(z-pin.z));
     if(course.drop)y+=course.drop*(1-smooth(t));
     for(const b of bunkers){const q=ell(x,z,b);if(q<1)y-=.42*Math.pow(1-q,2);}
+    if(course.river){
+      const bank=shoreDistance(x,z);
+      // A smooth dry bank descends to a horizontal water surface. No
+      // artificial gradient/roll force is applied inside the river.
+      y=course.waterLevel+(y-course.waterLevel)*smooth(bank/4.5);
+    }
     return y;
   }
   function gradient(x,z){const d=.06;return [(elevation(x+d,z)-elevation(x-d,z))/(2*d),(elevation(x,z+d)-elevation(x,z-d))/(2*d)]}

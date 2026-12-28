@@ -40,7 +40,7 @@ export function greenReadText(read){
 // Keep penalty/cancel messages intact: a ball reset must never report a fake 0 m shot.
 export function shotFeedback(state,course=COURSE){
   const shot=state?.shot;
-  if(!shot||!['ready','holed'].includes(state.phase)||shot.outOfBounds||!shot.origin)return null;
+  if(!shot||!['ready','holed'].includes(state.phase)||(shot.outOfBounds||shot.waterHazard)||!shot.origin)return null;
   const total=distance(shot.origin,state.ball);
   const carry=shot.firstLanding?distance(shot.origin,shot.firstLanding):null;
   if(!Number.isFinite(total)||(carry!==null&&!Number.isFinite(carry)))return null;
@@ -81,6 +81,13 @@ export function createPractice({wind={x:0,z:0},course=COURSE}={}){
     state.shot.outOfBounds=true;
     state.penalties++;state.strokes++;Object.assign(state.ball,state.lastLie);rest('Out of bounds. One penalty stroke; ball returned to previous lie.');
   }
+  function water(){
+    // Deliberately use stroke-and-distance in this free practice game.
+    // A shot entering the river must never stop on an invalid playable lie.
+    state.shot.waterHazard={x:state.ball.x,z:state.ball.z};
+    state.penalties++;state.strokes++;Object.assign(state.ball,state.lastLie);
+    rest('Water hazard. +1 penalty; re-hit from prior lie.');
+  }
   function physics(dt){
     const b=state.ball;state.shotElapsed+=dt;
     const oldX=b.x,oldZ=b.z;
@@ -93,7 +100,13 @@ export function createPractice({wind={x:0,z:0},course=COURSE}={}){
       b.x+=b.vx*dt;b.y+=b.vy*dt;b.z+=b.vz*dt;
       const floor=heightAt(b.x,b.z)+BALL_RADIUS;
       if(b.y<=floor&&b.vy<0){
-        const lie=surfaceAt(b.x,b.z),s=SURFACES[lie],shot=state.shot,first=shot.landings++===0;
+        const lie=surfaceAt(b.x,b.z),shot=state.shot,first=shot.landings++===0;
+        if(course.river&&lie==='water'&&inside(b.x,b.z)){
+          if(first)shot.firstLanding={x:b.x,z:b.z,lie};
+          water();return;
+        }
+        // A contact beyond the rectangular authored course is still OOB.
+        const s=SURFACES[lie]??SURFACES.rough;
         // All modes share the same flight. On the first bounce, friction and spin
         // modify horizontal carry-over. Soft rough/sand absorb that extra effect.
         let carry=.67;
@@ -112,11 +125,13 @@ export function createPractice({wind={x:0,z:0},course=COURSE}={}){
 
       }
     }else{
-      const s=SURFACES[surfaceAt(b.x,b.z)], [sx,sz]=slopeAt(b.x,b.z);
+      const lie=surfaceAt(b.x,b.z);if(course.river&&lie==='water'&&inside(b.x,b.z)){water();return;}
+      const s=SURFACES[lie]??SURFACES.rough, [sx,sz]=slopeAt(b.x,b.z);
       b.vx-=sx*9.81*dt;b.vz-=sz*9.81*dt;
       const speed=Math.hypot(b.vx,b.vz), next=Math.max(0,speed-s.roll*dt);
       if(speed>0){b.vx*=next/speed;b.vz*=next/speed;}
       b.x+=b.vx*dt;b.z+=b.vz*dt;b.y=heightAt(b.x,b.z)+BALL_RADIUS;
+      if(course.river&&surfaceAt(b.x,b.z)==='water'&&inside(b.x,b.z)){water();return;}
       // Swept segment-to-cup test, only while the ball is rolling slowly enough to fall.
       const dx=b.x-oldX,dz=b.z-oldZ, ss=dx*dx+dz*dz;
       const t=ss?clamp(((course.pin.x-oldX)*dx+(course.pin.z-oldZ)*dz)/ss,0,1):0;

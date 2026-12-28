@@ -136,6 +136,17 @@ body.golf-compact{min-height:0;grid-template-columns:minmax(0,1fr);grid-template
 
 .golf-round-four .round-scorecard{grid-template-columns:repeat(4,minmax(0,1fr))}
 .golf-round-five .round-scorecard{grid-template-columns:repeat(5,minmax(0,1fr))}
+.golf-round-six .round-scorecard{grid-template-columns:repeat(6,minmax(0,1fr));gap:3px}
+.golf-round-six .round-scorecard span{padding:3px 3px;font-size:10px}
+/* A wider system font can wrap a status message on the smallest portrait
+   phones. Recover 13px of noninteractive spacing for a complete second
+   line while preserving every control's height and the circular trackball.
+   Only the new six-hole format needs this additional portrait margin. */
+@media(max-width:360px) and (max-height:600px){
+ .golf-round-six header{padding-block:2px}
+ .golf-round-six #stats{padding-block:3px}
+ .golf-round-six .compact-controls.gesture-mode{padding-block:2px;row-gap:1px}
+}
 
 /* Same header row on phones: free practice formats are discoverable without
    a private URL, while the City button and the complete course/dock remain. */

@@ -43,6 +43,12 @@ const {mkdirSync}=require('node:fs');
      const dist=target-start,dir=Math.sign(dist);
      if(Math.abs(dist)<(fast?1.25:.19))return;
      const run=fast&&Math.abs(dist)>5;
+     // Stop the coarse touch stroke early, then remeasure after touchEnd.
+     // At 5 m/s with a 50 ms frame cap, 10/50 stick travels at most
+     // .05 m/frame. Six frames from crossing .16 still fit the .19 gate.
+     const fineTouch=touch&&!fast;
+     const trim=fineTouch&&Math.abs(dist)<=1;
+     const margin=run?.75:fineTouch?(trim?.16:.55):.14;
      // City simulation advances by at most 50 ms per rendered frame. Even
      // sprinting the first 97 m takes 176 frames, irrespective of wall time.
      // Fail stalled walks early. The wall cap also covers a frozen renderer.
@@ -65,7 +71,7 @@ const {mkdirSync}=require('node:fs');
         console.log('[walk] '+JSON.stringify(sample));
         if(stalled&&!arrived)throw Error('90 frames without forward progress '+JSON.stringify(sample));
         return arrived;
-       },{axis,target,dir,margin:run?.75:.14,start},{polling:'raf',timeout:420000});
+       },{axis,target,dir,margin,start},{polling:'raf',timeout:420000});
       }catch(error){
        console.error('walk failure before release',name,axis,target,await p.evaluate(()=>{
         const {P,input}=__city,meter=window.__walkMeter;
@@ -89,11 +95,13 @@ const {mkdirSync}=require('node:fs');
       try{
        await send('touchStart');
        if(run){points.push(await center('#tRun',2));await send('touchStart')}
-       joy[axis==='x'?'x':'y']+=dir*(run?54:24);
+       joy[axis==='x'?'x':'y']+=dir*(run?54:trim?10:24);
        await send('touchMove');await wait();
       }finally{await send('touchEnd');await session.detach()}
      }
-     console.log(axis,target,await current());
+     const released=await current();
+     console.log('released',axis,target,{attempt:n+1,trim,margin,released,error:target-released});
+     if(Math.abs(target-released)<(fast?1.25:.19))return;
     }
     assert.fail('missed waypoint '+target);
    }

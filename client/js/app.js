@@ -2466,6 +2466,7 @@ const privateCityLayer=createPrivateCityLayer({pass:comp.passes[0],mainScene:S,m
  clearInput:()=>{for(const k of Object.keys(keys))keys[k]=0;}});
 window.__city.privateLayer=privateCityLayer;
 function frame(){requestAnimationFrame(frame);
+ if(window.__burnTowerOpen&&document.getElementById('towerGolf')?.open){clk.getDelta();return}
  if(!privateCityLayer.active&&chickenRunActive()){
    if(renderChickenRun(R,Math.min(.12,clk.getDelta())))return;
  }

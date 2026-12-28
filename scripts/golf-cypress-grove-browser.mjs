@@ -26,17 +26,17 @@ try {
     await page.waitForFunction(()=>window.__ready&&window.__city?.P?.onGround&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:120000});
     return page.evaluate(()=>({p:window.__city.P.pos.toArray(),yaw:window.__city.input.yp.yaw,pitch:window.__city.input.yp.pitch,mode:window.__city.getMode()}));
    }
-   async function readyHole(h,after=0){
-    await page.waitForFunction(({h,after})=>{
+   async function readyHole(h,after=0,cameraTolerance=.12){
+    await page.waitForFunction(({h,after,cameraTolerance})=>{
      const v=window.__golfDebug?.(),r=document.querySelector('#field').getBoundingClientRect();
-     return v&&v.course.hole===h&&v.rig==='ready'&&v.state.phase==='ready'&&v.renderCount>=after+5&&v.calls>7&&v.cameraError<.12&&
+     return v&&v.course.hole===h&&v.rig==='ready'&&v.state.phase==='ready'&&v.renderCount>=after+5&&v.calls>7&&v.cameraError<cameraTolerance&&
       v.renderedViewport?.width===Math.max(1,Math.floor(r.width))&&v.renderedViewport?.height===Math.max(1,Math.floor(r.height))&&
       v.golferVisible&&v.ballVisible&&[v.ball,v.head,...v.feet].every(p=>p&&p.z>-1&&p.z<1&&document.elementFromPoint(p.x,p.y)?.id==='course');
-    },{h,after},{timeout:60000});
+    },{h,after,cameraTolerance},{timeout:60000});
     const v=await snap();assert.ok(v.grip.left<.05&&v.grip.right<.05&&v.triangles<220000);return v;
    }
    async function capture(name){
-    const v=await readyHole(5),field=await page.locator('#course').boundingBox();
+    const initial=await snap(),v=await readyHole(5,initial.renderCount,.001),field=await page.locator('#course').boundingBox();
     // Unobstructed native camera; fields and avatar/ball projections match
     // after both rounds have reached the same physical lie.
     const png=await page.screenshot(shots?{path:shots+'/'+name+'-'+width+'-'+(grove?'new':'old')+'.png'}:{});

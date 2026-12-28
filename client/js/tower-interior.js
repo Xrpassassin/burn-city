@@ -931,6 +931,7 @@ function groundAt(x, z, y) {
   return g;
 }
 function blocked(x, z, y) {
+  if(venue==='tower'&&Math.abs(y-MEZZ)<2.5&&Penthouse.blocksBay(x,z,PR))return true;
   const top = y + PH, foot = y + STEP;
   for (const b of boxes) if (x + PR > b.x0 && x - PR < b.x1 && z + PR > b.z0 && z - PR < b.z1 && b.y0 < top && b.y1 > foot) return true;
   for (const c of cyls) if (c.y0 < top && c.y1 > foot && (x - c.x) ** 2 + (z - c.z) ** 2 < (c.r + PR) ** 2) return true;
@@ -991,7 +992,7 @@ function towerFrame(dt, t) {
   else {const room=roomAt(P.pos);galleryTextures?.select(room);galleryAtmosphere?.update(room,t);panel?.refreshGalleryOwners?.();}
   // nearest station on this level -> reuse the city's prompt and USE button
   nearSt = null; let bd = 1e9;
-  for (const st of stations) { if (Math.abs(st.y - P.pos.y) > 2.5) continue; const d = Math.hypot(st.x - P.pos.x, st.z - P.pos.z); if (d < st.r && d < bd) { bd = d; nearSt = st; } }
+  for (const st of stations) { if (st.available&&!st.available()) continue; if (Math.abs(st.y - P.pos.y) > 2.5) continue; const d = Math.hypot(st.x - P.pos.x, st.z - P.pos.z); if (d < st.r && d < bd) { bd = d; nearSt = st; } }
   const pr = document.getElementById('prompt');
   if (pr) { pr.style.display = nearSt && !panel ? 'block' : 'none'; if (nearSt) pr.textContent = (TOUCH ? '👆 Tap here · ' : 'E · ') + nearSt.label; }
   document.getElementById('tUse')?.classList.toggle('hot', !!nearSt);
@@ -1228,10 +1229,12 @@ function travelTo(destination) {
   }
 
   panel?.remove(); panel = null;
+  Penthouse.leaveBay();
   P.pos.set(arrival.x, arrival.y, arrival.z); P.vy = 0; P.onGround = true; P.seated = false; P.speed = 0; P.walk = 0; P.bodyYaw = target.yaw;
   CITY.input.yp.yaw = target.yaw; CITY.input.yp.pitch = 0;
   camera.position.set(P.pos.x, P.pos.y + EYE, P.pos.z); camera.rotation.set(0, target.yaw, 0);
   toast(target.message);
+  return true;
 }
 
 
@@ -1283,6 +1286,7 @@ function openResidences() {
 // Penthouse hooks (client/js/penthouse.mjs): building helpers + the tower's panel/toast/travel, nothing else.
 function penthouseApi() {
   return { THREE, scene, M, MEZZ, box, solid, station, animated, P, SRV, TOUCH, travelTo, textPanel, toast, btn,
+    inTower:()=>active&&venue==='tower', root:()=>root,
     get camera() { return camera; }, get city() { return CITY; },
     showPanel(el) { panel?.remove(); panel = el; root?.appendChild(el); }, closePanel() { panel?.remove(); panel = null; },
     async warm() { try { if (CITY?.R?.compileAsync) await CITY.R.compileAsync(scene, camera); } catch (e) { } } };
@@ -1386,6 +1390,7 @@ function close() {
   CITY.input.yp.yaw = saved.yaw; CITY.input.yp.pitch = saved.pitch;
   for (const k of Object.keys(CITY.input.keys)) CITY.input.keys[k] = 0;
   document.body.classList.remove('in-tower'); styleEl?.remove(); styleEl = null;
+  Penthouse.leaveBay();
   panel = null; root?.remove(); root = null; hud = null;
   const pr = document.getElementById('prompt'); if (pr) pr.style.display = 'none';
   window.__interiorVenue = null; dispatchEvent(new CustomEvent('burntower:close', { detail: { venue } }));

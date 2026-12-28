@@ -6,6 +6,7 @@
 // Kill switch ?penthouse=0. Test hooks ?penthousetest=1 (or ?debug=1) -> window.__penthouse.
 import { loungeGolfEnabled, atMat, bayBlocked, buildBay, mat, playGolf } from './penthouse-golf.mjs';
 import { buildPlayerWalker, poseWalker } from './walker.js';
+import { buildFolkNpc } from './folk-npc.mjs';
 import { openNpcChat } from './npc-chat.mjs';
 import { ROOM, VIP_CREW, VIP_LINKS, VIP_COLLECTIONS, crewById, phxDay } from './penthouse-core.mjs';
 
@@ -61,7 +62,11 @@ export function build(api) {
   station('vip-toast', 'VIP toast at the bar', 43.6, y, -4.8, 2.0, [1.2, 1.4, 3.2]);
   // Crew: posed walkers (hover mage / Gas Mask Guy), only drawn when you are in their room.
   for (const spec of VIP_CREW) {
-    const w = buildPlayerWalker({ suit: spec.suit, accent: 0xd7a65e, skin: crew.length % 2, lite: api.TOUCH, model: spec.model });
+    // Dec 28, 2026: the host (Saffron) and the fixer (Marlowe) were floating hover-mage robes; they stand on realistic folk bodies
+    // now (folk-npc.mjs, CC0). Their programs link once the body loads, while they are still hidden (no stall on entering the room).
+    const w = spec.folk ? buildFolkNpc({ suit: spec.suit, accent: 0xd7a65e, skin: spec.folk.skin, sex: spec.folk.sex, armor: spec.folk.armor, hairStyle: spec.folk.hair, hair: spec.folk.hairCol, height: spec.folk.height,
+      onReady: (hero, g) => { const v = g.visible; g.visible = true; void api.warm(); g.visible = v; } })   // compileAsync collects programs synchronously
+      : buildPlayerWalker({ suit: spec.suit, accent: 0xd7a65e, skin: crew.length % 2, lite: api.TOUCH, model: spec.model });
     const fy = spec.vip ? y : 0; w.position.set(spec.post.x, fy, spec.post.z); w.rotation.y = spec.post.yaw; w.visible = false; api.scene.add(w);
     const st = station('vip:' + spec.id, (spec.vip ? 'Talk to ' : 'Velvet rope · ') + spec.name, spec.post.x, fy, spec.post.z, 2.3, [1, 1.9, 1]);
     crew.push({ spec, w, st, ph: Math.random() * 6 });
@@ -171,4 +176,4 @@ export function interact(id) {
   return talk(cid);
 }
 
-if (on && (Q.get('penthousetest') === '1' || Q.get('debug') === '1')) window.__penthouse = { enter, interact, talk, state, crew: () => crew.map(c => ({ id: c.spec.id, visible: c.w.visible, x: c.w.position.x, y: c.w.position.y, z: c.w.position.z })), collections: VIP_COLLECTIONS };
+if (on && (Q.get('penthousetest') === '1' || Q.get('debug') === '1')) window.__penthouse = { enter, interact, talk, state, crew: () => crew.map(c => ({ id: c.spec.id, visible: c.w.visible, x: c.w.position.x, y: c.w.position.y, z: c.w.position.z, folk: c.w.userData.folkNpc ? !!c.w.userData.defaultAvatar?.hero : null })), collections: VIP_COLLECTIONS };

@@ -74,7 +74,7 @@ function makeWanted(clients, emit, dirty, { onEvent=()=>{}, evade=evadeEnabled()
     const pu=state?.pursuit;
     emit({t:'wanted', id:c.id, active:!!state, health:state?.health ?? HEALTH, shield:state?.shield ?? SHIELD, until:state?.until ?? 0, heat:state?.heat ?? 0, pos:state?.position ?? returnTo, why,
       ...(pu?{ev:pu.state,evMs:PURSUE.PURSUIT.evadeMs[Math.max(1,Math.min(3,state.heat|0))],...(pu.state!==PURSUE.EVADE.SEEN?{seen:{x:Math.round(pu.seen.x*10)/10,z:Math.round(pu.seen.z*10)/10}}:{})}:{}),
-      ...(!state&&hitInfo?.down?{down:hitInfo.down}:{}),
+      ...(!state&&hitInfo?.down?{down:hitInfo.down}:{}),...(!state&&Number.isSafeInteger(hitInfo?.by)?{by:hitInfo.by}:{}),
       ...(state?.equipped===LANCER.id?{equipped:LANCER.id}:{}), ...(state?.gear?{armor:Math.round(state.gear.armor.plates*10)/10}:{}), ...(hitInfo?{armorHit:Math.round((hitInfo.armor||0)*10)/10,armorBroke:!!hitInfo.broke}:{})});
     dirty();
   }
@@ -104,12 +104,12 @@ function makeWanted(clients, emit, dirty, { onEvent=()=>{}, evade=evadeEnabled()
     if(kind)reply(c,{t:'wanted-dialog',kind,...(npc?{npc}:{})});
   }
   // `down` says how a 'caught' round ended: 'busted' (patrol) or 'wasted' (a rival's hit or blast).
-  function end(c, why, now, down) {
+  function end(c, why, now, down, by) {
     const state=states.get(c.id);
     if (states.delete(c.id)) {
       if (why === 'caught' || why === 'movement' || why === 'boundary') rejoin.set(c,now+5000);
       Object.assign(c,state.position);
-      publish(c,null,why,state.position,why==='caught'?{down:down||'busted'}:undefined);
+      publish(c,null,why,state.position,why==='caught'?{down:down||'busted',...(down==='wasted'&&Number.isSafeInteger(by)?{by}:{})}:undefined);
       fire(why==='caught'?(down==='wasted'?'wasted':'busted'):why==='leave'?'stand-down':'wanted-end',c,{why,heat:state.heat,x:state.position.x,z:state.position.z});
     }
   }
@@ -181,7 +181,7 @@ function makeWanted(clients, emit, dirty, { onEvent=()=>{}, evade=evadeEnabled()
       const res=hit(v,points);
       hits.push({id,points,armor:Math.round(res.armor*10)/10,broke:res.broke});
       if(id!==g.by){const thrower=states.get(g.by);if(thrower){thrower.strikes=Math.min(3,thrower.strikes+1);crime(clients.get(g.by),thrower,'blast',now,{victim:id});}}
-      if(!v.health){end(other,'caught',now,id!==g.by?'wasted':'busted');if(id!==g.by){skTakedown(g.by,id,now);fire('takedown',clients.get(g.by),{victim:id,victimAcct:subj(other),weapon:'grenade'});}}else{publish(other,v,'blast',undefined,res);if(v.gear)kit(other,v,res.broke?'armor-broke':res.armor>0?'armor-hit':'blast');}
+      if(!v.health){end(other,'caught',now,id!==g.by?'wasted':'busted',id!==g.by?g.by:undefined);if(id!==g.by){skTakedown(g.by,id,now);fire('takedown',clients.get(g.by),{victim:id,victimAcct:subj(other),weapon:'grenade'});}}else{publish(other,v,'blast',undefined,res);if(v.gear)kit(other,v,res.broke?'armor-broke':res.armor>0?'armor-hit':'blast');}
     }
     broadcast({t:'wanted-nade',phase:'blast',id:g.id,by:g.by,x:at.x,y:at.y,z:at.z,radius:GEAR.GRENADES.radius,hits});
   }
@@ -222,7 +222,7 @@ function makeWanted(clients, emit, dirty, { onEvent=()=>{}, evade=evadeEnabled()
     crime(c,s,lancer?'lancer':fired?'pulse':'strike',now,{victim:m.target});
     victim.lastDamage=now;
     const res=hit(victim,fired?PULSE.damage:18);
-    if(!victim.health){end(other,'caught',now,'wasted');skTakedown(c.id,m.target,now);fire('takedown',c,{victim:m.target,victimAcct:subj(other),weapon:lancer?'lancer':fired?'pulse':'baton'});}else publish(other,victim,'strike',undefined,res);
+    if(!victim.health){end(other,'caught',now,'wasted',c.id);skTakedown(c.id,m.target,now);fire('takedown',c,{victim:m.target,victimAcct:subj(other),weapon:lancer?'lancer':fired?'pulse':'baton'});}else publish(other,victim,'strike',undefined,res);
     if(victim.gear)kit(other,victim,res.broke?'armor-broke':res.armor>0?'armor-hit':'hit');
   }
   function handle(c, m, now) {
@@ -345,6 +345,9 @@ function makeWanted(clients, emit, dirty, { onEvent=()=>{}, evade=evadeEnabled()
       if(s.equipped===LANCER.id){if(row.length===6)row.push(null);row.push(LANCER.id);}
       return row;
     }),
+    // Pursuit view of every evading / lost player, for room snapshots (a player who joins mid-evasion
+    // sees the blinking flames and the cruisers searching the last-seen point at once). {id:[ev,x,z]}.
+    chases:()=>{let out=null;for(const [id,s] of states){const pu=s.pursuit;if(!pu||pu.state===PURSUE.EVADE.SEEN)continue;(out||(out={}))[id]=[pu.state,Math.round(pu.seen.x*10)/10,Math.round(pu.seen.z*10)/10];}return out;},
     invalidateResidentPose(c){const s=states.get(c.id);if(s)s.residentPoseLayoutV=undefined;},
     // Reserved for an authoritative vehicle service. Never reached via a client Wanted message.
     carStolen(c, now, activeOnly = false) {

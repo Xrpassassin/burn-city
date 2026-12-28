@@ -4,7 +4,7 @@ export function canEnterTavern(ashore,pos) {
  return !!ashore&&!!pos&&Number.isFinite(pos.x)&&Number.isFinite(pos.z)&&Math.hypot(pos.x+61,pos.z+85.5)<3;
 }
 export function createTavernVisit({mountAvatar,THREE,scene,camera,game}) {
- const {room}=buildCoveTavern(THREE);scene.add(room);
+ const {room,cast}=buildCoveTavern(THREE);scene.add(room);
  const walker=new THREE.Group();
  const coat=new THREE.MeshStandardMaterial({color:0x41566a,roughness:1});
  const skin=new THREE.MeshStandardMaterial({color:0xb88d70,roughness:1});
@@ -58,5 +58,5 @@ export function createTavernVisit({mountAvatar,THREE,scene,camera,game}) {
      camera.position.lerp(target.clone().add(new THREE.Vector3(0,2.5,-4)),1-Math.pow(.001,dt));
      camera.lookAt(target);
    }
- },get inside(){return inside;}};
+ },get inside(){return inside;},cast,room};
 }

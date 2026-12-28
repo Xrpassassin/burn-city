@@ -27,7 +27,7 @@ export function createCoveAmbience({THREE,scene}) {
   flag.position.set(x,5,z);group.add(flag);pennants.push(flag);
  }
  group.visible=false;
- return {update(active,time){
+ return {actors,update(active,time){
    group.visible=!!active;if(!active)return;
    for(let i=0;i<actors.length;i++) {
     const {actor,phase}=actors[i];

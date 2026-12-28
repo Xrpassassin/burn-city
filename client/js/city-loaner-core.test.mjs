@@ -1,6 +1,7 @@
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {LOANERS,chooseRecallBay,loanerExit,poseClear,boxContact,stepLoaner} from './city-loaner-core.mjs';
+import {LOANERS,chooseRecallBay,loanerExit,poseClear,boxContact,stepLoaner,CHASE_CAM,chaseCamBack,fitChaseCam,easeChaseCam,chaseCamHeight,chaseCamReach} from './city-loaner-core.mjs';
 const free=()=>false;
 const newCar=(spec=LOANERS[0],patch={})=>({spec,x:0,z:0,yaw:0,speed:0,body:spec.body,...patch});
 const run=(car,d=30,throttle=1,steer=0,hit=free)=>{
@@ -84,4 +85,25 @@ test('vehicle collision normals handle rotated side and rounded corner; bus has 
   const hit=(x,pz,r)=>Math.hypot(x-.91,pz-z)<r+.03;
   assert.ok(!poseClear(bus,0,0,0,hit), 'side of bus at '+z);
  }
+});
+test('chase camera pulls back with speed and slides in smoothly when a building is in the way',()=>{
+ assert.equal(chaseCamBack(0),CHASE_CAM.near);
+ assert.ok(chaseCamBack(14)>CHASE_CAM.near&&chaseCamBack(14)<CHASE_CAM.far);
+ assert.equal(chaseCamBack(-40),CHASE_CAM.far,'reverse at speed too');
+ assert.equal(fitChaseCam(7,()=>true),7,'open street keeps the full distance');
+ let probes=0;const fit=fitChaseCam(8,d=>{probes++;return d<=4.6;});
+ assert.ok(fit<=4.6&&fit>3.8,'stops just short of the wall: '+fit);assert.ok(probes<=4);
+ assert.equal(fitChaseCam(8,()=>false),CHASE_CAM.min,'fully boxed in: closest spot');
+ assert.equal(easeChaseCam(NaN,6.5,.016),6.5);
+ const inFast=easeChaseCam(8,3,1/30),outSlow=easeChaseCam(3,8,1/30);
+ assert.ok(8-inFast>outSlow-3,'pulls in faster than it eases out');
+ assert.ok(outSlow-3<1,'no pop back out in one frame');
+ assert.equal(chaseCamHeight(8,8),CHASE_CAM.height);
+ assert.equal(chaseCamHeight(CHASE_CAM.min,8),CHASE_CAM.blockedHeight);
+ assert.equal(chaseCamReach(7,8.5),8.5,'probe from where a trailing camera really is');
+ assert.equal(chaseCamReach(7,20),10,'at most 3 m past the wanted spot');
+ assert.equal(chaseCamReach(7,2),7);
+ const loaners=readFileSync(new URL('./city-loaners.mjs',import.meta.url),'utf8');
+ assert.match(loaners,/chasecam'\)==='classic'/,'?chasecam=classic kill switch');
+ assert.match(loaners,/if\(over>0\)/,'trailing camera clamped short of walls');
 });

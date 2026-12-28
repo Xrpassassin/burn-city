@@ -143,6 +143,7 @@ function css() {
 #bcSpPrompt{position:fixed;left:0;top:0;z-index:46;pointer-events:auto;min-height:44px;max-width:260px;border-radius:12px;border:1px solid #94ffb6;background:#06261ae8;color:#eafff0;font:700 14px/1.2 system-ui;padding:6px 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 18px #94ffb655;touch-action:manipulation;transition-property:background,border-color,color,box-shadow!important}
 #bcSpPrompt[data-action=scan]{border-color:#9fd8ff;background:#071c2ae8;color:#e6f6ff;box-shadow:none}
 #bcSpPrompt small{font-weight:500;opacity:.8;font-size:12px;margin-left:6px}
+#bcSpPrompt.sp-2l{white-space:normal;text-align:left;line-height:1.12}#bcSpPrompt.sp-2l small{display:block;margin:2px 0 0!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* On a short landscape screen the two full 44px choices need to fit above
    the centred radio caption. Reduce only the panel's dead padding. */
 @media(max-height:360px) and (orientation:landscape){#bcSpChoices{padding:3px 8px!important}#bcSpChoices>p{margin:0 0 2px!important;line-height:1.2}#bcSpChoices button{margin:1px 0!important}}
@@ -348,10 +349,16 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
       if (cs.visibility === 'hidden' || cs.display === 'none') continue;
       if (r.width > 2 && r.height > 2 && (!el.matches('.toast') || r.width * r.height < vw * vh * .4)) reserved.push({ x: r.left, y: r.top, width: r.width, height: r.height + (el.matches(GROWS) ? GROW : 0) });
     }
-    promptEl.style.width = '';
-    const h = Math.max(44, promptEl.offsetHeight || 44);
-    const s = placePromptSlot(reserved, { vw, vh, w: (promptEl.scrollWidth || 216) + 4, h });
-    lastPlace = { slot: s, h, reserved: reserved.length };
+    promptEl.style.width = ''; promptEl.classList.remove('sp-2l');
+    const h = Math.max(44, promptEl.offsetHeight || 44), need = (promptEl.scrollWidth || 216) + 4;
+    let s = placePromptSlot(reserved, { vw, vh, w: need, h }), h2 = h;
+    // a narrow slot (iPhone SE: 150-200 px) used to cut long labels ("Raid the Covenant Bul…"): wrap to two lines
+    // (label, then the sub line) and re-place with the taller box at that width (Dec 27 2026)
+    if (!s.hide && s.w < need - 2) {
+      promptEl.classList.add('sp-2l'); promptEl.style.width = s.w + 'px'; h2 = Math.max(44, promptEl.offsetHeight || 44);
+      if (h2 > h + 2) { const s2 = placePromptSlot(reserved, { vw, vh, w: s.w, h: h2 }); if (!s2.hide) s = s2; }
+    }
+    lastPlace = { slot: s, h: h2, reserved: reserved.length, wrap: promptEl.classList.contains('sp-2l') };
     promptEl.style.transform = `translate(${s.x}px,${s.y}px)`; promptEl.style.width = s.w + 'px';
     promptEl.classList.toggle('sp-crowd', s.hide);   // no room without covering a control: wait (keys still work)
     promptEl.style.visibility = s.hide ? 'hidden' : ''; placedAt = performance.now();

@@ -200,10 +200,14 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
         const sec = WR.SECTOR[body.sector]; if (!sec || sec.home) return { ok: false, reason: 'bad_sector' };
         const rec = WR.rollDay(warRec(key), t), id = randomBytes(6).toString('hex');
         if (body.practice === true) {
+          // space:true = a space Conquest battle (client/space/space-conquest.mjs): same renown rules, its own daily count
+          // and its own kill switch (SPACE_CONQUEST_SPACE=0); never territory or war XP
+          const sp = body.space === true;
+          if (sp && process.env.SPACE_CONQUEST_SPACE === '0') return { ok: false, reason: 'closed' };
           const me = WR.POWERS[body.me]?.joinable ? body.me : 'league', foe = WR.POWERS[body.foe] && body.foe !== me ? body.foe : (WR.challenger(WAR(), sec.id) === me ? 'vorr' : WR.challenger(WAR(), sec.id) || 'vorr');
-          if (rec.pd >= WR.WAR.practiceDay) return { ok: false, reason: 'daily_cap' };
-          rec.bt = { id, s: sec.id, me, foe, at: t, p: 1 }; warSave(key, rec);
-          return { ok: true, battle: { token: id, sector: sec.id, name: sec.name, system: sec.system, me, foe, defend: false, bonus: 0, practice: true, renown: rec.rn } };
+          if (sp ? rec.sc >= WR.WAR.spaceDay : rec.pd >= WR.WAR.practiceDay) return { ok: false, reason: 'daily_cap' };
+          rec.bt = { id, s: sec.id, me, foe, at: t, p: 1, ...(sp ? { sp: 1 } : {}) }; warSave(key, rec);
+          return { ok: true, battle: { token: id, sector: sec.id, name: sec.name, system: sec.system, me, foe, defend: false, bonus: 0, practice: true, ...(sp ? { space: true } : {}), renown: rec.rn } };
         }
         if (!WR.POWERS[s.faction]?.joinable) return { ok: false, reason: 'not_member' };
         const w = WAR(), me = s.faction, foe = w.own[sec.id] === me ? WR.challenger(w, sec.id) : w.own[sec.id];
@@ -221,7 +225,7 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
         if (secs < WR.WAR.battleMinS || secs > WR.WAR.battleMaxS || (!bt.p && bt.me !== s.faction)) { warSave(key, rec); return { ok: false, reason: secs < WR.WAR.battleMinS ? 'battle_short' : 'expired' }; }
         const won = body.won === true, got = WR.renownFor(secs, { kills: body.kills, caps: body.caps, won });
         const rn = Math.max(0, Math.min(got.rn, WR.RENOWN.day - rec.rd, WR.RENOWN.max - rec.rn)); rec.rn += rn; rec.rd += rn;
-        if (bt.p) { rec.pd++; warSave(key, rec); return { ok: true, result: { won, practice: true, sector: bt.s, renown: rn, total: rec.rn, kills: got.kills, caps: got.caps } }; }
+        if (bt.p) { if (bt.sp) rec.sc++; else rec.pd++; warSave(key, rec); return { ok: true, result: { won, practice: true, ...(bt.sp ? { space: true } : {}), sector: bt.s, renown: rn, total: rec.rn, kills: got.kills, caps: got.caps } }; }
         rec.bd++; warSave(key, rec);
         const res = warAct(key, bt.me, won ? 'battle' : 'battleLoss', won ? bt.s : null, bt.foe);
         let flip = res?.flip || null;

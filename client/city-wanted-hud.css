@@ -220,3 +220,13 @@
     bottom:calc(env(safe-area-inset-bottom,0px) + 208px)!important;
   }
 }
+
+/* Very short landscape phones: keep the aim centre and its 12px margin
+   below the intact HUD. Only unused vertical gaps are reclaimed; the
+   original text sizes and 44px touch targets stay exactly as before. */
+@media(pointer:coarse) and (orientation:landscape) and (min-height:320px) and (max-height:340px){
+  html.hz .bc-wanted-panel[data-active="true"]:where([data-roam="true"]){
+    top:calc(var(--top,8px) + var(--tap,44px) + 1px);
+    padding-block:0;row-gap:0;
+  }
+}

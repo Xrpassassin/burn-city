@@ -5,10 +5,11 @@ import {chromium} from 'playwright';
 import {mkdirSync} from 'node:fs';
 const origin=new URL(process.argv[2]||'http://127.0.0.1:8397').origin;
 const baseline=process.env.VITAL_BASELINE==='1',shots=process.env.VITAL_SHOTS;
+const profile=process.env.VITAL_VIEW;
 if(shots)mkdirSync(shots,{recursive:true});
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 try{
- for(const [width,height,touch] of [[960,640,false],[320,568,true],[568,320,true]]){
+ for(const [width,height,touch] of [[960,640,false],[320,568,true],[568,320,true]].filter(([w,h])=>!profile||profile===w+'x'+h)){
   const name=width+'x'+height, context=await browser.newContext({viewport:{width,height},isMobile:touch,hasTouch:touch,deviceScaleFactor:.65,serviceWorkers:'block'});
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
   await context.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),socket=>socket.close());
@@ -43,7 +44,11 @@ try{
     if(!e.contains(hit))problems.push((e.id||e.getAttribute('aria-label')||e.textContent.trim())+' center blocked');
     if(vitals.some(v=>intersects(r,v.labelBox)||intersects(r,v.bar)))problems.push((e.id||e.textContent.trim())+' overlaps vitals');
    }
-   return {active:panel.dataset.active,roam:panel.dataset.roam,panel:box(panel),vitals,problems,controls:controls.map(e=>e.id||e.getAttribute('aria-label')||e.textContent.trim()),
+   const p=box(panel),center={x:innerWidth/2-12,y:innerHeight/2-12,right:innerWidth/2+12,bottom:innerHeight/2+12};
+   const hudButtons=[...panel.querySelectorAll('button')].filter(visible).map(e=>({name:e.getAttribute('aria-label')||e.textContent.trim(),...box(e)}));
+   const textFits=[...panel.querySelectorAll('.bc-infamous-title,.bc-wanted-status,.bc-wanted-ammo')].filter(visible).every(e=>{const a=e.getBoundingClientRect(),r=new Range();r.selectNodeContents(e);return [...r.getClientRects()].filter(b=>b.width>0).every(b=>b.left>=a.left-.5&&b.right<=a.right+.5&&b.top>=p.y-2&&b.bottom<=p.bottom+2);});
+   const scope=document.querySelector('#infamousScope'),reticle=scope&&!scope.hidden?{x:innerWidth/2,y:innerHeight/2,above:+getComputedStyle(panel).zIndex>+getComputedStyle(scope).zIndex}:null;
+   return {active:panel.dataset.active,roam:panel.dataset.roam,panel:p,centerClear:!intersects(p,center)&&hudButtons.every(b=>!intersects(b,center)),hudButtons,textFits,reticle,vitals,problems,controls:controls.map(e=>e.id||e.getAttribute('aria-label')||e.textContent.trim()),
     kit:window.__cityWanted.gearState().gear,status:panel.querySelector('.bc-wanted-status').textContent,draws:window.__city.R.info.render.calls};
   });
   function verify(state){
@@ -59,6 +64,10 @@ try{
    if(baseline){assert.equal(state.vitals[2].caption,'Armor off','reproduce old stale visual caption');assert.equal(state.vitals[2].actual,0,'reproduce old wrong armor bar');}
    else {assert.equal(state.vitals[2].caption,state.kit.armorWorn?'Armor':'Armor off');assert.equal(state.vitals[2].actual,state.kit.armorWorn?state.kit.armor:0);}
    assert.ok(state.controls.includes('Gear')&&state.controls.includes('Stand down'));
+   if(!baseline){
+    assert.ok(state.centerClear&&state.textFits,name+' actual center and text remain unobstructed '+JSON.stringify(state));
+    if(touch)assert.ok(state.hudButtons.every(b=>b.w>=44&&b.h>=44),'all original touch targets remain 44px');
+   }
    if(touch)assert.ok(state.controls.includes('joy')&&state.controls.includes('tUse'));
   }
   try{
@@ -88,6 +97,18 @@ try{
    assert.ok(pulse,'displayed values have genuine matching authority receipt '+JSON.stringify({hit,events}));
    assert.ok(kits.some(k=>k.armorWorn===true&&close(k.armor,armor)));
    if(shots)await page.screenshot({path:shots+'/'+name+'-pulse.png'});
+   if(!baseline){
+    // Native Aim toggles the real crosshair at z=7; the foreground field HUD
+    // must not lie over it. No firing or altered world/authority state.
+    await press(page.getByRole('button',{name:'Aim',exact:true}));
+    await page.waitForFunction(()=>window.__cityWanted.combat.manualAds&&!document.querySelector('#infamousScope')?.hidden);
+    const aiming=await inspect();verify(aiming);
+    assert.ok(aiming.reticle?.above&&aiming.centerClear,'reticle center remains clear below the actual HUD');
+    if(shots)await page.screenshot({path:shots+'/'+name+'-aimed.png'});
+    console.log('Actual aim reticle',name,JSON.stringify({panel:aiming.panel,reticle:aiming.reticle,centerClear:aiming.centerClear}));
+    await press(page.getByRole('button',{name:'Aim',exact:true}));
+    await page.waitForFunction(()=>!window.__cityWanted.combat.manualAds);
+   }
    if(!baseline){
     await press(page.getByRole('button',{name:'Gear',exact:true}));
     await press(page.getByRole('button',{name:'Stow body armor',exact:true}));

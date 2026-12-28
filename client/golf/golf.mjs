@@ -161,7 +161,7 @@ if(compactPreview){
   updateClubLabels();
 }
 const getStorage=()=>{try{return localStorage}catch{return null}};
-function setAim(n){n=clamp(Number(n)||0,-180,180);$aim.value=$fineAim.value=n;$('aimOut').textContent=n+'°'}
+function setAim(n){n=clamp(Number(n)||0,-180,180);$aim.value=n;$fineAim.value=$aim.value;$('aimOut').textContent=$aim.value+'°'}
 function setPower(n){n=clamp(Math.round(Number(n)||1),1,100);$power.value=$finePower.value=n;$('powerOut').textContent=n+'%'}
 function resetInputs(){
   const b=game.state.ball;const c=recommend(b,course);

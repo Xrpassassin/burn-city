@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { tracerEnd, feedLine } from './infamous-shared-core.mjs';
+const names = { 1: 'Ash', 2: 'Rook' }, nameOf = id => names[id] || null;
+assert.deepEqual(tracerEnd({ x: 0, z: 0, tx: 5, tz: 6 }), { x: 5, z: 6 }, 'aimed shot ends on its target');
+const e = tracerEnd({ x: 1, z: 1, yaw: Math.PI / 2 }, 10); assert.ok(Math.abs(e.x - 11) < 1e-9 && Math.abs(e.z - 1) < 1e-9, 'shot into the air follows the yaw');
+assert.equal(feedLine({ active: false, why: 'caught', down: 'wasted', id: 1, by: 2 }, nameOf, 3), 'Ash got wasted by Rook');
+assert.equal(feedLine({ active: false, why: 'caught', down: 'wasted', id: 1, by: 3 }, nameOf, 3), 'Ash got wasted by you');
+assert.equal(feedLine({ active: false, why: 'caught', down: 'wasted', id: 3, by: 2 }, nameOf, 3), 'Wasted by Rook');
+assert.equal(feedLine({ active: false, why: 'caught', down: 'busted', id: 2 }, nameOf, 3), 'Rook was busted');
+assert.equal(feedLine({ active: false, why: 'caught', down: 'busted', id: 3 }, nameOf, 3), null, 'your own bust is the end card, not the feed');
+assert.equal(feedLine({ active: false, why: 'leave', id: 2 }, nameOf, 3), null, 'stand downs are not news');
+assert.equal(feedLine({ active: true, why: 'strike', id: 2 }, nameOf, 3), null);
+assert.equal(feedLine({ active: false, why: 'caught', down: 'busted', id: 9 }, nameOf, 3), null, 'unknown peer: no line');
+// Late join: evading / lost pursuits ride the room snapshot (wch) into the client's chase map.
+const cw = readFileSync(new URL('./city-wanted.mjs', import.meta.url), 'utf8'), cj = readFileSync(new URL('./city.js', import.meta.url), 'utf8');
+assert.match(cj, /cityWanted\.snapshot\(m\.wanted,m\.wch\)/, 'city.js passes the snapshot pursuit map');
+assert.match(cw, /snapshot\(rows,wch\)/); assert.match(cw, /chases\.set\(id,\{ev:v\[0\]/, 'snapshot fills the chase map');
+const srv = readFileSync(new URL('../../server/city.js', import.meta.url), 'utf8');
+assert.match(srv, /wch:room\.wanted\.chases\(\)/, 'server snapshot sends wch');
+console.log('infamous shared core: 14 checks passed');

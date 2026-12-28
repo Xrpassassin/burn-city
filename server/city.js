@@ -250,7 +250,7 @@ setInterval(() => {
     for (const c of clients.values()) if (c.rc && c.seen && RaccoonCompanion.showsCompanion(c.acct)) { rc[c.id] = 1; const k = Math.min(c.rn || 1, RaccoonCompanion.companionCount ? RaccoonCompanion.companionCount(c.acct) : 1); if (k > 1) rn[c.id] = k; }   /* rn: extra raccoons (one per RACC NFT, max 5); old clients ignore it and show one */
     for (const c of clients.values()) if (c.cc && c.seen) { const flock = ChickenCompanion.showsFlock(c.acct); if (flock) cc[c.id] = flock; }
     for (const c of clients.values()) if (c.emUntil > Date.now()) emotes[c.id] = MOONWALK.id;
-    const snap = JSON.stringify({ t: 's', n: clients.size, room: room.key, p, emotes, ...(Object.keys(rc).length ? { rc } : {}), ...(Object.keys(rn).length ? { rn } : {}), ...(Object.keys(cc).length ? { cc } : {}), ...(room.wanted ? { wanted:room.wanted.roster(now) } : {}), ...(room.vehicles ? { cv:room.vehicles.snapshot(now) } : {}), ...(room.residents?{residents:room.residents.snapshot(),...(room.residents.social?{residentSocial:true}:{})}: {}), ...(room.movingTraffic?.packet()||{}) });
+    const snap = JSON.stringify({ t: 's', n: clients.size, room: room.key, p, emotes, ...(Object.keys(rc).length ? { rc } : {}), ...(Object.keys(rn).length ? { rn } : {}), ...(Object.keys(cc).length ? { cc } : {}), ...(room.wanted ? { wanted:room.wanted.roster(now), ...(room.wanted.chases?.() ? { wch:room.wanted.chases() } : {}) } : {}), ...(room.vehicles ? { cv:room.vehicles.snapshot(now) } : {}), ...(room.residents?{residents:room.residents.snapshot(),...(room.residents.social?{residentSocial:true}:{})}: {}), ...(room.movingTraffic?.packet()||{}) });
     for (const c of clients.values()) send(c.ws, snap);
   }
 }, 333).unref();

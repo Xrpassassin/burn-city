@@ -21,6 +21,7 @@ test('a stationary player stays seen and keeps taking patrol pulses', () => {
   w.handle(a, { op: 'street-start', origin: { x: 4, y: 0, z: 54 }, layoutV: v }, 1000);
   assert.deepEqual(hooks[0][0], 'wanted-start');
   for (let t = 1250; t <= 15000; t += 250) { w.roam(a, { md: 'w', x: 4, y: 0, z: 54, layoutV: v }, t); w.tick(t); }
+  assert.equal(w.chases(), null, 'a seen pursuit adds nothing to the snapshot');
   const pulses = mine(events, 1).filter(e => e.why === 'pulse');
   assert.ok(pulses.length >= 2, 'pulses while in plain sight');
   assert.ok(pulses.every(e => e.ev === 0), 'seen state rides each event');
@@ -35,6 +36,11 @@ test('outrunning the search radius loses the patrol: pulses stop, heat resets, e
   while (z < 194) { t += 125; z += 5; assert.notEqual(w.roam(a, { md: 'w', x: 4, y: 0, z, layoutV: v }, t), false, 'open drive at z=' + z); w.tick(t); }
   const evading = mine(events, 1).find(e => e.why === 'evading');
   assert.ok(evading, 'out of the radius starts an evasion');
+  // A player who joins now sees the evasion from the room snapshot, not only from the next event.
+  const ch = w.chases();
+  assert.ok(ch && ch[1] && ch[1][0] === 1, 'snapshot carries the evading state');
+  assert.ok(ch[1][2] < z - 60, 'snapshot carries the last-seen point');
+  assert.equal(ch[2], undefined, 'players who are not wanted are not listed');
   assert.equal(evading.ev, 1);
   assert.ok(evading.seen && evading.seen.z < z - 60, 'last-seen point stays behind');
   const pulsesBefore = mine(events, 1).filter(e => e.why === 'pulse').length;
@@ -44,6 +50,7 @@ test('outrunning the search radius loses the patrol: pulses stop, heat resets, e
   assert.equal(lost.ev, 2); assert.equal(lost.heat, 1);
   assert.ok(hooks.some(([k, d]) => k === 'evaded' && d.id === 1 && d.acct === 'r1'));
   assert.equal(mine(events, 1).filter(e => e.why === 'pulse').length, pulsesBefore, 'no pulses while evading or lost');
+  assert.equal(w.chases()[1][0], 2, 'lost state rides the snapshot too');
   assert.equal(w.roster().find(r => r[0] === 1)[2] > 0, true);
   drivers.delete(1);
   t += 600; w.handle(a, { op: 'resident-confront', npc: 'x', layoutV: v }, t); // not accepted (no resident authority): no crime
@@ -76,6 +83,7 @@ test('a rival takedown ends the round as wasted and reports the takedown', () =>
   const endB = mine(events, 2).find(e => e.active === false);
   assert.ok(endB, 'b went down');
   assert.equal(endB.down, 'wasted');
+  assert.equal(endB.by, 1, 'the room learns who took them down (kill feed)');
   assert.ok(hooks.some(([k, d]) => k === 'takedown' && d.id === 1 && d.victim === 2 && d.weapon === 'baton'));
   assert.ok(hooks.some(([k, d]) => k === 'crime' && d.kind === 'strike' && d.victim === 2));
   assert.ok(hooks.some(([k, d]) => k === 'wasted' && d.id === 2));

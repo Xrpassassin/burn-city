@@ -161,7 +161,7 @@ assert.ok(sw.includes("'space/space-conquest-core.mjs'") && sw.includes("'space/
   assert.equal(planTags(it, { vw: 320, vh: 568, obstacles: navO }).get(1).show, true, 'a pin under a nav label stays (old rule)');
   const full = [{ id: 2, d: 900, x: 200, y: 120 }], p2 = planTags(full, { vw: 320, vh: 568, obstacles: [{ x: 200, y: 98, w: 150, h: 44, hard: true }] }).get(2);
   assert.ok(p2.show && (p2.below || p2.detail === 'dot'), 'a full tag under the chip flips below or shrinks');
-  const mmo = src('./space-mmo.mjs'); assert.match(mmo, /TAG_AVOID = '#bcSpRoam \.sr-m:not\(\.off\), #bcSpPrompt, #bcCLog \.cl-tick\.on, #bcCLog \.cl-tab, #bcSw \.vit, #bcSw \.wpn, #bcSw \.tac, \.pilot-power/);
+  const mmo = src('./space-mmo.mjs'); assert.match(mmo, /TAG_AVOID = '#bcSpRoam \.sr-m:not\(\.off\), #bcSpPrompt, #bcCLog \.cl-tick\.on, #bcCLog \.cl-tab, #bcSw \.vit, #bcSw \.wpn, #bcSw \.tac, \.pilot-power, #bcSpaceHud \.bot > button, #bcSpaceHud \.top, #bcSpaceHud \.pilot-select'/);
   const css = hudCss(), sel = css.split('\n').find(l => l.includes('#bcSpaceHud .pilot-select{'));
   assert.ok(sel && /right:max\(10px/.test(sel) && /transform:none/.test(sel), 'waypoint picker right-aligned (clear of the status card)');
   assert.ok(/#bcSpaceHud \.pilot-select select\{[^}]*width:100%!important;min-width:0/.test(css), 'picker select never wider than its box');

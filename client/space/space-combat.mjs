@@ -100,6 +100,8 @@ body.bc-sw-on #bcSpaceHud #bcSpCue{font-size:11px;padding:2px 6px}
 body.bc-sw-on #bcSpaceHud .pilot label{font-size:11px;padding:1px 6px;justify-self:end;background:none}body.bc-sw-on #bcSpaceHud .pilot-steer>span{display:none}
 body.bc-space.bc-sw #bcSpaceHud .ret{min-height:44px;font-size:12px;padding:4px 12px}
 body.bc-sw-fight #bcOrbital .of-controls,body.bc-sw-fight #bcSpaceHud .top,body.bc-sw-fight #bcSpaceHud .pilot-select,body.bc-sw-fight #bcSpaceHud .ret,body.bc-sw-fight #bcOrbital .of-blip{display:none!important}
+/* Dec 27 2026: on phones the status card's caption lines ("+68 cr · victory") widened it under the top-right flight card (.top starts at 162 px); cap them while that card shows */
+@media(max-width:440px){body.bc-sw-on:not(.bc-sw-fight) #bcSw .feed{max-width:128px}}
 @media(min-width:900px){#bcSw .wpn{bottom:calc(env(safe-area-inset-bottom) + 190px)}#bcSw .tac{bottom:calc(env(safe-area-inset-bottom) + 220px)}}
 `;
 

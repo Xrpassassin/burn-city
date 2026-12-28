@@ -146,7 +146,7 @@ body.bc-sw-fight .bcMmoTag.pl{opacity:1}`; document.head.append(css);
   // ---- real-player tags in flight (space-player-tags-core.mjs): teal diamond + name + holder flair + distance, fading
   // and collapsing to the diamond with range, decluttered against each other and the notify-lane centre keep-out
   const tagInfo = []; let obs = [], obsAt = 0;
-  const TAG_AVOID = '#bcSpRoam .sr-m:not(.off), #bcSpPrompt, #bcCLog .cl-tick.on, #bcCLog .cl-tab, #bcSw .vit, #bcSw .wpn, #bcSw .tac, .pilot-power, #bcSpaceHud .bot > button';
+  const TAG_AVOID = '#bcSpRoam .sr-m:not(.off), #bcSpPrompt, #bcCLog .cl-tick.on, #bcCLog .cl-tab, #bcSw .vit, #bcSw .wpn, #bcSw .tac, .pilot-power, #bcSpaceHud .bot > button, #bcSpaceHud .top, #bcSpaceHud .pilot-select';
   // nav markers (space-roam .sr-m labels) as obstacles, re-read 4x a second (they move with the camera, cheap to measure)
   function navObstacles() { const t = performance.now(); if (t - obsAt < 250) return obs; obsAt = t;
     // + the flight action chip, the combat-log ticker/tab and the status card (Dec 27 2026: the Raid prompt and the log

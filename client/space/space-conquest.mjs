@@ -107,8 +107,8 @@ export function createSpaceConquest({ city, war, layer, parent, system, say, op,
     let r = null; try { r = await op({ op: 'war-battle-end', token: tk, won: rep.won, kills: rep.kills, caps: rep.caps }); } catch {}
     if (r?.ok && r.result) {
       result.renown = r.result.renown; result.server = 'ok';
-      const cr = K.creditsFor(r.result); if (cr) result.credits = war.ev.award(cr, `${head.toLowerCase()} · ${K.FIELD.name}`);
-      setStatus(`${head} · +${r.result.renown} renown${result.credits ? ` · +${result.credits} cr` : ''}`, 9);
+      const cr = K.creditsFor(r.result); if (cr) result.credits = war.ev.award(cr, head.toLowerCase());   // the feed shows "+68 cr · victory"
+      setStatus(`${head} · +${r.result.renown} renown`, 9);
     } else { result.server = r?.reason || 'offline'; setStatus(`${head}${r?.reason === 'battle_short' ? ' · too short for renown' : ''}`, 9); }
   }
 
@@ -192,7 +192,7 @@ export function createSpaceConquest({ city, war, layer, parent, system, say, op,
       const near = Math.min(1, d3(f, B) / 900);   // small when you sit in the ring: the core never blocks your aim
       M.compose(P.set(B.x, B.y, B.z), QI, SC.setScalar((5 + 14 * near) * (1 + .15 * Math.sin(t * 2 + i)))); cores.setMatrixAt(nc, M); cores.setColorAt(nc++, CO.setHex(col));
       M.compose(P.set(B.x, B.y + 160, B.z), QI, SC.set(3, 170, 3)); cores.setMatrixAt(nc, M); cores.setColorAt(nc++, CO.setHex(col).multiplyScalar(.35));
-      if (active && b.who && Math.abs(b.p) < 1) { const k = (b.p + 1) / 2; M.compose(P.set(B.x, B.y + 20 + 300 * k, B.z), QI, SC.setScalar(9)); cores.setMatrixAt(nc, M); cores.setColorAt(nc++, CO.setHex(b.who === 'ally' ? 0x9fe8ff : 0xffa08a)); }
+      if (active && b.who && Math.abs(b.p) < 1) { const k = (b.p + 1) / 2; M.compose(P.set(B.x, B.y + 20 + 300 * k, B.z), QI, SC.setScalar(2.5 + 6.5 * near)); cores.setMatrixAt(nc, M); cores.setColorAt(nc++, CO.setHex(b.who === 'ally' ? 0x9fe8ff : 0xffa08a)); }
     });
     rings.count = nr; cores.count = nc;
     for (const m of [rings, cores]) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; }

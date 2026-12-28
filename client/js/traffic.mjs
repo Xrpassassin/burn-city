@@ -11,6 +11,7 @@ import { installPedSignals } from './city-ped-signals-render.mjs';
 import { SHARED_TRAFFIC, SHARED_COURIER_DRIVER, sharedTrafficLane, sharedTrafficVisual, sharedTrafficFootprint, sharedCourierNearbyPhase, sharedCourierNameplate, sharedCourierNameplateAnchor } from './city-shared-traffic-core.mjs';
 import {WEST_CURB,WEST_FAR,westCrossingRow,westCrosswalk} from './city-officer-crossing-core.mjs';
 import {MART_CURB,MART_FAR,martVisitRow,martCrosswalk} from './city-officer-mart-visit-core.mjs';
+import {NW_LAYOUT_V,NW_CURB,NW_FAR,nwCrossingRow,nwCrosswalk,nwRenderedGeometry} from './city-officer-nw-crossing-core.mjs';
 import {CITY_CURB_FLEET} from './city-curb-fleet.mjs';
 import {loadStreetFleetData,streetFleetStyle,streetFleetEnabled,writeConditionVapour,courierWindowMask,courierWindowGLSL} from './traffic-art.mjs';
 import {fleetWearSurface} from './city-vehicle-wear.mjs';
@@ -279,8 +280,8 @@ function build() {
   let AV = avenueCrossings();
   // Only the real room-managed officer crossing can hold this actual
   // existing painted crosswalk; decorative traffic is still per-client.
-  let sharedWest=null,sharedNorth=null;
-  const occ = (J, k) => J.ped[k] > tSig - .25 || (sharedWest?.junction===J&&sharedWest.index===k)||(sharedNorth?.junction===J&&sharedNorth.index===k);
+  let sharedWest=null,sharedNorth=null,sharedNW=null;
+  const occ = (J, k) => J.ped[k] > tSig - .25 || (sharedWest?.junction===J&&sharedWest.index===k)||(sharedNorth?.junction===J&&sharedNorth.index===k)||(sharedNW?.junction===J&&sharedNW.index===k);
   TR.ped = (q, dt) => {
     const s = q.s, si = sIdx(s); if (si < 0) return false;
     if (s.type !== 'ring') {   // avenue walkers: cross the avenue at the junction on the walk phase (about 60 %), or turn back at the ring's sidewalk
@@ -560,6 +561,9 @@ function build() {
     const northRow=martVisitRow(officerRow),northActor=northRow&&window.__cityCitizens?.agents?.find(a=>a.named?.id==='rowan-hale'&&a.authorityBound&&!a.hidden&&a.westReceipt?.row[8]==='aion-north-mart'),northShown=northActor?.westVisualDistance;
     sharedNorth=northRow&&(northRow[9]==='cross'||Number.isFinite(northShown)&&northShown>MART_CURB&&northShown<MART_FAR)?martCrosswalk(sim.G):null;
     if(TEST)TR.sharedNorthCrossing=sharedNorth?{revision:officerRow[6],junction:[sharedNorth.junction.x,sharedNorth.junction.z],index:sharedNorth.index}:null;
+    const nwRow=window.__cityWanted?.layoutV===NW_LAYOUT_V&&nwRenderedGeometry(sim.G)&&nwCrossingRow(officerRow),nwActor=nwRow&&window.__cityCitizens?.agents?.find(a=>a.named?.id==='rowan-hale'&&a.authorityBound&&!a.hidden&&a.westReceipt?.row[8]==='aion-nw-crossing'),nwShown=nwActor?.westVisualDistance;
+    sharedNW=nwRow&&(nwRow[9]==='cross'||Number.isFinite(nwShown)&&nwShown>NW_CURB&&nwShown<NW_FAR)?nwCrosswalk(sim.G):null;
+    if(TEST)TR.sharedNWCrossing=sharedNW?{revision:officerRow[6],junction:[sharedNW.junction.x,sharedNW.junction.z],index:sharedNW.index}:null;
     sim.step(dt, { t: tSig, hour, cam: { x: cam.x, z: cam.z }, units, player: pl, pedestriansNear:npcNear, ped: occ });
     // draw: frustum + distance cull, compact the visible cars to the front of the instance buffer
     pv.multiplyMatrices(c.C.projectionMatrix, c.C.matrixWorldInverse); frus.setFromProjectionMatrix(pv);

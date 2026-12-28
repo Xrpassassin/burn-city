@@ -1,3 +1,4 @@
+import {nwCrossingRow,nwCrossingActivity} from './city-officer-nw-crossing-core.mjs';
 import {martVisitRow,martVisitActivity} from './city-officer-mart-visit-core.mjs';
 import {westCrossingRow,westCrossingActivity} from './city-officer-crossing-core.mjs';
 // Pure (DOM/three-free) helpers for the City citizens: life-script validation, daily schedules,
@@ -251,6 +252,7 @@ export function validOfficerRoutine(row){
 export function sharedOfficerActivity(row){
   if(westCrossingRow(row))return westCrossingActivity(row);
   if(martVisitRow(row))return martVisitActivity(row);
+  if(nwCrossingRow(row))return nwCrossingActivity(row);
   if(!validOfficerRoutine(row))return '';
   if(row[10]==='civic-followup')return row[5]?'Checking the reported side':'Watching the reported side';
   if(row[10]==='rest-need')return row[5]?'Heading for a break':'Taking a duty break';
@@ -259,7 +261,7 @@ export function sharedOfficerActivity(row){
 export function sharedResidentRow(rows, id) {
   if(!Array.isArray(rows))return null;
   return rows.find(r=>Array.isArray(r)&&r.length>=8&&r[0]===id&&r.slice(1,5).every(Number.isFinite)&&
-    (r[5]===0||r[5]===1)&&Number.isInteger(r[6])&&r[6]>0&&(SHARED_SOCIAL_IDS.includes(id)?r[7]==='normal'&&((r.length===10&&SOCIAL_STAGES.includes(r[8])&&SOCIAL_PHASES.includes(r[9]))||validSocialDecision(r)||validSocialHelp(r)):(r[7]==='normal'&&(id===SHARED_OFFICER.id?r.length===8||validOfficerRoutine(r)||westCrossingRow(r)||martVisitRow(r):!SHARED_RESIDENT_IDS.includes(id)||r.length===8||validSharedRoutine(r)))||(id===SHARED_OFFICER.id?r[7]==='acknowledging'||(r[7]==='responding'&&r.length===10&&Number.isSafeInteger(r[8])&&r[8]>0&&['approach','check','return'].includes(r[9])&&r[5]===(r[9]==='check'?0:1)):r[7]==='startled'||validSharedWithdrawal(r)||(SHARED_RESIDENT_IDS.includes(id)&&['observing','reassured'].includes(r[7])&&(r.length===9||(id==='dex'&&r[7]==='reassured'&&r.length===11&&r[9]==='npc-help'&&r[10]==='resident-19'&&r[1]===4&&r[2]===0&&r[3]>=54&&r[3]<=55))&&Number.isSafeInteger(r[8])&&r[8]>0&&r[5]===0))))||null;
+    (r[5]===0||r[5]===1)&&Number.isInteger(r[6])&&r[6]>0&&(SHARED_SOCIAL_IDS.includes(id)?r[7]==='normal'&&((r.length===10&&SOCIAL_STAGES.includes(r[8])&&SOCIAL_PHASES.includes(r[9]))||validSocialDecision(r)||validSocialHelp(r)):(r[7]==='normal'&&(id===SHARED_OFFICER.id?r.length===8||validOfficerRoutine(r)||westCrossingRow(r)||martVisitRow(r)||nwCrossingRow(r):!SHARED_RESIDENT_IDS.includes(id)||r.length===8||validSharedRoutine(r)))||(id===SHARED_OFFICER.id?r[7]==='acknowledging'||(r[7]==='responding'&&r.length===10&&Number.isSafeInteger(r[8])&&r[8]>0&&['approach','check','return'].includes(r[9])&&r[5]===(r[9]==='check'?0:1)):r[7]==='startled'||validSharedWithdrawal(r)||(SHARED_RESIDENT_IDS.includes(id)&&['observing','reassured'].includes(r[7])&&(r.length===9||(id==='dex'&&r[7]==='reassured'&&r.length===11&&r[9]==='npc-help'&&r[10]==='resident-19'&&r[1]===4&&r[2]===0&&r[3]>=54&&r[3]<=55))&&Number.isSafeInteger(r[8])&&r[8]>0&&r[5]===0))))||null;
 }
 export function sharedResidentInteractable(row){return ['normal','observing','reassured'].includes(row?.[7]);}
 export function sharedResidentChatAvailable(id, actor, rows, enabled, socialEnabled=false) {

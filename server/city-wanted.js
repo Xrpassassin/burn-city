@@ -192,6 +192,12 @@ function makeWanted(clients, emit, dirty, { onEvent=()=>{}, evade=evadeEnabled()
       if(burst){nades.splice(i,1);detonate(g,now);}
     }
   }
+  // Room-wide cosmetic gunfire cue (tracer, sound, crowd scatter). Never damage.
+  function shot(c,s,to,weapon,yaw){
+    const at=s.position;
+    broadcast({t:'wanted-shot',id:c.id,weapon,x:Math.round(at.x*10)/10,y:Math.round(at.y*10)/10,z:Math.round(at.z*10)/10,
+      ...(to?{tx:Math.round(to.x*10)/10,tz:Math.round(to.z*10)/10}:{yaw:Math.round((Number.isFinite(yaw)?yaw:0)*1000)/1000})});
+  }
   function attack(c,s,m,now){
     const lancer=m.op==='lancer-fire', fired=lancer||m.op==='pulse-fire', p=lancer?s.lancer:s.pulse;
     if(lancer&&s.equipped!==LANCER.id||!lancer&&s.equipped===LANCER.id)return;
@@ -207,7 +213,7 @@ function makeWanted(clients, emit, dirty, { onEvent=()=>{}, evade=evadeEnabled()
       (citywide&&(canDrive(c)||canDrive(other)||!fightReady(s)||!fightReady(victim))))return;
     s.lastAttack=now;
     sk((L, st) => { const sj = subj(c); if (sj) L.observeInput(st, { subject: sj, at: now }); });
-    if(fired){p.rounds--;kit(c,s,lancer?'lancer-fired':'fired');if(lancer)publish(c,s,'lancer-fired');}
+    if(fired){p.rounds--;kit(c,s,lancer?'lancer-fired':'fired');if(lancer)publish(c,s,'lancer-fired');shot(c,s,victim.position,lancer?'lancer':'pulse');}
     s.strikes=Math.min(3,s.strikes+1);
     const heat=Math.min(MAX_HEAT,s.strikes>=3?3:s.strikes+1);
     if(heat!==s.heat){
@@ -283,6 +289,14 @@ function makeWanted(clients, emit, dirty, { onEvent=()=>{}, evade=evadeEnabled()
     } else if(s&&s.gear&&s.pulse&&now<s.until&&m.op==='gear-resupply'&&fightReady(s)&&!canDrive(c)) {
       completeReload(c,s,now);
       kit(c,s,'resupply-'+GEAR.resupply(s.equipped===LANCER.id?s.lancer:s.pulse,s.gear));
+    } else if(s&&m.op==='shots-fired'&&citywide&&s.pulse&&now<s.until&&fightReady(s)&&!canDrive(c)&&GEAR.validYaw(m.yaw)&&now-(s.shotsAt??-Infinity)>=4000) {
+      // Shooting in public with no rival in sights: a crime of its own (GTA "shots fired"), heat +1, crowd scatters.
+      s.shotsAt=now;
+      s.strikes=Math.min(3,s.strikes+1);
+      const heat=Math.min(MAX_HEAT,s.strikes>=3?3:s.strikes+1);
+      if(heat!==s.heat){s.heat=heat;s.guardAt=Math.min(s.guardAt,now+HEAT_INTERVAL[heat]);publish(c,s,'heat');}
+      crime(c,s,'shots-fired',now);
+      shot(c,s,null,s.equipped===LANCER.id?'lancer':'pulse',m.yaw);
     } else if(s&&s.gear&&now<s.until&&m.op==='grenade') {
       throwNade(c,s,m,now);
     } else if(s&&(m.op==='strike'||m.op==='pulse-fire'||m.op==='lancer-fire'))attack(c,s,m,now);

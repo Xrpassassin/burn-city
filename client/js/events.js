@@ -172,7 +172,12 @@ function build() {
     if (v.i >= v.path.length - 1) { v.path = null; if (v.state === 'out') { v.state = 'scene'; v.onArrive && v.onArrive(v); } else if (v.state === 'back') park(v); }
   }
   const UNIT_LEN = { police: 4.6, fire: 8.6, ambulance: 6 };
-  EV.units = () => vehicles.filter(v => v.state !== 'parked').map(v => ({ x: v.g.position.x, z: v.g.position.z, siren: !!(v.siren && v.state === 'out'), len: UNIT_LEN[v.kind] || 5, kind: v.kind }));   // traffic.mjs: cars pull over for sirens, never drive into a unit
+  // INFAMOUS pursuit cruisers (infamous-police.mjs) reuse this road graph, the police model and its
+  // already-compiled materials, and join EV.units so traffic pulls over for their sirens too.
+  EV.extraUnits = [];
+  EV.policeKit = { grp, geo: geos.police, mat, blue, red, lightbar: LIGHTBAR.police, nodes: G.nodes.filter(n => G.main[n.id]),
+    route: (x0, z0, x1, z1) => { const pts = route(G, nearestNode(G, x0, z0), nearestNode(G, x1, z1)); return pts ? lane(pts, window.__traffic && window.__traffic.on ? .3 : 1.3) : null; } };
+  EV.units = () => vehicles.filter(v => v.state !== 'parked').map(v => ({ x: v.g.position.x, z: v.g.position.z, siren: !!(v.siren && v.state === 'out'), len: UNIT_LEN[v.kind] || 5, kind: v.kind })).concat(EV.extraUnits);   // traffic.mjs: cars pull over for sirens, never drive into a unit
   EV.yieldAt = (x, z) => { for (const v of vehicles) if (v.siren && v.state === 'out') { const p = v.g.position; if (Math.abs(p.x - x) < 28 && Math.abs(p.z - z) < 28) return true; } return false; };
 
   // ---------- incident location: a sidewalk spot near a district (or a given point)

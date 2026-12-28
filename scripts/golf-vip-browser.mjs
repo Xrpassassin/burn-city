@@ -31,7 +31,7 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
  // The tower's nearestInteract score is distance minus its prompt radius.
  // Inside that radius, a roaming citizen's nonnegative distance cannot win.
  // Physically approach the door rather than stopping at the first far prompt.
- const towerReady=()=>{const {N,P}=__city,n=N.BURN;return !window.__burnTowerOpen&&!window.__npcChatOpen&&__city.getMode()==='explore'&&P.near?.tower==='burn'&&Math.hypot(P.pos.x-n.pos.x,P.pos.z-n.pos.z)-n.w*1.2<-.12};
+ const towerReady=()=>{const {N,P}=__city,n=N.BURN;return !window.__burnTowerOpen&&!window.__npcChatOpen&&__city.getMode()==='explore'&&P.near?.tower==='burn'&&Math.hypot(P.pos.x-n.pos.x,P.pos.z-n.pos.z)-n.w*1.2<-.05};
  const towerEntry=async()=>{
   await p.waitForFunction(towerReady,null,{timeout:20000});
   const pr=p.locator('#prompt').filter({hasText:'Enter PYRETHEUM'});

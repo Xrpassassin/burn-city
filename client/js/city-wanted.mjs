@@ -16,9 +16,13 @@ import { INFAMOUS_VEHICLES } from './infamous-vehicle-catalog.mjs';
 import { spawnInfamousVehicle } from './infamous-vehicles.mjs';
 import { makeInfamousHudFx, endKind } from './infamous-hud-fx.mjs';
 import { EVADE, evadeProgress } from './infamous-pursuit-core.mjs';
+import { makeInfamousPolice, POLICE_OFF } from './infamous-police.mjs';
+import { threat as crowdThreat, prune as pruneThreats } from './infamous-crowd-core.mjs';
 
 // ?infamous=classic: the pre-pursuit-polish presentation (no end card, hit fx, evade meter).
 const INFAMOUS_CLASSIC=new URLSearchParams(location.search).get('infamous')==='classic';
+// Cruisers integrate at most 0.1 s per frame; ?policetest=1 (with ?debug=1) lets slow software-GL test runs catch up.
+const POLICE_DT_CAP=new URLSearchParams(location.search).has('policetest')&&new URLSearchParams(location.search).get('debug')==='1'?1:.1;
 
 const COURIER_LABELS=Object.freeze({braking:'Courier braking',stopped:'Courier stopped',departing:'Courier departing','service-stop':'Courier scheduled stop'});
 const LEAVE_CONFIRM_MS=4000;
@@ -32,6 +36,12 @@ export function makeCityWanted({ world, peers, send, self }) {
   const wanted=new Map();
   // Server pursuit view for the local player (ev 0 seen / 1 evading / 2 lost).
   const chase={ev:EVADE.SEEN,evMs:0,since:0,seen:null};
+  // Every wanted player's shared pursuit view (from the room's broadcast events) drives the cruisers.
+  const chases=new Map();
+  const police=makeInfamousPolice();
+  let policeAt=0;
+  // Crowd threats (infamous-crowd-core): transient shots/blasts + live wanted players and cruisers.
+  const transient=[];let threatsAt=0;
   let lastShot=null, vitals=null;
   const hudFx=makeInfamousHudFx({classic:INFAMOUS_CLASSIC,onAgain:()=>goAgain()});
   function goAgain(){
@@ -378,7 +388,10 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(lobbed){throwGrenade();strike.classList.remove('bc-wanted-swing'); void strike.offsetWidth; strike.classList.add('bc-wanted-swing');return;}
       if(charged)combat.shot(now,target!==null); else combat.melee(now,target!==null);
       strike.classList.remove('bc-wanted-swing'); void strike.offsetWidth; strike.classList.add('bc-wanted-swing');
-      if(target===null){feedback(charged?'Fired · no rival in sights':'Swing · no rival in range');return;}
+      if(target===null){
+        if(charged&&citywide&&activeKit()?.rounds>0&&!activeKit()?.reloading)tell('shots-fired',{yaw:throwYaw()});
+        feedback(charged?'Fired · no rival in sights':'Swing · no rival in range');return;
+      }
       if(charged){const cells=activeKit();if(cells?.rounds>0&&!cells.reloading){lastShot={id:target,at:now};tell(equipped===LANCER.id?'lancer-fire':'pulse-fire',{target});}else feedback(cells?.reloading?'Reloading…':'Empty · reload '+chargedSpec().label);}
       else if(equipped===LOANER){lastShot={id:target,at:now};tell('strike',{target});}
       else feedback('Choose a practice loaner in Gear.');
@@ -486,6 +499,26 @@ export function makeCityWanted({ world, peers, send, self }) {
       }
       patrol.count=n;if(n)patrol.instanceMatrix.needsUpdate=true;
     }
+    // Ground cruisers chase every wanted player in view (citywide rooms); the orbiting marker stays
+    // only for the legacy checkpoint, ?infamous=classic / ?police=0, or when no road graph exists.
+    const dtPolice=policeAt?Math.min(POLICE_DT_CAP,(now-policeAt)/1000):0;policeAt=now;
+    const pursuits=[];
+    if(citywide)for(const [id,row] of wanted){
+      const local=id===self(),pos=local?p:peers.get(id)?.g?.position;
+      if(!pos)continue;
+      const c=chases.get(id);
+      pursuits.push({id,local,heat:row[4]|0,ev:c?.ev??EVADE.SEEN,seen:c?.seen||null,pos:{x:pos.x,z:pos.z}});
+    }
+    police.frame(w,pursuits,dtPolice,now);
+    if(now>=threatsAt){
+      threatsAt=now+200;
+      pruneThreats(transient,now);
+      const list=transient.slice();
+      for(const q of pursuits)list.push(crowdThreat('wanted',q.pos.x,q.pos.z,now));
+      for(const car of police.cars())if(car.state!=='leave')list.push(crowdThreat('cruiser',car.x,car.z,now));
+      window.__cityThreats=list.length?list:null;
+    }
+    if(patrol)patrol.visible=!(citywide&&!POLICE_OFF&&window.__cityEvents?.policeKit);
     if(!panel)return;
     gearWheel?.update();
     panel.hidden=!(nearby||local||onStreet||(safe()&&now<eventUntil));
@@ -580,7 +613,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   function reset(next) {
     enabled=next;
     if(next&&!css){css=make('link');css.rel='stylesheet';css.href=new URL('../city-wanted.css',import.meta.url);const skin=make('link');skin.rel='stylesheet';skin.href=new URL('../city-wanted-hud.css',import.meta.url);document.head.append(css,skin);}
-    cancelAiming();own=null;residentReadyAt=wantedActionAt=-Infinity;leaveUntil=0;leaveRetry=false;kit=null;lancerKit=null;gear=null;gearFx.clear();clearVehiclePreview();pulseVisual.frame(null,false,performance.now());lancerVisual.frame(null,false,performance.now());lancerVisual.clearRemotes();combat.reset(world()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
+    cancelAiming();police.clear();chases.clear();transient.length=0;window.__cityThreats=null;own=null;residentReadyAt=wantedActionAt=-Infinity;leaveUntil=0;leaveRetry=false;kit=null;lancerKit=null;gear=null;gearFx.clear();clearVehiclePreview();pulseVisual.frame(null,false,performance.now());lancerVisual.frame(null,false,performance.now());lancerVisual.clearRemotes();combat.reset(world()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
     if(panel)panel.hidden=true;
     if(entryDialog?.open)entryDialog.close();
     dispatchEvent(new Event('bc:wanted-availability'));
@@ -633,7 +666,7 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(combat.adsAmount<.72||!scopedCitySight(combat.sight)||!canAim())return null;
       return [world()?.avatar,(equipped===LANCER.id?lancerVisual:pulseVisual).localModel].filter(o=>o?.visible);
     },
-    combat, drive, openStreetEntry, goAgain, get pursuit(){return {...chase,heat:own?.[4]??0,progress:evadeProgress(chase.ev,chase.since,own?.[4]??1,performance.now())};}, hudFx, get active(){return !!own;}, get canLeaveForPractice(){return !own&&!leaveUntil&&performance.now()-wantedActionAt>5000&&!entryDialog?.open;}, get curbClaimReady(){return !!own&&!leaveUntil;}, get citywide(){return citywide;}, get layoutV(){return fightLayout?.v??null;}, get streetPose(){return citywide?own?.[5]:undefined;}, leave,
+    combat, drive, openStreetEntry, goAgain, police, get pursuit(){return {...chase,heat:own?.[4]??0,progress:evadeProgress(chase.ev,chase.since,own?.[4]??1,performance.now())};}, hudFx, get active(){return !!own;}, get canLeaveForPractice(){return !own&&!leaveUntil&&performance.now()-wantedActionAt>5000&&!entryDialog?.open;}, get curbClaimReady(){return !!own&&!leaveUntil;}, get citywide(){return citywide;}, get layoutV(){return fightLayout?.v??null;}, get streetPose(){return citywide?own?.[5]:undefined;}, leave,
     kitEvent(m){
       if(!enabled||!own||!Number.isInteger(m.rounds)||m.rounds<0||m.rounds>PULSE.capacity||
          !Number.isInteger(m.reserve)||m.reserve<0||m.reserve>(Number.isFinite(m.armor)?AMMO.reserveMax:PULSE.reserve))return;
@@ -658,7 +691,11 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(m.event==='fired')pulseVisual.fire(performance.now());
       if(m.event==='reloading')pulseVisual.recharge(performance.now());
     },
-    nadeEvent(m){if(enabled)gearFx.event(world(),m);},
+    nadeEvent(m){if(!enabled)return;gearFx.event(world(),m);if(m.phase==='blast'&&Number.isFinite(m.x))transient.push(crowdThreat('blast',m.x,m.z,performance.now()));},
+    shotEvent(m){
+      if(!enabled||!Number.isFinite(m?.x)||!Number.isFinite(m?.z))return;
+      transient.push(crowdThreat('shot',m.x,m.z,performance.now()));
+    },
     gearState(){return {gear,equipped,selectedVehicle:selectedVehicleSku,previewPending,spawned:spawnedVehicle?.userData?.sku??null,fx:gearFx.state()};},
     correct(m){if(citywide&&own){residentReadyAt=-Infinity;applyPose(m.pos);}},
     canProvoke(npc){
@@ -684,6 +721,9 @@ export function makeCityWanted({ world, peers, send, self }) {
       residentReadyAt=own&&citywide&&navigator.onLine&&(window.__citySharedResidentEnabled===true||[6,7].includes(window.__cityMovingTraffic?.length))&&Number.isInteger(fightLayout?.v)&&own[6]===fightLayout.v?performance.now():-Infinity;repaint();},
     event(m){
       if(!enabled)return;
+      if(m.active&&Number.isInteger(m.ev))chases.set(m.id,{ev:m.ev,seen:m.seen||null});
+      else if(m.active&&['strike','heat','resident-confront','blast'].includes(m.why)&&chases.has(m.id))chases.set(m.id,{ev:EVADE.SEEN,seen:null});
+      else if(!m.active)chases.delete(m.id);
       if(m.id===self())pursuitEvent(m);
       else if(lastShot&&m.id===lastShot.id&&performance.now()-lastShot.at<2500&&(m.why==='strike'||m.active===false&&m.down==='wasted')){hudFx.hitMarker(m.active===false);lastShot=null;}
       if(m.active)wanted.set(m.id,[m.id,m.health,m.shield,m.until,m.heat,m.pos,null,m.equipped===LANCER.id?LANCER.id:null]); else wanted.delete(m.id);

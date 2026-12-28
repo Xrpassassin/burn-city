@@ -10,7 +10,14 @@ export const FREE_HUMAN_LOOKS = Object.freeze(Object.keys(HUMAN_BODIES).flatMap(
   })
 ));
 export const freeHumanLook = id => FREE_HUMAN_LOOKS.find(look => look.id === id);
-export const WARDROBE = Object.freeze([
+// Free wolf looks: Mini Shini's obsidian-circuit Fire Wolf and the Firekeeper Wolf. Free for everyone (no shop item).
+export const FREE_WOLF_LOOKS = Object.freeze([
+  Object.freeze({ id: 'fire-wolf', label: 'Fire Wolf', wire: 'fwf', wolf: true }),
+  Object.freeze({ id: 'firekeeper-wolf', label: 'Firekeeper Wolf', wire: 'fkw', wolf: true })
+]);
+export const freeWolfLook = id => FREE_WOLF_LOOKS.find(look => look.id === id);
+export const freeLook = id => freeHumanLook(id) || freeWolfLook(id);
+const WARDROBE_BASE = Object.freeze([
   ...FREE_HUMAN_LOOKS,
   { id: 'ashenborn', label: 'Ashenborn', wire: 'ash' },
   { id: 'stonefolk', label: 'Stonefolk', wire: 'sto' },
@@ -20,6 +27,7 @@ export const WARDROBE = Object.freeze([
   { id: 'skyborn', label: 'Skyborn', wire: 'sky' },
   { id: 'emberkin', label: 'Emberkin', wire: 'emb' }
 ].map(Object.freeze));
+export const WARDROBE = Object.freeze([...WARDROBE_BASE, ...FREE_WOLF_LOOKS]);
 export const wardrobeModel = id => WARDROBE.find(look => look.id === id);
 export const wardrobeWire = wire => WARDROBE.find(look => look.wire === wire);
 export const wardrobeItem = id => 'character_' + id;

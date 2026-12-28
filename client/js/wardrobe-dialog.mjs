@@ -1,5 +1,5 @@
 import { MOONWALK } from './emote-core.mjs';
-import { WARDROBE, OWNER_LOOK, FREE_HUMAN_LOOKS, HUMAN_BODIES, HUMAN_SKIN_TONES, freeHumanLook, selectableLook, wardrobeItem } from './wardrobe-catalog.mjs';
+import { WARDROBE, OWNER_LOOK, FREE_HUMAN_LOOKS, HUMAN_BODIES, HUMAN_SKIN_TONES, freeHumanLook, freeWolfLook, selectableLook, wardrobeItem } from './wardrobe-catalog.mjs';
 import { equipGuestHuman, getWardrobeModel, login, refreshWardrobe, rememberWardrobe, wardrobeRequest } from './wardrobe-state.mjs';
 import { openEstateXamanSignIn } from './estates-xaman-signin.mjs';
 import { wardrobePreview } from './wardrobe-preview.mjs';
@@ -147,11 +147,11 @@ export async function openWardrobe() {
     }
     for (const look of state.owned.includes(OWNER_LOOK.id) ? [...WARDROBE, OWNER_LOOK] : WARDROBE) {
       if (freeHumanLook(look.id)) continue;
-      const row = el('div'), owned = state.owned.includes(look.id);
-      const active = look.id === state.selected;
-      const action = active ? 'Equipped' : owned ? 'Equip' : 'Unlock · 2 XRP';
-      const pick = button(action, () => { void choose(look, owned); });
-      pick.disabled = busy || active || !state.signedIn || (!owned && !state.payments);
+      const row = el('div'), freeWolf = Boolean(freeWolfLook(look.id)), owned = freeWolf || state.owned.includes(look.id);
+      const active = look.id === getWardrobeModel();
+      const action = active ? 'Equipped' : owned ? (freeWolf ? 'Equip · Free' : 'Equip') : 'Unlock · 2 XRP';
+      const pick = button(action, () => { if (freeWolf && !state.signedIn) { if (equipGuestHuman(look.id)) { say(look.label + ' equipped.'); showLook(look); render(); } return; } void choose(look, owned); });
+      pick.disabled = busy || active || (!state.signedIn && !freeWolf) || (!owned && !state.payments);
       pick.setAttribute('aria-label', action + ' ' + look.label);
       const actions=el('div'), inspect=button('Preview',()=>{showLook(look,true);for(const b of list.querySelectorAll('[aria-pressed]'))b.setAttribute('aria-pressed',String(b===inspect));});
       actions.className='wardrobe-actions';

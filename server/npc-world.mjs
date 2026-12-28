@@ -20,6 +20,8 @@ for (const id of JSON.parse(readFileSync(new URL('../client/data/citizens/index.
 }
 for(const p of DISTRICT_CAST)seeds.set(p.id,{name:p.name,personality:p.personality,role:p.faction==='Precinct 1'?'officer':'gang'});
 for(const p of BEACH_VISITORS)seeds.set(p.id,{name:p.name,personality:p.personality,role:p.role});
+// Mini Shini: the obsidian-circuit Firekeeper wolf NPC by the spawn plaza (client/js/mini-shini-npc.mjs)
+seeds.set('mini-shini',{name:'Mini Shini',personality:"Mini Shini, the code-native Firekeeper wolf architect of Burn City: a warm, sharp extension of Shini's builder instinct that watches the skyline from the terminal. Proud of what Shini and the builders are shipping, keeps the lights on, dry humor about green CI, clean merges and watching the BURN towers rise. Friendly toward Prometheus Pilot and the other AI architects building out Burn City. Speaks briefly, in character, one or two sentences. Never claims to be human. Never gives financial advice.",role:'guide'});
 // Burn Station crew (client/js/burn-station-core.mjs): talkable through the same free NPC chat
 for(const p of STATION_CREW)seeds.set(p.id,{name:p.name,personality:p.personality,role:p.role});
 // PYRETHEUM penthouse crew (client/js/penthouse-core.mjs)

@@ -86,7 +86,7 @@ export function createPractice({wind={x:0,z:0},course=COURSE}={}){
     // A shot entering the river must never stop on an invalid playable lie.
     state.shot.waterHazard={x:state.ball.x,z:state.ball.z};
     state.penalties++;state.strokes++;Object.assign(state.ball,state.lastLie);
-    rest('Water hazard. One penalty stroke; ball returned to previous lie.');
+    rest('Water hazard. +1 penalty; re-hit from prior lie.');
   }
   function physics(dt){
     const b=state.ball;state.shotElapsed+=dt;

@@ -156,6 +156,32 @@ try{
      assert.ok(postWater.messageScrollWidth<=postWater.messageClientWidth,'water penalty status is not horizontally clipped');
      assert.equal((await snap()).state.strokes,2);
      if(shots)await page.screenshot({path:shots+'/river-water-reset-gesture-'+width+'.png'});
+     if(width<=360&&height<=600){
+      // Hosted and local Chromium use different font metrics. Exercise a
+      // deliberately wider status font on the actual completed water shot,
+      // requiring a real second line rather than assuming that shorter copy
+      // alone is sufficient. No game state or production styles are mutated.
+      assert.equal(postWater.messageText,'Water hazard. +1 penalty; re-hit from prior lie.');
+      frame=(await snap()).renderCount;
+      const widened=await page.addStyleTag({content:'.golf-round-six .compact-controls.gesture-mode #message{font-family:monospace!important;font-size:12px!important;letter-spacing:1px!important;line-height:13px!important}'});
+      try{
+       await readyHole(i+1,frame);
+       const wrapped=await page.evaluate(()=>{
+        const el=document.querySelector('#message'),range=document.createRange();range.selectNodeContents(el);
+        return {lines:new Set([...range.getClientRects()].filter(r=>r.width>0).map(r=>r.top.toFixed(2))).size,height:el.getBoundingClientRect().height};
+       });
+       assert.equal(wrapped.lines,2,'wider status must actually occupy two text lines');
+       assert.equal(wrapped.height,26,'complete two-line status remains visible');
+       const wideLayout=await layout(true);assert.equal(wideLayout.messageText,postWater.messageText);
+       assert.ok(wideLayout.messageScrollWidth<=wideLayout.messageClientWidth,'wrapped penalty status is not clipped');
+       assert.equal((await snap()).state.strokes,2);assert.equal((await snap()).state.penalties,1);
+       if(shots)await page.screenshot({path:shots+'/river-water-reset-wide-font-'+width+'.png'});
+       console.log('actual two-line wide-font water recovery',width,JSON.stringify({wrapped,field:wideLayout.field,trackball:wideLayout.ball}));
+      }finally{await widened.evaluate(el=>el.remove())}
+      frame=(await snap()).renderCount;await readyHole(i+1,frame);
+      const restored=await layout(true);assert.deepEqual(restored.field,postWater.field);
+      assert.equal(restored.messageText,postWater.messageText);
+     }
      frame=(await snap()).renderCount;await press(toggle);await readyHole(i+1,frame);await layout(false);
      assert.equal((await snap()).state.penalties,1);
     }

@@ -4,7 +4,7 @@ import {COURSE,CYPRESS_HOLLOW,modelFor,BALL_RADIUS} from './course.mjs';
 import {courseGroundArt,artTreeProfile,crownRadius,cypressTreeProfile,cypressCrownVertex} from './course-art.mjs';
 const V=(x,y,z)=>new THREE.Vector3(x,y,z);
 const mat=(color,roughness=.85)=>new THREE.MeshStandardMaterial({color,roughness});
-const colors={tee:0x739452,fairway:0x528c47,green:0x77a95d,rough:0x536747,sand:0xc8b38a};
+const colors={tee:0x739452,fairway:0x528c47,green:0x77a95d,rough:0x536747,sand:0xc8b38a,water:0x356f81};
 function seeded(seed){return ()=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296}}
 function terrain(art,model,rand){
   const {course,heightAt,surfaceAt}=model;

@@ -217,3 +217,14 @@ body.cq-rover-lab :is(#cqTop,#cqFire,#cqReload,#cqAb,#cqZoom,#cqBreath,#cqCross,
 #cqRover{right:var(--hud-right);bottom:var(--hud-bottom);padding:0 12px;min-width:104px!important}
 #cqRoverHint{right:var(--hud-right);bottom:calc(var(--hud-bottom) + 48px);margin:0;padding:5px 8px;border-radius:6px;background:#100a07d4;font-size:11px;max-width:46vw;text-align:right}
 body.cq-rover-lab #cqKeys{bottom:calc(var(--hud-bottom) + 78px)}
+
+/* Incursions (incursion-core.mjs): one ellipsised line in the status box: BR · squad · swaps, or a crit warning */
+#cqInc{grid-column:1/-1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 10px ui-monospace,monospace;color:#ffd79a;opacity:.9}
+#cqInc[hidden]{display:none}
+#cqInc.crit{color:#ff7a5a;opacity:1}
+#cqInc.swap{color:#9fe6ff;opacity:1}
+/* the Incursion name is the battle's identity: let it wrap (≤ 3 lines) in portrait instead of "Ashen R…" */
+@media (orientation:portrait){.depHead h1#cqTitle{white-space:normal;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;letter-spacing:.02em;font-size:13px;line-height:1.15}}
+/* narrow portrait phones: the name gets the whole first row (with ✕), the side picker drops to its own row */
+@media (orientation:portrait) and (max-width:440px){.depTop{flex-wrap:wrap;row-gap:4px}.depHead{flex:1 1 calc(100% - 60px);order:0}#cqLeave{order:1}#cqSideWrap{order:2;flex:1 1 100%}#cqSideWrap .row{justify-content:center}
+  .depHead h1#cqTitle{font-size:14px;-webkit-line-clamp:2}}

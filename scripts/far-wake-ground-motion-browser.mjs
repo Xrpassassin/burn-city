@@ -11,7 +11,7 @@ try {
       const page = await ctx.newPage(), errors = [];
       page.on('pageerror', e => errors.push(e.message));
       page.on('console', m => { if (m.text().includes('THREE.WebGLProgram: Shader Error')) errors.push(m.text()); });
-      await page.goto(origin + '/conquest/?conquesttest=1&coop=0&tier=low&cutscenes=0&commander=0', { waitUntil:'domcontentloaded' });
+      await page.goto(origin + '/conquest/?incursion=0&conquesttest=1&coop=0&tier=low&cutscenes=0&commander=0', { waitUntil:'domcontentloaded' });
       const pref = page.locator('#cqPerspective');
       await page.locator('#cqDeploy').click({timeout:60000});
       await page.waitForFunction(() => window.__conquest?.weaponPose().holding, null, {timeout:45000});

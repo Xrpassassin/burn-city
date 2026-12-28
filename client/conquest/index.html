@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>Ground Conquest · BURN City</title>
+<title>Incursion · BURN City</title>
 <link rel="icon" href="../icons/favicon-32.png">
 <link rel="stylesheet" href="conquest.css">
 <script type="importmap">{"imports":{"three":"../vendor/three/build/three.module.min.js","three/addons/":"../vendor/three/examples/jsm/"}}</script>
@@ -24,7 +24,7 @@
   <div id="cqScope" aria-hidden="true" hidden><i class="r"></i></div>
   <div id="cqHitMark" aria-hidden="true"></div>
   <div id="cqHit" aria-hidden="true"></div>
-  <div id="cqVit" role="group" aria-label="Player status"><div class="bar" aria-label="Health"><i id="cqHp"></i></div><span id="cqAmmo">30 / 30</span><span id="cqCls"></span><span id="cqAbTxt"></span></div>
+  <div id="cqVit" role="group" aria-label="Player status"><div class="bar" aria-label="Health"><i id="cqHp"></i></div><span id="cqAmmo">30 / 30</span><span id="cqCls"></span><span id="cqAbTxt"></span><span id="cqInc" hidden></span></div>
   <div id="cqStick" aria-hidden="true"><i></i></div>
   <button type="button" id="cqFire" aria-label="Fire (click / hold)">FIRE</button>
   <button type="button" id="cqZoom" aria-label="Shoulder zoom (Z)" aria-pressed="false">Zoom</button>
@@ -39,7 +39,7 @@
 <section id="cqSpawn" role="dialog" aria-label="Deploy" hidden>
   <div class="dep">
     <header class="depTop">
-      <div class="depHead"><h1 id="cqTitle">Ground Conquest</h1><p id="cqBrief"></p><p id="cqSub"></p></div>
+      <div class="depHead"><h1 id="cqTitle">Incursion</h1><p id="cqBrief"></p><p id="cqSub"></p></div>
       <div id="cqSideWrap"><div id="cqSides" class="row"></div></div>
       <a id="cqLeave" href="../?mode=explore&amp;pos=205,-603,0" aria-label="Return to BURN City">✕</a>
     </header>

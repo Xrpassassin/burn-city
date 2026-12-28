@@ -14,7 +14,7 @@ try {
       const faults = [];
       page.on('pageerror',e => faults.push(e.message));
       await ctx.route('**/api/**',r => r.fulfill({ json:{}, status:404 }));
-      await page.goto(base + '/conquest/?conquesttest=1&coop=0&practice=0&commander=0&tier=low');
+      await page.goto(base + '/conquest/?incursion=0&conquesttest=1&coop=0&practice=0&commander=0&tier=low');
       const pref = page.locator('#cqAutoFire');
       // the camera and aim prefs live in the deploy screen
       const openPrefs = async () => { await page.locator('#cqAutoFire').waitFor({ state: 'attached' }); await page.evaluate(() => { document.querySelector('#cqSpawn details.opts').open = true; }); await pref.waitFor(); };

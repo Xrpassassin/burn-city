@@ -16,7 +16,7 @@ try {
       });
       const page = await ctx.newPage();
       page.on('pageerror', err => faults.push(err.message));
-      const url = base + '/conquest/?conquesttest=1&coop=0&practice=0&cutscenes=0&commander=0&tier=low';
+      const url = base + '/conquest/?incursion=0&conquesttest=1&coop=0&practice=0&cutscenes=0&commander=0&tier=low';
       const deploy = () => page.locator('#cqDeploy').click({timeout:45000});
       const cloak = page.locator('#cqCloak');
       await page.goto(url + '&cloak=lab');

@@ -37,6 +37,7 @@ const send = (ws, o) => { if (ws.readyState === 1 && ws.bufferedAmount < 768e3) 
 const { roomKey } = require('./city-room');
 const { makeWanted, infamousEnabled, infamousStreetsEnabled, infamousPulseEnabled } = require('./city-wanted');
 const InfamousEvents = require('./infamous-events');
+const { makeNpcTakedown, npcTakedownEnabled } = require('./city-npc-takedown');   // NPCs knocked out + sent to hospital (shared)
 const { useEco } = require('./city-blockers');
 useEco(() => { try { return Eco.data(); } catch { return null; } });
 const { makeCityVehicles } = require('./city-vehicle-claim');
@@ -96,6 +97,8 @@ function roomOf(key) {
         for (const c of room.clients.values()) send(c.ws, payload);
       }, () => { room.dirty = true; }, { skill:true, onEvent:(type,data)=>InfamousEvents.emit(type,{room:key,...data}), reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id), citywide:infamousStreetsEnabled(), canDrive:c=>!!room.vehicles?.driver(c.id), residentPreview:()=>!!room.residents||!!room.movingTraffic?.interaction, confrontResident:(id,pos,now)=>Civic.confront(room,id,pos,now), contactCourier:(id,pos,now)=>Civic.contact(room,id,pos,now), pulse:infamousPulseEnabled() });
     }
+    if (npcTakedownEnabled()) room.npcKo = makeNpcTakedown({ clients: room.clients, broadcast: o => { const payload = JSON.stringify(o); for (const c of room.clients.values()) send(c.ws, payload); },
+      reply: (c, o) => send(c.ws, o), wanted: () => room.wanted || null, driver: c => room.vehicles?.driver(c.id) || null, onEvent: (type, data) => InfamousEvents.emit(type, { room: key, ...data }) });
     if (key==='xrpl' && room.wanted?.citywide && process.env.CITY_INFAMOUS_CURB!=='0') {
       room.vehicles = makeCityVehicles({mark:()=>{ room.dirty=true; }, startWanted:(c,n,activeOnly)=>room.wanted.carStolen(c,n,activeOnly)});
     }
@@ -136,7 +139,7 @@ function attach(ws, url, pass, ip, routes) {
   c.nft = acct ? Nft.charFor(acct) : null; if (c.nft) bcast({ t: 'n', m: { [id]: c.nft } });
   { const all = {}; for (const o of clients.values()) if (o.nft) all[o.id] = o.nft; if (Object.keys(all).length) send(ws, { t: 'n', m: all }); }
   const civic=Civic.welcome(room,Date.now());
-  send(ws, { t: 'w', id, room: room.key, name, guest: c.guest, ...(room.wanted ? { wantedPreview: true, wantedCitywide: room.wanted.citywide, ...(room.wanted.citywide ? { fightLayout: room.wanted.layout() } : {}) } : {}), ...(room.vehicles ? { curbVehicles: true, cv:room.vehicles.snapshot(Date.now()) } : {}), ...(room.residents?{residents:room.residents.snapshot(),...(room.residents.social?{residentSocial:true}:{})}:{}), ...npcEconomyField(room), ...(room.movingTraffic?.packet()||{}), ...(civic?{civic}:{}), canChat: !!acct, jet: hasJet(acct), msgs: st.recent.all(room.channel).reverse().map(m => ({ id: m.id, acct: m.acct, name: m.name, b: m.body, ts: m.created })) });
+  send(ws, { t: 'w', id, room: room.key, name, guest: c.guest, ...(room.npcKo ? { npcKo: room.npcKo.snapshot() } : {}), ...(room.wanted ? { wantedPreview: true, wantedCitywide: room.wanted.citywide, ...(room.wanted.citywide ? { fightLayout: room.wanted.layout() } : {}) } : {}), ...(room.vehicles ? { curbVehicles: true, cv:room.vehicles.snapshot(Date.now()) } : {}), ...(room.residents?{residents:room.residents.snapshot(),...(room.residents.social?{residentSocial:true}:{})}:{}), ...npcEconomyField(room), ...(room.movingTraffic?.packet()||{}), ...(civic?{civic}:{}), canChat: !!acct, jet: hasJet(acct), msgs: st.recent.all(room.channel).reverse().map(m => ({ id: m.id, acct: m.acct, name: m.name, b: m.body, ts: m.created })) });
   ws.on('message', d => {
     const n = Date.now(); if (n - c.win > 1000) { c.win = n; c.msgs = 0; } if (++c.msgs > 6) return;
     let m; try { m = JSON.parse(d); } catch { return; } if (!m || typeof m !== 'object') return;
@@ -177,6 +180,7 @@ function attach(ws, url, pass, ip, routes) {
       m.x=v.x;m.y=0;m.z=v.z;
       cvChecked=true;
     }
+    if (m.t === 'nko') { room.npcKo?.handle(c, m, n); return; }
     if (m.t === 'wanted') { if(!(room.vehicles&&m.op==='take-parked-car'))room.wanted?.handle(c, m, n); return; }
     if (m.t === 'p' && room.wanted?.input(c,m.wd,n)) return;
     if (m.t==='p' && !cvChecked && room.wanted?.roam(c,m,n)===false) return;
@@ -227,7 +231,7 @@ setInterval(() => {
     const clients = room.clients;
     for (const c of clients.values()) if (c.emUntil && c.emUntil <= Date.now()) { c.emUntil = 0; room.dirty = true; }
     const now=Date.now();
-    room.wanted?.tick(now);
+    room.wanted?.tick(now); room.npcKo?.tick(now);
     room.residents?.tick(now);
     room.movingTraffic?.tick(now);
     if(room.vehicles){

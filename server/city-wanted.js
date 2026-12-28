@@ -349,6 +349,24 @@ function makeWanted(clients, emit, dirty, { onEvent=()=>{}, evade=evadeEnabled()
     // sees the blinking flames and the cruisers searching the last-seen point at once). {id:[ev,x,z]}.
     chases:()=>{let out=null;for(const [id,s] of states){const pu=s.pursuit;if(!pu||pu.state===PURSUE.EVADE.SEEN)continue;(out||(out={}))[id]=[pu.state,Math.round(pu.seen.x*10)/10,Math.round(pu.seen.z*10)/10];}return out;},
     invalidateResidentPose(c){const s=states.get(c.id);if(s)s.residentPoseLayoutV=undefined;},
+    // NPC takedowns (server/city-npc-takedown.js): hitting a City NPC is a crime. Off INFAMOUS it starts a
+    // pursuit ('assault', like a curb theft); in one it re-spots you and raises heat (3 s cooldown, like shots
+    // fired). crime hook kinds: 'assault' (a hit) / 'hospitalized' (an NPC sent to hospital). Never money.
+    assault(c, now, { npc = null, down = false } = {}) {
+      if (clients.get(c.id)!==c || !citywide) return false;
+      let s=states.get(c.id);
+      if(!s){
+        if(now<(rejoin.get(c)??0)||!walking(c,now,citywide)&&!canDrive(c)||start(c,now,'assault',undefined,c.layoutV))return false;
+        s=states.get(c.id); if(!s) return false;
+      }else if(now<s.until&&now-(s.assaultAt??-Infinity)>=3000){
+        s.assaultAt=now;
+        s.strikes=Math.min(3,s.strikes+1);
+        const heat=Math.min(MAX_HEAT,s.strikes>=3?3:s.strikes+1);
+        if(heat!==s.heat){s.heat=heat;s.guardAt=Math.min(s.guardAt,now+HEAT_INTERVAL[heat]);publish(c,s,'heat');}
+      }
+      crime(c,s,down?'hospitalized':'assault',now,npc?{npc}:undefined);
+      return true;
+    },
     // Reserved for an authoritative vehicle service. Never reached via a client Wanted message.
     carStolen(c, now, activeOnly = false) {
       if (clients.get(c.id)!==c) return false;

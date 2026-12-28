@@ -1,0 +1,10 @@
+# Ground-battle soldiers: asset credits
+
+| Files | Source | Author | Licence | Changes |
+|---|---|---|---|---|
+| infantry.glb, infantry.far.bin / .json / .webp (Incursion soldiers, Dec 2026) | head, eyes, brows and buzzed hair from [Universal Base Characters](https://quaternius.itch.io/universal-base-characters); ranger body, sleeves, gloves (hands), trousers, boots and belt from [Modular Character Outfits – Fantasy](https://quaternius.itch.io/modular-character-outfits-fantasy) (both via the CC0 copies already shipped in `client/undercroft/assets/models/folk/folk_m.glb`) | Quaternius (quaternius.com) | CC0 1.0 | re-dyed as camo fatigues / dark boots / gloves in one 1024 × 512 atlas, bracers + pauldron + second belt dropped, parts decimated with meshoptimizer, merged into one skinned mesh |
+| infantry.glb (animation clips: idle, relax, walk, jog, sprint, crouch idle / walk, pistol aim / shoot / reload, hit chest / head, death) | [Universal Animation Library](https://quaternius.itch.io/universal-animation-library) (UAL1.glb from the CC0 copy in [kirbycope/godot-3d-player-controller-v2](https://github.com/kirbycope/godot-3d-player-controller-v2/tree/main/assets/universal_animation_library), which ships Quaternius' CC0 licence file) | Quaternius | CC0 1.0 | 13 clips kept, finger tracks only on the weapon clips, resampled, meshopt-compressed; the rifle hold is a runtime arm IK (weapon-grip.mjs) |
+| infantry.glb (helmets, goggles, NVG mount, plate carriers, pouches, knee pads, pauldrons, packs, radio, boonie, patrol cap, team patches) | original | Burn City | project licence | procedural low-poly solids made in `scripts/conquest-troops/bake-infantry.mjs`, rigidly skinned to their bone |
+| army-officer.glb, patrol-officer.glb (`?soldiers=classic`) | City citizen soldiers, see `client/city-credits.html` | see there | CC BY 4.0 | baked by `bake.mjs` (Dec 10, 2026) |
+
+No Mixamo or other non-CC0 animation is used. Bake: `node scripts/conquest-troops/bake-infantry.mjs <UAL1.glb>` (gltf-transform, meshoptimizer, sharp).

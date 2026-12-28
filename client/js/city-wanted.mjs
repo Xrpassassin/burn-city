@@ -390,6 +390,12 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(lobbed){throwGrenade();strike.classList.remove('bc-wanted-swing'); void strike.offsetWidth; strike.classList.add('bc-wanted-swing');return;}
       if(charged)combat.shot(now,target!==null); else combat.melee(now,target!==null);
       strike.classList.remove('bc-wanted-swing'); void strike.offsetWidth; strike.classList.add('bc-wanted-swing');
+      // No rival in reach: the same press hits a City NPC in front of you / in your sights (npc-takedown.mjs).
+      const npcW=charged?(activeKit()?.rounds>0&&!activeKit()?.reloading?(equipped===LANCER.id?'lancer':'pulse'):null):(equipped===LOANER?'baton':'fist');
+      if(target===null&&npcW&&window.__npcTakedown?.attack?.(npcW,{ads:combat.ads})){
+        if(charged&&citywide)tell('shots-fired',{yaw:throwYaw()});
+        feedback(charged?'Hit a bystander · they’re going to hospital if they go down':'Struck a bystander');return;
+      }
       if(target===null){
         if(charged&&citywide&&activeKit()?.rounds>0&&!activeKit()?.reloading)tell('shots-fired',{yaw:throwYaw()});
         feedback(charged?'Fired · no rival in sights':'Swing · no rival in range');return;
@@ -593,7 +599,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     if(local){
       hp.value=own[1];shield.value=own[2];
       strike.disabled=!safe()||(charged&&!!cells&&(cells.reloading||!cells.rounds))||(lobbing&&!(gear.nades>0));
-      const ready=!strike.disabled&&(lobbing||(closest()!==null&&(charged||equipped===LOANER)));
+      const ready=!strike.disabled&&(lobbing||(closest()!==null&&(charged||equipped===LOANER))||!charged&&!!window.__npcTakedown?.near?.());
       if(strike.dataset.ready!==String(ready))strike.dataset.ready=String(ready);
     }
     paintVital(healthLabel,hp,!!local&&citywide);
@@ -751,7 +757,7 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(m.id!==self()&&m.equipped===LANCER.id)lancerVisual.remoteCue(m.id,m.why,performance.now());
       syncOwn(m.active?undefined:m.id===self()?m.pos:undefined); repaint();
       if(m.id===self()&&m.why==='provocation')window.__npcWantedReply?.({kind:'joined'});
-      if(m.id===self()&&!['gear-equipped','lancer-fired','lancer-reloading','evading'].includes(m.why))feedback(({evaded:'Lost the patrol · lay low or cause trouble',spotted:'Spotted · patrol back on your tail','street-start':'Wanted · patrol dispatched',challenge:'Wanted · patrol dispatched',theft:'Wanted · vehicle reported stolen',provocation:'Wanted · citizen called the patrol','resident-confront':'Citizen reported confrontation · patrol alerted','courier-stop':'Courier stopping · roadside exchange only',strike:'A rival hit you',heat:'Heat rising · patrol closing in',boundary:'You left the contest area · PvP off',movement:'Position changed · PvP off',pulse:'Patrol pulse hit you',caught:'Patrol ended · you are passive',clear:'Patrol cleared · you are passive',leave:'You stood down · PvP off'})[m.why]||'');
+      if(m.id===self()&&!['gear-equipped','lancer-fired','lancer-reloading','evading'].includes(m.why))feedback(({evaded:'Lost the patrol · lay low or cause trouble',spotted:'Spotted · patrol back on your tail','street-start':'Wanted · patrol dispatched',challenge:'Wanted · patrol dispatched',theft:'Wanted · vehicle reported stolen',assault:'Wanted · assault reported · patrol dispatched',provocation:'Wanted · citizen called the patrol','resident-confront':'Citizen reported confrontation · patrol alerted','courier-stop':'Courier stopping · roadside exchange only',strike:'A rival hit you',heat:'Heat rising · patrol closing in',boundary:'You left the contest area · PvP off',movement:'Position changed · PvP off',pulse:'Patrol pulse hit you',caught:'Patrol ended · you are passive',clear:'Patrol cleared · you are passive',leave:'You stood down · PvP off'})[m.why]||'');
     },
     update
   };

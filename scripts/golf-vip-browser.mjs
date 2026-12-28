@@ -3,6 +3,14 @@ import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 import {ROUND6_PLAN} from './golf-round-test-plan.mjs';
 const base='http://127.0.0.1:8382',auth=await fixture();
+// Chromium 141 can block a cross-port continue() before the GET reaches
+// the fixture. Relay the original request and the handler's unmodified reply.
+async function forwardAccess(route){
+ assert.equal(route.request().url(),base+'/api/tower/penthouse');
+ assert.equal(route.request().method(),'GET');
+ const response=await route.fetch({url:auth.url,maxRedirects:0});
+ try{await route.fulfill({response})}finally{await response.dispose()}
+}
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 try{
 for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,640,true]]){
@@ -14,7 +22,7 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
  p.on('console',m=>{if(m.type()==='error'&&!m.text().startsWith('Failed to load resource'))console.log(m.text().slice(0,110))});
  await p.route('**/*',r=>{
   const url=r.request().url();
-  if(url===base+'/api/tower/penthouse')return r.continue({url:auth.url});
+  if(url===base+'/api/tower/penthouse')return forwardAccess(r);
   return url.startsWith(base+'/')?r.continue():r.abort();
  });
  await p.routeWebSocket(u=>u.origin!=='ws://127.0.0.1:8382',ws=>ws.close());
@@ -35,8 +43,12 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
  await p.goto(base+'/?mode=explore&'+(rollback?'loungegolf=0&':'')+'towertest=1&penthousetest=1&q=low&noenv=1&noguide=1&live=0&noaegis=1&synccompile=1&citysrv='+base,{waitUntil:'commit'});
  await p.waitForFunction(()=>window.__ready&&window.__towerTest&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:240000});
  console.log('spawn',await p.evaluate(()=>[__city.N.BURN.w,__city.N.BURN.pos.toArray(),__city.P.pos.toArray(),__city.P.near?.label]));
- await walk('w',()=>__city.P.pos.z<-144);await walk('d',()=>__city.P.pos.x>4);await walk('w',()=>__city.P.near?.tower==='burn');
- await shot('entrance');await use();await p.waitForFunction(()=>window.__burnTowerOpen,null,{timeout:300000});
+ // Turn before the center planter at z=-143.
+ await walk('w',()=>__city.P.pos.z<-139);await walk('d',()=>__city.P.pos.x>4);await walk('w',()=>__city.P.near?.tower==='burn');
+ await shot('entrance');
+ // A nearby courier can claim generic USE. Tap the labeled tower entrance.
+ if(touch)await p.locator('#prompt').filter({hasText:'Enter PYRETHEUM'}).tap();else await use();
+ await p.waitForFunction(()=>window.__burnTowerOpen,null,{timeout:300000});
  console.log('entered tower');await shot('tower');
  const lift=async()=>{await btn(/^GALLERIES$/);await btn(/OPEN LIFT CONTROLS/);await btn(/PENTHOUSE · VIP LOUNGE/)};
  const login=role=>p.evaluate(({acct,token})=>{localStorage.bcToken=token;localStorage.bcAcct=acct},auth.identity(role));
@@ -52,7 +64,7 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
   // Hold a real request across visits. No synthetic permission response.
   let seen,release;
   const requested=new Promise(r=>seen=r),held=new Promise(r=>release=r);
-  await p.route('**/api/tower/penthouse',async r=>{seen();await held;await r.continue({url:auth.url})},{times:1});
+  await p.route('**/api/tower/penthouse',async r=>{seen();await held;await forwardAccess(r)},{times:1});
   await lift();await requested;
   await btn(/EXIT TO CITY/);await p.waitForFunction(()=>!window.__burnTowerOpen);
   await p.waitForFunction(()=>__city.P.near?.tower==='burn');await use();

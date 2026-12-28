@@ -49,9 +49,10 @@ function boardingCrew(renderer) {
       return { im: mesh, anim, stride, textured: true };
     }
     const base = source.mesh.geometry, g = new THREE.BufferGeometry();
-    for (const k of ['position', 'normal', 'uv', 'vid']) g.setAttribute(k, base.getAttribute(k));
+    // vcls + a 4-wide aAnim when the source came from loadConquestInfantry ('vat-soldier' shader: a missing vcls reads 0 and clips every vertex)
+    for (const k of ['position', 'normal', 'uv', 'vid', 'vcls']) if (base.getAttribute(k)) g.setAttribute(k, base.getAttribute(k));
     g.setIndex(base.index);
-    const anim = new THREE.InstancedBufferAttribute(new Float32Array(CREW_CAPACITY * 2), 2);
+    const animW = base.getAttribute('aAnim')?.itemSize || 2, anim = new THREE.InstancedBufferAttribute(new Float32Array(CREW_CAPACITY * animW), animW);
     anim.setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('aAnim', anim);
     const material = source.mesh.material.clone();
@@ -405,7 +406,7 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
         if (f.moving) f.ph += dt * (f.state === 'flee' ? 5.4 : 3.6) / crew.stride;
         E.set(-fall * Math.PI / 2 * .95, Math.PI - f.yaw, 0, 'YXZ');   // citizen meshes face +z at rotation 0
         M.compose(P.set(f.x, -fall * .2, f.z), Qt.setFromEuler(E), Sc.set(s, s, s)); crew.im.setMatrixAt(n, M);
-        if (crew.anim) { crew.anim.array[n * 2] = f.ph; crew.anim.array[n * 2 + 1] = f.moving && !dead ? 1 : 0; }
+        if (crew.anim) { const k = crew.anim.itemSize; crew.anim.array[n * k] = f.ph; crew.anim.array[n * k + 1] = f.moving && !dead ? 1 : 0; }   // itemSize 4 when loaded through loadConquestInfantry (pose/look stay 0)
         // leader: a crest light over the head; muzzle flash when it just fired
         if (f.leader && !dead) orb(f.x, 2.35 * s, f.z, .16, f.state === 'flee' ? 0x888888 : 0xffd27a, 1);
         n++;

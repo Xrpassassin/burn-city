@@ -14,6 +14,11 @@ import { ARMOR, AMMO, GRENADES } from './infamous-gear-core.mjs';
 import { makeInfamousGearFx } from './infamous-gear-fx.mjs';
 import { INFAMOUS_VEHICLES } from './infamous-vehicle-catalog.mjs';
 import { spawnInfamousVehicle } from './infamous-vehicles.mjs';
+import { makeInfamousHudFx, endKind } from './infamous-hud-fx.mjs';
+import { EVADE, evadeProgress } from './infamous-pursuit-core.mjs';
+
+// ?infamous=classic: the pre-pursuit-polish presentation (no end card, hit fx, evade meter).
+const INFAMOUS_CLASSIC=new URLSearchParams(location.search).get('infamous')==='classic';
 
 const COURIER_LABELS=Object.freeze({braking:'Courier braking',stopped:'Courier stopped',departing:'Courier departing','service-stop':'Courier scheduled stop'});
 const LEAVE_CONFIRM_MS=4000;
@@ -25,6 +30,15 @@ export function makeCityWanted({ world, peers, send, self }) {
   let enabled=false, citywide=false, fightLayout=null, panel, post, patrol, css, armed=false, own, eventText='', eventUntil=0;
   let gearWheel, entryDialog, equipped=null, predicted, intentAt=0, parkedCar, carArmed=false;
   const wanted=new Map();
+  // Server pursuit view for the local player (ev 0 seen / 1 evading / 2 lost).
+  const chase={ev:EVADE.SEEN,evMs:0,since:0,seen:null};
+  let lastShot=null, vitals=null;
+  const hudFx=makeInfamousHudFx({classic:INFAMOUS_CLASSIC,onAgain:()=>goAgain()});
+  function goAgain(){
+    // The end card's own button is the explicit opt-in (same server op as the entry dialog).
+    if(!canStartStreet()){window.__bcNotify?.({text:'Stand on foot in BURN City to start INFAMOUS.',key:'wanted-entry',kind:'hint'});return false;}
+    mount();feedback('Contacting city patrol…');enter('street-start');return true;
+  }
   const combat=makeInfamousCombat();
   const gearFx=makeInfamousGearFx();
   let gear=null,spawnedVehicle=null,selectedVehicleSku=INFAMOUS_VEHICLES[0]?.sku,previewPending=false,previewGeneration=0,armorFlashUntil=0;
@@ -365,8 +379,8 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(charged)combat.shot(now,target!==null); else combat.melee(now,target!==null);
       strike.classList.remove('bc-wanted-swing'); void strike.offsetWidth; strike.classList.add('bc-wanted-swing');
       if(target===null){feedback(charged?'Fired · no rival in sights':'Swing · no rival in range');return;}
-      if(charged){const cells=activeKit();if(cells?.rounds>0&&!cells.reloading)tell(equipped===LANCER.id?'lancer-fire':'pulse-fire',{target});else feedback(cells?.reloading?'Reloading…':'Empty · reload '+chargedSpec().label);}
-      else if(equipped===LOANER)tell('strike',{target});
+      if(charged){const cells=activeKit();if(cells?.rounds>0&&!cells.reloading){lastShot={id:target,at:now};tell(equipped===LANCER.id?'lancer-fire':'pulse-fire',{target});}else feedback(cells?.reloading?'Reloading…':'Empty · reload '+chargedSpec().label);}
+      else if(equipped===LOANER){lastShot={id:target,at:now};tell('strike',{target});}
       else feedback('Choose a practice loaner in Gear.');
     };
     strike.addEventListener('pointerdown',e=>{
@@ -498,7 +512,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     const showCourier=!!courierCue&&!showFeedback;
     status.classList.toggle('bc-wanted-feedback',standDownPending||leaveRetry||showFeedback||showCourier);
     const residentWaiting=local&&!driving&&residentNear(p,Infinity)&&!residentActionReady(now);
-    const text=standDownPending?'Standing down… awaiting patrol':local&&leaveRetry?'Still Wanted · tap Stand down to retry.'+(driving?' · driving':''):showCourier?courierCue:residentWaiting&&eventText==='Wanted · patrol dispatched'?'Wanted · confirming street position':showFeedback?eventText+(local&&driving?' · driving':''):local?(driving?'Patrol pursuing · driving':citywide&&!fightSpot(p)?'Wanted · outside the city':residentWaiting?'Wanted · confirming street position':'Wanted · patrol pursuing'):'City streets · passive players are safe';
+    const text=standDownPending?'Standing down… awaiting patrol':local&&leaveRetry?'Still Wanted · tap Stand down to retry.'+(driving?' · driving':''):showCourier?courierCue:residentWaiting&&eventText==='Wanted · patrol dispatched'?'Wanted · confirming street position':showFeedback?eventText+(local&&driving?' · driving':''):local?(chase.ev===EVADE.EVADING&&citywide?'Out of sight · losing them '+Math.round(evadeProgress(chase.ev,chase.since,own[4],now)*100)+'%':chase.ev===EVADE.LOST&&citywide?'Patrol lost you · lay low':driving?'Patrol pursuing · driving':citywide&&!fightSpot(p)?'Wanted · outside the city':residentWaiting?'Wanted · confirming street position':'Wanted · patrol pursuing'):'City streets · passive players are safe';
     if(status.textContent!==text)status.textContent=text;
     const heat=local?clampHeat(own[4]):0;
     if(mark.dataset.heat!==String(heat)){
@@ -507,6 +521,8 @@ export function makeCityWanted({ world, peers, send, self }) {
     }
     heatReadout.hidden=!local;
     if(local)paintHeat(heatReadout,heat,true);
+    const evadeMark=INFAMOUS_CLASSIC||!local?'0':String(chase.ev|0);
+    if(heatReadout.dataset.evade!==evadeMark)heatReadout.dataset.evade=evadeMark;
     gauges.hidden=!local; start.hidden=!!local||!nearPost; car.hidden=!!local||!nearCar||!parkedCar||window.__cityCurbCars?.enabled===true; strike.hidden=!local||citywide&&(!fightSpot(p)||!!window.__traffic?.loaners?.active); drop.hidden=!local; gear.hidden=!local;
     const cells=activeKit();
     const charged=!!local&&!!cells&&!!chargedSpec();
@@ -573,6 +589,19 @@ export function makeCityWanted({ world, peers, send, self }) {
     if(parkedCar)parkedCar.visible=false;
     carArmed=false;
   }
+  function pursuitEvent(m){
+    if(m.active&&Number.isInteger(m.ev)){
+      if(m.ev===EVADE.EVADING&&chase.ev!==EVADE.EVADING)chase.since=performance.now();
+      chase.ev=m.ev;chase.evMs=m.evMs|0;chase.seen=m.seen||null;
+    }else if(m.active&&chase.ev!==EVADE.SEEN&&['strike','heat','resident-confront','blast'].includes(m.why)){chase.ev=EVADE.SEEN;chase.seen=null;}
+    if(!m.active){chase.ev=EVADE.SEEN;chase.seen=null;}
+    // Damage feedback compares the server's vitals before and after.
+    const total=m.active?(m.health|0)+(m.shield||0)+(m.armor||0):null;
+    if(m.active&&vitals!==null&&total<vitals-.05&&['pulse','strike','blast'].includes(m.why))hudFx.hurt(m.why==='pulse'?'patrol':'rival');
+    vitals=total;
+    const kind=endKind(m);
+    if(kind){cancelAiming();hudFx.showEnd(kind,5000);}
+  }
   function syncOwn(pos){
     const next=wanted.get(self());
     if(!next){
@@ -604,7 +633,7 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(combat.adsAmount<.72||!scopedCitySight(combat.sight)||!canAim())return null;
       return [world()?.avatar,(equipped===LANCER.id?lancerVisual:pulseVisual).localModel].filter(o=>o?.visible);
     },
-    combat, drive, openStreetEntry, get active(){return !!own;}, get canLeaveForPractice(){return !own&&!leaveUntil&&performance.now()-wantedActionAt>5000&&!entryDialog?.open;}, get curbClaimReady(){return !!own&&!leaveUntil;}, get citywide(){return citywide;}, get layoutV(){return fightLayout?.v??null;}, get streetPose(){return citywide?own?.[5]:undefined;}, leave,
+    combat, drive, openStreetEntry, goAgain, get pursuit(){return {...chase,heat:own?.[4]??0,progress:evadeProgress(chase.ev,chase.since,own?.[4]??1,performance.now())};}, hudFx, get active(){return !!own;}, get canLeaveForPractice(){return !own&&!leaveUntil&&performance.now()-wantedActionAt>5000&&!entryDialog?.open;}, get curbClaimReady(){return !!own&&!leaveUntil;}, get citywide(){return citywide;}, get layoutV(){return fightLayout?.v??null;}, get streetPose(){return citywide?own?.[5]:undefined;}, leave,
     kitEvent(m){
       if(!enabled||!own||!Number.isInteger(m.rounds)||m.rounds<0||m.rounds>PULSE.capacity||
          !Number.isInteger(m.reserve)||m.reserve<0||m.reserve>(Number.isFinite(m.armor)?AMMO.reserveMax:PULSE.reserve))return;
@@ -655,11 +684,13 @@ export function makeCityWanted({ world, peers, send, self }) {
       residentReadyAt=own&&citywide&&navigator.onLine&&(window.__citySharedResidentEnabled===true||[6,7].includes(window.__cityMovingTraffic?.length))&&Number.isInteger(fightLayout?.v)&&own[6]===fightLayout.v?performance.now():-Infinity;repaint();},
     event(m){
       if(!enabled)return;
+      if(m.id===self())pursuitEvent(m);
+      else if(lastShot&&m.id===lastShot.id&&performance.now()-lastShot.at<2500&&(m.why==='strike'||m.active===false&&m.down==='wasted')){hudFx.hitMarker(m.active===false);lastShot=null;}
       if(m.active)wanted.set(m.id,[m.id,m.health,m.shield,m.until,m.heat,m.pos,null,m.equipped===LANCER.id?LANCER.id:null]); else wanted.delete(m.id);
       if(m.id!==self()&&m.equipped===LANCER.id)lancerVisual.remoteCue(m.id,m.why,performance.now());
       syncOwn(m.active?undefined:m.id===self()?m.pos:undefined); repaint();
       if(m.id===self()&&m.why==='provocation')window.__npcWantedReply?.({kind:'joined'});
-      if(m.id===self()&&!['gear-equipped','lancer-fired','lancer-reloading'].includes(m.why))feedback(({'street-start':'Wanted · patrol dispatched',challenge:'Wanted · patrol dispatched',theft:'Wanted · vehicle reported stolen',provocation:'Wanted · citizen called the patrol','resident-confront':'Citizen reported confrontation · patrol alerted','courier-stop':'Courier stopping · roadside exchange only',strike:'A rival hit you',heat:'Heat rising · patrol closing in',boundary:'You left the contest area · PvP off',movement:'Position changed · PvP off',pulse:'Patrol pulse hit you',caught:'Patrol ended · you are passive',clear:'Patrol cleared · you are passive',leave:'You stood down · PvP off'})[m.why]||'');
+      if(m.id===self()&&!['gear-equipped','lancer-fired','lancer-reloading','evading'].includes(m.why))feedback(({evaded:'Lost the patrol · lay low or cause trouble',spotted:'Spotted · patrol back on your tail','street-start':'Wanted · patrol dispatched',challenge:'Wanted · patrol dispatched',theft:'Wanted · vehicle reported stolen',provocation:'Wanted · citizen called the patrol','resident-confront':'Citizen reported confrontation · patrol alerted','courier-stop':'Courier stopping · roadside exchange only',strike:'A rival hit you',heat:'Heat rising · patrol closing in',boundary:'You left the contest area · PvP off',movement:'Position changed · PvP off',pulse:'Patrol pulse hit you',caught:'Patrol ended · you are passive',clear:'Patrol cleared · you are passive',leave:'You stood down · PvP off'})[m.why]||'');
     },
     update
   };

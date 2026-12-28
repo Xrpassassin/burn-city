@@ -27,7 +27,22 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
  });
  await p.routeWebSocket(u=>u.origin!=='ws://127.0.0.1:8382',ws=>ws.close());
  const click=s=>touch?p.tap(s):p.click(s),use=()=>touch?p.tap('#tUse'):p.keyboard.press('e');
- const btn=label=>{const b=p.getByRole('button',{name:label});return touch?b.tap():b.click()};
+ const btn=label=>{const b=p.getByRole('button',{name:label});return touch?b.tap():b.click()}; 
+ // The tower's nearestInteract score is distance minus its prompt radius.
+ // Inside that radius, a roaming citizen's nonnegative distance cannot win.
+ // Physically approach the door rather than stopping at the first far prompt.
+ const towerReady=()=>{const {N,P}=__city,n=N.BURN;return !window.__burnTowerOpen&&!window.__npcChatOpen&&__city.getMode()==='explore'&&P.near?.tower==='burn'&&Math.hypot(P.pos.x-n.pos.x,P.pos.z-n.pos.z)-n.w*1.2<-.12};
+ const towerEntry=async()=>{
+  await p.waitForFunction(towerReady,null,{timeout:20000});
+  const pr=p.locator('#prompt').filter({hasText:'Enter PYRETHEUM'});
+  await pr.waitFor({state:'visible'});
+  console.log('entry geometry',await p.evaluate(()=>({p:__city.P.pos.toArray(),bd:Math.hypot(__city.P.pos.x-__city.N.BURN.pos.x,__city.P.pos.z-__city.N.BURN.pos.z)-__city.N.BURN.w*1.2,near:__city.P.near.label,focus:document.activeElement?.id})));
+  if(touch)await pr.tap();else await use();
+  await p.locator('#burnTowerInterior').waitFor({state:'attached',timeout:15000});
+  assert.equal(await p.evaluate(()=>!!window.__npcChatOpen),false);
+  await p.waitForFunction(()=>window.__burnTowerOpen,null,{timeout:300000});
+  assert.equal(await p.locator('#burnTowerInterior').count(),1);
+ };
  async function walk(key,condition){
   const wait=()=>p.waitForFunction(condition,null,{timeout:300000});
   if(!touch){await p.keyboard.down(key);try{await wait()}finally{await p.keyboard.up(key)}return}
@@ -44,11 +59,8 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
  await p.waitForFunction(()=>window.__ready&&window.__towerTest&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:240000});
  console.log('spawn',await p.evaluate(()=>[__city.N.BURN.w,__city.N.BURN.pos.toArray(),__city.P.pos.toArray(),__city.P.near?.label]));
  // Turn before the center planter at z=-143.
- await walk('w',()=>__city.P.pos.z<-139);await walk('d',()=>__city.P.pos.x>4);await walk('w',()=>__city.P.near?.tower==='burn');
- await shot('entrance');
- // A nearby courier can claim generic USE. Tap the labeled tower entrance.
- if(touch)await p.locator('#prompt').filter({hasText:'Enter PYRETHEUM'}).tap();else await use();
- await p.waitForFunction(()=>window.__burnTowerOpen,null,{timeout:300000});
+ await walk('w',()=>__city.P.pos.z<-139);await walk('d',()=>__city.P.pos.x>4);await walk('w',towerReady);
+ await shot('entrance');await towerEntry();
  console.log('entered tower');await shot('tower');
  const lift=async()=>{await btn(/^GALLERIES$/);await btn(/OPEN LIFT CONTROLS/);await btn(/PENTHOUSE · VIP LOUNGE/)};
  const login=role=>p.evaluate(({acct,token})=>{localStorage.bcToken=token;localStorage.bcAcct=acct},auth.identity(role));
@@ -67,8 +79,7 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
   await p.route('**/api/tower/penthouse',async r=>{seen();await held;await forwardAccess(r)},{times:1});
   await lift();await requested;
   await btn(/EXIT TO CITY/);await p.waitForFunction(()=>!window.__burnTowerOpen);
-  await p.waitForFunction(()=>__city.P.near?.tower==='burn');await use();
-  await p.waitForFunction(()=>window.__burnTowerOpen);
+  await towerEntry();
   const pending=p.waitForResponse(r=>r.url().includes('/api/tower/penthouse'));release();
   assert.equal((await (await pending).json()).allowed,true);
   await p.waitForTimeout(1000);

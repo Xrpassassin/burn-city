@@ -63,7 +63,8 @@ export function falloff(g, d) { const [a, b, m] = g.fall; return d <= a ? 1 : d 
 export function sampleCone(spreadDeg, r) { const R = spreadDeg * Math.PI / 180 * Math.sqrt(r()), th = r() * Math.PI * 2; return [Math.cos(th) * R, Math.sin(th) * R]; }
 // ray vs soldiers: ray origin o {x,y,z}, unit direction d, soldiers = [{x,z,id,...}] standing on ground(x,z), range m,
 // blocked(o, point) -> true when cover/terrain is in the way. Returns { u, t, head, point } or { u: null, t, point } (the
-// first cover/terrain hit, or the end of range). Hitbox: vertical capsule radius HIT_R (+ assist), 1.85 m tall, head > 1.52 m.
+// first cover/terrain hit, or the end of range). Hitbox: vertical capsule radius HIT_R (+ assist), 1.85 m tall (u.crouchH when set), head
+// the top .33 m.
 export const HIT_R = .36, BODY_H = 1.85, HEAD_Y = 1.52;
 export function rayHit(o, d, soldiers, ground, range, { assist = 0, solid = null, targetOnly = false } = {}) {
   let best = null, bt = range;
@@ -72,8 +73,9 @@ export function rayHit(o, d, soldiers, ground, range, { assist = 0, solid = null
     const t = ((u.x - o.x) * d.x + (u.z - o.z) * d.z) / (hl * hl); if (t <= .3 || t >= bt) continue;
     const px = o.x + d.x * t - u.x, pz = o.z + d.z * t - u.z, r = HIT_R + assist;
     if (px * px + pz * pz > r * r) continue;
-    const gy = ground(u.x, u.z), y = o.y + d.y * t; if (y < gy - .05 || y > gy + BODY_H) continue;
-    best = { u, t, head: y > gy + HEAD_Y }; bt = t;
+    const H = u.crouchH || BODY_H;   // an AI soldier crouched at cover (soldier-kit.mjs coverCrouch) is shorter, his head lower
+    const gy = ground(u.x, u.z), y = o.y + d.y * t; if (y < gy - .05 || y > gy + H) continue;
+    best = { u, t, head: y > gy + H - (BODY_H - HEAD_Y) }; bt = t;
   }
   // Reticle queries don't need a terrain impact when the ray misses every actor.
   if (targetOnly && !best) return { u: null, t: range, point: null };

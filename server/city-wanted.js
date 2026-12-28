@@ -4,6 +4,9 @@ const { layout: fightLayout, mapped, cityBlocked } = require('./city-blockers');
 const { CITY_PULSE:PULSE, CITY_LANCER:LANCER } = require('../client/js/city-pulse-spec.mjs');
 const { MOTION } = require('../client/js/player-motion.mjs');
 const GEAR = require('../client/js/infamous-gear-core.mjs');
+const PURSUE = require('../client/js/infamous-pursuit-core.mjs');
+// GTA-style evasion (lose the patrol by breaking sight). CITY_INFAMOUS_EVADE=0 restores the always-on patrol pulse.
+const evadeEnabled = (env=process.env) => env.CITY_INFAMOUS_EVADE !== '0';
 const ROAM_DURATION = 5 * 60 * 1000;
 const ROAM_LIMIT = 1200;
 const roamPose = (p) => Boolean(p && [p.x,p.y,p.z].every(Number.isFinite) && Math.abs(p.x)<=ROAM_LIMIT && Math.abs(p.z)<=ROAM_LIMIT && p.y>=-5 && p.y<=200);
@@ -32,7 +35,7 @@ function infamousPulseEnabled(env=process.env) {
   if (env.CITY_INFAMOUS_PULSE !== undefined) return env.CITY_INFAMOUS_PULSE === '1';
   return env.FLY_APP_NAME === 'burn-city-game' && env.DRY_RUN !== 'true';
 }
-function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=()=>false, citywide=false, canDrive=()=>false, pulse=false, residentPreview=()=>false, confrontResident=()=>false, contactCourier=()=>null }={}) {
+function makeWanted(clients, emit, dirty, { onEvent=()=>{}, evade=evadeEnabled(), skill=null, reply=()=>{}, knownNpc=()=>false, citywide=false, canDrive=()=>false, pulse=false, residentPreview=()=>false, confrontResident=()=>false, contactCourier=()=>null }={}) {
   const warning = new WeakMap();
   const states = new Map();
   const rejoin = new WeakMap();
@@ -46,6 +49,15 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
   const SK = (() => { try { return require('./infamous-hourly-leaderboard'); } catch { return null; } })();
   const skillStore = () => { if (!skill || !SK) return null; try { return SK.gameplayStore(); } catch { return null; } };
   const subj = c => c && c.acct ? c.acct : null;
+  // Gameplay hooks for other systems (economy, missions, stats). Server-verified facts only,
+  // never money. Listeners must not throw into the room tick; see HANDOFF "INFAMOUS events".
+  function fire(type, c, data) {
+    try { onEvent(type, { id: c?.id ?? null, acct: subj(c), at: Date.now(), ...data }); } catch {}
+  }
+  const crime = (c, s, kind, now, extra) => {
+    if (s.pursuit) { const t = PURSUE.offence(s.pursuit, s.position, now); if (t) s.pursuitWhy = t; }
+    fire('crime', c, { kind, heat: s.heat, x: s.position.x, z: s.position.z, ...extra });
+  };
   function sk(fn) { const st = skillStore(); if (!st) return; try { fn(SK, st); } catch {} }
   function skTakedown(attackerId, victimId, now) {
     sk((L, st) => { const a = clients.get(attackerId), v = clients.get(victimId); if (!a || !v || attackerId === victimId) return;
@@ -59,7 +71,10 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
   const residentFootReady = (c,s,now) => !!(c&&s&&citywide&&now<s.until&&now-s.inputAt<6500&&s.residentPoseLayoutV===fightLayout().v&&fightReady(s)&&!canDrive(c));
   const obstructed = (a, b) => citywide ? cityBlocked(a, b) : !clearContestLine(a, b);
   function publish(c, state, why, returnTo, hitInfo) {
+    const pu=state?.pursuit;
     emit({t:'wanted', id:c.id, active:!!state, health:state?.health ?? HEALTH, shield:state?.shield ?? SHIELD, until:state?.until ?? 0, heat:state?.heat ?? 0, pos:state?.position ?? returnTo, why,
+      ...(pu?{ev:pu.state,evMs:PURSUE.PURSUIT.evadeMs[Math.max(1,Math.min(3,state.heat|0))],...(pu.state!==PURSUE.EVADE.SEEN?{seen:{x:Math.round(pu.seen.x*10)/10,z:Math.round(pu.seen.z*10)/10}}:{})}:{}),
+      ...(!state&&hitInfo?.down?{down:hitInfo.down}:{}),
       ...(state?.equipped===LANCER.id?{equipped:LANCER.id}:{}), ...(state?.gear?{armor:Math.round(state.gear.armor.plates*10)/10}:{}), ...(hitInfo?{armorHit:Math.round((hitInfo.armor||0)*10)/10,armorBroke:!!hitInfo.broke}:{})});
     dirty();
   }
@@ -75,23 +90,27 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
     if(pulse&&citywide){s.pulse={rounds:PULSE.capacity,reserve:PULSE.reserve,reloadAt:0};s.lancer={rounds:LANCER.capacity,reserve:LANCER.reserve,reloadAt:0};s.equipped=null;}
     if(pulse&&citywide)s.gear=GEAR.newGear();
     if(noted({layoutV}))s.layoutV=layoutV;
+    if(citywide&&evade)s.pursuit=PURSUE.newPursuit(s.position,now);
     s.lbHeatAt = now;   // hourly leaderboard: heat-survival credit starts after a full minute
     states.set(c.id,s);
     warning.delete(c);
     publish(c,s,why);
     kit(c,s,'ready');
+    fire('wanted-start',c,{why,x:s.position.x,z:s.position.z});
     return null;
   }
   function attempt(c, now, why, origin, npc, layoutV) {
     const kind=start(c,now,why,origin,layoutV);
     if(kind)reply(c,{t:'wanted-dialog',kind,...(npc?{npc}:{})});
   }
-  function end(c, why, now) {
+  // `down` says how a 'caught' round ended: 'busted' (patrol) or 'wasted' (a rival's hit or blast).
+  function end(c, why, now, down) {
     const state=states.get(c.id);
     if (states.delete(c.id)) {
       if (why === 'caught' || why === 'movement' || why === 'boundary') rejoin.set(c,now+5000);
       Object.assign(c,state.position);
-      publish(c,null,why,state.position);
+      publish(c,null,why,state.position,why==='caught'?{down:down||'busted'}:undefined);
+      fire(why==='caught'?(down==='wasted'?'wasted':'busted'):why==='leave'?'stand-down':'wanted-end',c,{why,heat:state.heat,x:state.position.x,z:state.position.z});
     }
   }
   // Active participants submit direction, never position. Packet frequency cannot
@@ -161,8 +180,8 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
       if(!points||obstructed(at,{x:v.position.x,y:v.position.y+1,z:v.position.z}))continue;
       const res=hit(v,points);
       hits.push({id,points,armor:Math.round(res.armor*10)/10,broke:res.broke});
-      if(id!==g.by){const thrower=states.get(g.by);if(thrower){thrower.strikes=Math.min(3,thrower.strikes+1);}}
-      if(!v.health){end(other,'caught',now);if(id!==g.by)skTakedown(g.by,id,now);}else{publish(other,v,'blast',undefined,res);if(v.gear)kit(other,v,res.broke?'armor-broke':res.armor>0?'armor-hit':'blast');}
+      if(id!==g.by){const thrower=states.get(g.by);if(thrower){thrower.strikes=Math.min(3,thrower.strikes+1);crime(clients.get(g.by),thrower,'blast',now,{victim:id});}}
+      if(!v.health){end(other,'caught',now,id!==g.by?'wasted':'busted');if(id!==g.by){skTakedown(g.by,id,now);fire('takedown',clients.get(g.by),{victim:id,victimAcct:subj(other),weapon:'grenade'});}}else{publish(other,v,'blast',undefined,res);if(v.gear)kit(other,v,res.broke?'armor-broke':res.armor>0?'armor-hit':'blast');}
     }
     broadcast({t:'wanted-nade',phase:'blast',id:g.id,by:g.by,x:at.x,y:at.y,z:at.z,radius:GEAR.GRENADES.radius,hits});
   }
@@ -194,9 +213,10 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
     if(heat!==s.heat){
       s.heat=heat;s.guardAt=Math.min(s.guardAt,now+HEAT_INTERVAL[heat]);publish(c,s,'heat');
     }
+    crime(c,s,lancer?'lancer':fired?'pulse':'strike',now,{victim:m.target});
     victim.lastDamage=now;
     const res=hit(victim,fired?PULSE.damage:18);
-    if(!victim.health){end(other,'caught',now);skTakedown(c.id,m.target,now);}else publish(other,victim,'strike',undefined,res);
+    if(!victim.health){end(other,'caught',now,'wasted');skTakedown(c.id,m.target,now);fire('takedown',c,{victim:m.target,victimAcct:subj(other),weapon:lancer?'lancer':fired?'pulse':'baton'});}else publish(other,victim,'strike',undefined,res);
     if(victim.gear)kit(other,victim,res.broke?'armor-broke':res.armor>0?'armor-hit':'hit');
   }
   function handle(c, m, now) {
@@ -235,6 +255,7 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
       s.strikes=Math.min(3,s.strikes+1);
       const heat=Math.min(MAX_HEAT,s.strikes>=3?3:s.strikes+1);
       if(heat!==s.heat){s.heat=heat;s.guardAt=Math.min(s.guardAt,now+HEAT_INTERVAL[heat]);}
+      crime(c,s,'confront',now,{npc:m.npc});
       publish(c,s,'resident-confront');
     } else if(s&&m.op==='courier-stop') {
       if(!residentFootReady(c,s,now)||typeof m.car!=='string')return;
@@ -278,16 +299,24 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
       if (now >= s.until || (!canDrive(c) && (s.inputAt??s.at)+6500<=now)) { end(c, 'clear'); continue; }
       completeReload(c,s,now);
       const t=Math.max(0,(now-s.at)/1000);s.at=now;
-      if (s.health > 0) sk((L, st) => { const sj = subj(c); if (sj && now - (s.lbHeatAt ?? -Infinity) >= 60000) { s.lbHeatAt = now; L.recordHeatSurvival(st, { subject: sj, heat: s.heat, x: s.position.x, z: s.position.z, ip: c.ip, at: now }); } });
+      if (s.health > 0 && PURSUE.patrolCanHit(s.pursuit)) sk((L, st) => { const sj = subj(c); if (sj && now - (s.lbHeatAt ?? -Infinity) >= 60000) { s.lbHeatAt = now; L.recordHeatSurvival(st, { subject: sj, heat: s.heat, x: s.position.x, z: s.position.z, ip: c.ip, at: now }); } });
       if(s.dir&&now-s.inputAt<=800&&(s.dir[0]||s.dir[1])){
         const p=moveContest(s.position,...s.dir,t);
         if(p.x!==s.position.x||p.z!==s.position.z){s.position=p;dirty();}
       }
+      if (s.pursuit) {
+        const t = PURSUE.stepPursuit(s.pursuit, s.position, s.heat, now, cityBlocked) || s.pursuitWhy;
+        s.pursuitWhy = null;
+        if (t === 'lost') { const from=s.heat; s.heat = 1; s.strikes = 0; fire('evaded', c, { heat: from, x: s.position.x, z: s.position.z }); }
+        if (t) publish(c, s, t === 'lost' ? 'evaded' : t);
+      }
       if (now < s.guardAt || citywide && !fightReady(s)) continue;
       s.guardAt = now+HEAT_INTERVAL[s.heat];
+      // Unseen (evading) or lost: the patrol has nobody to pulse.
+      if (!PURSUE.patrolCanHit(s.pursuit)) continue;
       // Fictional city patrol pulse, not a projectile simulation. Shield is consumed first.
       const res=hit(s,14);
-      if (!s.health) end(c,'caught',now); else { publish(c,s,'pulse',undefined,res); if(s.gear)kit(c,s,res.broke?'armor-broke':res.armor>0?'armor-hit':'hit'); }
+      if (!s.health) end(c,'caught',now,'busted'); else { publish(c,s,'pulse',undefined,res); if(s.gear)kit(c,s,res.broke?'armor-broke':res.armor>0?'armor-hit':'hit'); }
     }
   }
   return { handle, tick, input, roam, citywide, layout:fightLayout, position:c=>states.get(c.id)?.position, disconnect:id=>states.delete(id),
@@ -307,7 +336,7 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
     carStolen(c, now, activeOnly = false) {
       if (clients.get(c.id)!==c) return false;
       const active=states.get(c.id);
-      if(activeOnly)return !!active&&now<active.until;
+      if(activeOnly){const ok=!!active&&now<active.until;if(ok)fire('vehicle-taken',c,{heat:active.heat});return ok;}
       if(active) return true;
       return walking(c,now,citywide) && (citywide || inRadius(c,POST,POST.range)) && now >= (rejoin.get(c) ?? 0) && !start(c,now,'theft',undefined,c.layoutV);
     }

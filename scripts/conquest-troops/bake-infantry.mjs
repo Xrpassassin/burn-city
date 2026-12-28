@@ -11,7 +11,7 @@
 //    vertex buffers, only the index list differs), so a near soldier is ONE draw;
 //  - clips: Quaternius Universal Animation Library (CC0; same skeleton as the folk bodies): idle, walk, jog, sprint, crouch idle/walk,
 //    pistol aim/shoot/reload (two-handed upper-body poses the rifle IK refines), hit, death;
-//  - the far LOD: the trooper variant simplified (meshopt, topology-preserving, borders locked: no "few big triangles" shells) and
+//  - the far LOD: the trooper variant (+ every other class's kit, Dec 28 follow-up) simplified (meshopt, topology-preserving, borders locked: no "few big triangles" shells) and
 //    vertex-animation-baked (jog cycle + aim idle, rifle IK baked in) in the crowd format infantry-model.mjs reads.
 // Output: client/assets/conquest/troops/infantry.glb + infantry.far.{json,bin,webp}
 import { registerHooks } from 'node:module';
@@ -197,7 +197,7 @@ gear('officer', 'spine_03', 'pack', rbox(.15, .21, .08, .015, 2), M4(.04, 1.32, 
 helmet('elite', { visor: true, nvg: false, col: 'armour' }); carrier('elite', { plate: [.34, .36], col: 'armour', heavy: true }); pauldrons('elite', 'armour'); kneePads('elite');
 for (const s of [-1, 1]) { gear('elite', 'thigh_' + (s > 0 ? 'l' : 'r'), 'armour', rbox(.1, .2, .04, .015, 2), M4(s * .115, .78, .075, .05)); gear('elite', 'lowerarm_' + (s > 0 ? 'l' : 'r'), 'armour', rbox(.12, .055, .06, .012, 2), M4(s * .62, 1.455, -.06)); }
 hipKit('elite');
-const gearIdx = Object.fromEntries(CLASSES.map(c => [c, []]));
+const gearIdx = Object.fromEntries(CLASSES.map(c => [c, []])), gearFar = Object.fromEntries(CLASSES.map(c => [c, []]));
 for (const G of GEAR) {
   const g = G.geo, p = g.attributes.position, n = g.attributes.normal, [x0, y0] = swRect(G.sw), bi = BI.get(G.bone); if (bi == null) throw Error('bone ' + G.bone);
   g.computeBoundingBox(); const bb = g.boundingBox, ext = bb.getSize(new THREE.Vector3()), big = Math.max(ext.x, ext.y, ext.z, 1e-3), base0 = V.pos.length / 3;
@@ -205,6 +205,7 @@ for (const G of GEAR) {
     const u = x0 + 8 + ((vtx.x - bb.min.x + vtx.z - bb.min.z) / (big * 2)) * 48, v = y0 + 8 + ((vtx.y - bb.min.y) / big) * 48;
     addVert(vtx, nv, u, v, [bi, 0, 0, 0], [1, 0, 0, 0], 1 << CLASSES.indexOf(G.id)); }
   for (const i of g.index.array) gearIdx[G.id].push(base0 + i);
+  if (big >= .14) for (const i of g.index.array) gearFar[G.id].push(base0 + i);   // the far crowd keeps only kit that shapes the silhouette (helmets, caps, packs, plates, pauldrons)
 }
 const NV = V.pos.length / 3; if (NV > 65535) throw Error('too many verts ' + NV);
 console.log('verts', NV, 'body tris', bodyIdx.length / 3, Object.fromEntries(CLASSES.map(c => [c, gearIdx[c].length / 3])));
@@ -250,10 +251,22 @@ await doc.transform(resample({ tolerance: 2e-4 }), dedup(), prune(), meshopt({ e
 await io.write(OUT + 'infantry.glb', doc);
 console.log('infantry.glb', statSync(OUT + 'infantry.glb').size, 'bytes');
 
-// ---------------------------------------------------------------- far LOD: simplified trooper, vertex-animation baked
+// ---------------------------------------------------------------- far LOD: simplified trooper + every other class's kit, vertex-animation baked
+// Dec 28, 2026 (follow-up): the far crowd wears each soldier's class kit too. The trooper body + kit is simplified exactly as
+// before; each other class's gear is simplified on its own and appended. Every far vertex keeps its class bitmask (body = all
+// bits) and the crowd shader drops the vertices whose class bit is off for that instance (no triangle mixes kits; tested).
 const tIdx = new Uint32Array([...bodyIdx, ...gearIdx.trooper]);
 const [farIdxRaw] = MeshoptSimplifier.simplify(tIdx, new Float32Array(V.pos), 3, 1600 * 3, .08, ['Prune', 'Permissive']);
-const fUsed = [...new Set(farIdxRaw)], fMap = new Map(fUsed.map((v, i) => [v, i])), farIdx = Array.from(farIdxRaw, v => fMap.get(v));
+const farRaw = Array.from(farIdxRaw);
+for (const c of CLASSES) if (c !== 'trooper') {
+  // gear pieces are flat-shaded boxes/caps (split vertices), so weld them by position first, then a sloppy pass (a few cm at 24 m+)
+  const gi = gearFar[c], weld = new Map(), wIdx = gi.map(v => { const k = V.pos.slice(v * 3, v * 3 + 3).map(x => Math.round(x * 2000)).join(','); if (!weld.has(k)) weld.set(k, v); return weld.get(k); });
+  // sloppy picks cell representatives from the whole vertex buffer: hand it this kit's vertices only
+  const own = [...new Set(wIdx)], loc = new Map(own.map((v, i) => [v, i])), lp = new Float32Array(own.length * 3); own.forEach((v, i) => lp.set(V.pos.slice(v * 3, v * 3 + 3), i * 3));
+  const [s] = MeshoptSimplifier.simplifySloppy(new Uint32Array(wIdx.map(v => loc.get(v))), lp, 3, null, Math.min(160, Math.max(24, Math.floor(gi.length / 3 * .2))) * 3, .3);
+  for (let t = 0; t < s.length; t += 3) if (s[t] !== s[t + 1] && s[t + 1] !== s[t + 2] && s[t] !== s[t + 2]) farRaw.push(own[s[t]], own[s[t + 1]], own[s[t + 2]]);
+}
+const fUsed = [...new Set(farRaw)], fMap = new Map(fUsed.map((v, i) => [v, i])), farIdx = Array.from(farRaw, v => fMap.get(v));
 // pose a three skinned mesh with the same skeleton and sample the far vertices
 const geo = new THREE.BufferGeometry();
 geo.setAttribute('position', new THREE.Float32BufferAttribute(V.pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(V.nor, 3));
@@ -265,11 +278,14 @@ const LOWER = /^(root|pelvis|thigh|calf|foot|ball)/, split = (c, lower) => new T
 const armR = arm(rig, 'R'), armL = arm(rig, 'L');
 // the page's rifle hold (conquest.mjs GRIP + fore-grip for soldier rigs) in model space (+z forward), and soldier-kit.mjs's bladed stance
 const GRIP = new THREE.Vector3(-.17, 1.33, .26), FORE = new THREE.Vector3(-.16, 1.34, .47), POLE = new THREE.Vector3(), TWIST = -.55;
-function poseAt(lowerClip, t) {
+// upper = 'aim' (rifle IK, bladed stance; drop = how far the page lowers the rifle, .4 m for a crouch) or 'death' (full-body fall, no rifle)
+const DOWN = new THREE.Vector3();
+function poseAt(lowerClip, t, upper = 'aim', drop = 0) {
   mixer.stopAllAction(); mixer.uncacheRoot(rig);
-  const lo = mixer.clipAction(split(byId[lowerClip], true)), up = mixer.clipAction(split(byId.aim, false)); lo.play(); up.play(); mixer.setTime(0); lo.time = t; up.time = 0; mixer.update(0);
-  bones.get('spine_02').rotateY(TWIST / 2); bones.get('spine_03').rotateY(TWIST / 2); bones.get('neck_01').rotateY(-TWIST);
-  rig.updateMatrixWorld(true); armIK(armR, GRIP, POLE.set(-.6, -1, 0)); armIK(armL, FORE, POLE.set(.6, -1, 0)); rig.updateMatrixWorld(true); sm.skeleton.update();
+  const lo = mixer.clipAction(split(byId[lowerClip], true)), up = mixer.clipAction(split(byId[upper], false)); lo.play(); up.play(); mixer.setTime(0); lo.time = t; up.time = upper === 'aim' ? 0 : t; mixer.update(0);
+  if (upper === 'aim') { bones.get('spine_02').rotateY(TWIST / 2); bones.get('spine_03').rotateY(TWIST / 2); bones.get('neck_01').rotateY(-TWIST);
+    rig.updateMatrixWorld(true); DOWN.set(0, drop, 0); armIK(armR, GRIP.clone().sub(DOWN), POLE.set(-.6, -1, 0)); armIK(armL, FORE.clone().sub(DOWN), POLE.set(.6, -1, 0)); }
+  rig.updateMatrixWorld(true); sm.skeleton.update();
   const P = [], N = [], bm = sm.skeleton.boneMatrices, tm = new THREE.Matrix4(), acc4 = new THREE.Matrix4();
   for (const vi of fUsed) { sm.getVertexPosition(vi, vtx); P.push(vtx.clone());
     acc4.makeScale(0, 0, 0); for (let k = 0; k < 4; k++) { const w = V.sw[vi * 4 + k]; if (!w) continue; tm.fromArray(bm, V.si[vi * 4 + k] * 16); for (let e = 0; e < 16; e++) acc4.elements[e] += tm.elements[e] * w; }
@@ -279,20 +295,29 @@ function poseAt(lowerClip, t) {
 const WALK = 16, jogDur = byId.jog.duration, frames = [];
 for (let f = 0; f < WALK; f++) frames.push(poseAt('jog', f / WALK * jogDur));
 frames.push(poseAt('idle', 0));
+// crouched behind cover, rifle 40 cm lower (the page lowers the gun the same), then the death fall (8 frames, clamped at the end)
+const CROUCH = frames.length; frames.push(poseAt('crouch', 0, 'aim', .4));
+const DEATH = frames.length, DF = 8, deathDur = byId.death.duration;
+for (let f = 0; f < DF; f++) frames.push(poseAt('death', f / (DF - 1) * deathDur * .999, 'death'));
 // feet on the ground: lowest vertex of each frame at y = 0 (the jog has a float phase)
 for (const fr of frames) { const lo = Math.min(...fr.P.map(p => p.y)); for (const p of fr.P) p.y -= lo; }
 const FV = fUsed.length, FR = frames.length, lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
 for (const fr of frames) for (const p of fr.P) p.toArray().forEach((x, c) => { lo[c] = Math.min(lo[c], x); hi[c] = Math.max(hi[c], x); });
 const size = hi.map((h, c) => h - lo[c]);
-const uvOff = 0, idxOff = FV * 8, posOff = idxOff + Math.ceil(farIdx.length * 2 / 4) * 4, nrmOff = posOff + FV * FR * 6, total = nrmOff + FV * FR * 3;
+const uvOff = 0, idxOff = FV * 8, posOff = idxOff + Math.ceil(farIdx.length * 2 / 4) * 4, nrmOff = posOff + FV * FR * 6, clsOff = nrmOff + FV * FR * 3, total = clsOff + FV;
 const out = new ArrayBuffer(total), fuv = new Float32Array(out, uvOff, FV * 2), fix = new Uint16Array(out, idxOff, farIdx.length), qp = new Int16Array(out, posOff, FV * FR * 3), qn = new Int8Array(out, nrmOff, FV * FR * 3);
 fUsed.forEach((vi, i) => { fuv[i * 2] = V.uv[vi * 2]; fuv[i * 2 + 1] = V.uv[vi * 2 + 1]; }); fix.set(farIdx);
+const fcls = new Uint8Array(out, clsOff, FV); fUsed.forEach((vi, i) => { fcls[i] = V.cls[vi]; });
+for (let t = 0; t < farIdx.length; t += 3) if (fcls[farIdx[t]] !== fcls[farIdx[t + 1]] || fcls[farIdx[t]] !== fcls[farIdx[t + 2]]) throw Error('far triangle mixes class kits');
 frames.forEach((fr, f) => { fr.P.forEach((p, v) => p.toArray().forEach((x, c) => { qp[(f * FV + v) * 3 + c] = Math.round((x - lo[c]) / size[c] * 65535 - 32768); }));
   fr.N.forEach((n, v) => n.normalize().toArray().forEach((x, c) => { qn[(f * FV + v) * 3 + c] = Math.max(-127, Math.min(127, Math.round(x * 127))); })); });
 // stride: how far the pelvis travels per jog cycle at the clip's own speed (~3.4 m/s for the UAL jog)
 const meta = { id: 'infantry', walkFrames: WALK, idleFrame: WALK, height: +hi[1].toFixed(3), walkCycleSec: +jogDur.toFixed(3), strideMetersPerCycle: +(3.4 * jogDur).toFixed(3),
+  crouchFrame: CROUCH, deathStart: DEATH, deathFrames: DF, deathSec: +deathDur.toFixed(3), classes: CLASSES,
+  skinRect: [REG.skin[0] / AW, REG.skin[1] / AH, REG.skin[2] / AW, REG.skin[3] / AH],
   verts: FV, indices: farIdx.length, frames: FR, tris: farIdx.length / 3, nearTris: (bodyIdx.length + gearIdx.trooper.length) / 3,
-  uvOffset: uvOff, idxOffset: idxOff, posOffset: posOff, nrmOffset: nrmOff, min: lo, size, walkBake: 'bake-infantry.mjs (Dec 2026)' };
+  classTris: Object.fromEntries(CLASSES.map((c, k) => { let n = 0; for (let t = 0; t < farIdx.length; t += 3) if (fcls[farIdx[t]] & (1 << k)) n++; return [c, n]; })),
+  uvOffset: uvOff, idxOffset: idxOff, posOffset: posOff, nrmOffset: nrmOff, clsOffset: clsOff, min: lo, size, walkBake: 'bake-infantry.mjs (Dec 2026)' };
 writeFileSync(OUT + 'infantry.far.bin', Buffer.from(out)); writeFileSync(OUT + 'infantry.far.json', JSON.stringify(meta, null, 1) + '\n');
 await sharp(base, { raw: { width: AW, height: AH, channels: 3 } }).resize(512, 256, { kernel: 'lanczos3' }).webp({ quality: 82 }).toFile(OUT + 'infantry.far.webp');
 // boundary-edge share of the far mesh: a closed body shell stays low (the old crowd bakes were ~45 %)

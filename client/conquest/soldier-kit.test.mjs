@@ -45,11 +45,24 @@ assert.ok(Array.isArray(gj.asset.extras?.team) && gj.asset.extras.team.length ==
 
 // ---------- far LOD: a closed silhouette at every frame (the old crowd bakes: torso = one triangle, ~45 % open edges)
 const meta = JSON.parse(read('../assets/conquest/troops/infantry.far.json')), bin = readFileSync(farBin).buffer.slice(0);
-assert.equal(meta.id, 'infantry'); assert.equal(meta.idleFrame, meta.walkFrames); assert.equal(meta.frames, meta.walkFrames + 1);
-assert.ok(meta.tris >= 1200 && meta.tris <= 2000, 'far tris ' + meta.tris); assert.ok(statSync(farBin).size < 260000, 'far bin size');
+assert.equal(meta.id, 'infantry'); assert.equal(meta.idleFrame, meta.walkFrames);
+// Dec 28 follow-up: + a crouch frame and a death fall, and every class's kit (per-vertex class bits)
+assert.equal(meta.crouchFrame, meta.idleFrame + 1); assert.equal(meta.deathStart, meta.crouchFrame + 1); assert.ok(meta.deathFrames >= 6 && meta.deathSec > 1);
+assert.equal(meta.frames, meta.deathStart + meta.deathFrames); assert.deepEqual(meta.classes, SK.CLASSES); assert.deepEqual(meta.skinRect, [...SK.SKIN_RECT], 'far + near share the skin rect');
+for (const c of SK.CLASSES) assert.ok(meta.classTris[c] >= 1200 && meta.classTris[c] <= 2000, `far ${c} tris ${meta.classTris[c]}`);
+assert.ok(meta.tris <= 2300, 'far union tris ' + meta.tris); assert.ok(statSync(farBin).size < 420000, 'far bin size ' + statSync(farBin).size);
 { const V = meta.verts, idx = new Uint16Array(bin, meta.idxOffset, meta.indices), qp = new Int16Array(bin.slice(meta.posOffset, meta.posOffset + V * meta.frames * 6));
+  const cls = new Uint8Array(bin, meta.clsOffset, V);
+  for (let t = 0; t < idx.length; t += 3) assert.ok(cls[idx[t]] === cls[idx[t + 1]] && cls[idx[t]] === cls[idx[t + 2]], 'no far triangle mixes class kits');
+  const kit = c => { const b = 1 << SK.CLASSES.indexOf(c), o = []; for (let t = 0; t < idx.length; t += 3) if (cls[idx[t]] & b) o.push(idx[t], idx[t + 1], idx[t + 2]); return o; };
+  const sig = c => kit(c).filter((_, i) => cls[kit(c)[i]] !== 63).length;
+  for (const c of SK.CLASSES) assert.ok(sig(c) > 30, `far ${c} wears its own kit (${sig(c) / 3} kit tris)`);
   const P = (f, v) => [0, 1, 2].map(c => meta.min[c] + (qp[(f * V + v) * 3 + c] + 32768) / 65535 * meta.size[c]);
-  for (const f of [0, 5, meta.idleFrame]) {
+  const top = (f, ix) => Math.max(...ix.map(v => P(f, v)[1]));
+  const troop = kit('trooper');
+  assert.ok(top(meta.crouchFrame, troop) < top(meta.idleFrame, troop) - .3, `far crouch is lower (${top(meta.crouchFrame, troop).toFixed(2)} vs ${top(meta.idleFrame, troop).toFixed(2)} m)`);
+  assert.ok(top(meta.deathStart + meta.deathFrames - 1, troop) < .75, `far death ends on the ground (${top(meta.deathStart + meta.deathFrames - 1, troop).toFixed(2)} m)`);
+  for (const f of [0, 5, meta.idleFrame]) { const idx = troop;
     // weld by position, then count open edges and the longest edge
     const key = v => P(f, v).map(x => Math.round(x * 2000)).join(','), wid = new Map(), w = []; for (let v = 0; v < V; v++) { const k = key(v); if (!wid.has(k)) wid.set(k, wid.size); w.push(wid.get(k)); }
     const ec = new Map(); let longest = 0, area = 0, surface = 0;
@@ -123,6 +136,42 @@ assert.ok(hl.distanceTo(new THREE.Vector3(.16, 1.34, -.47)) < .04, 'left hand on
 SK.driveSoldier(sol, u, 1 / 30, { alive: false, hp: 0 }); for (let i = 0; i < 40; i++) SK.driveSoldier(sol, u, 1 / 15, { alive: false, hp: 0 });
 sol.root.updateMatrixWorld(true); const head = new THREE.Vector3(); sol.root.getObjectByName('Head').getWorldPosition(head); assert.ok(head.y < .7, 'death fall ends on the ground (head ' + head.y.toFixed(2) + ' m)');
 
+// ---------- Dec 28 follow-up: skin tones, AI crouch at cover, crouched hitbox, far deaths + class kits (wiring)
+{ const tones = new Set(Array.from({ length: 12 }, (_, i) => SK.toneOf(i + 1))); assert.ok(tones.size >= 3, 'a dozen soldiers show 3+ skin tones (' + [...tones] + ')');
+  assert.equal(SK.toneOf(7), SK.toneOf(7), 'tone stable per id'); assert.ok(SK.TONES.length >= 3 && SK.TONES.every(t => t.length === 3));
+  const a = SK.teamMaterial(kit, '#ff9a4a', 0), b = SK.teamMaterial(kit, '#ff9a4a', 3);
+  assert.notEqual(a, b, 'one material per tone'); assert.equal(a.customProgramCacheKey(), 'soldier-tone'); assert.equal(b.customProgramCacheKey(), 'soldier-tone', 'every tone and side shares one program');
+  assert.equal(SK.teamMaterial(kit, '#ff9a4a', 0), a, 'cached'); assert.equal(a.map, b.map, 'tones share the side\'s atlas copy');
+  const sh = { uniforms: {}, vertexShader: '', fragmentShader: '#include <map_fragment>' }; b.onBeforeCompile(sh);
+  assert.deepEqual(sh.uniforms.skinTone.value.toArray(), [...SK.TONES[3]]); assert.match(sh.fragmentShader, /diffuseColor\.rgb \*= skinTone/);
+  const p5 = SK.createSoldierPool(new THREE.Scene(), kit, { tint: { p: '#ff9a4a', e: '#7cff6a' } }), us = Array.from({ length: 8 }, (_, i) => U(50 + i, 2 + i));
+  p5.update(us, cam, 1 / 30, state, () => 0); assert.ok(new Set(p5.stats().tones).size >= 3, 'pooled soldiers wear 3+ skin tones ' + p5.stats().tones);
+  for (const sl of p5.slots) assert.equal(sl.mesh.material.userData.tone, SK.toneOf(sl.unit.id)); }
+{ const rocks = [{ x: 0, z: -2, r: 1 }, { x: 10, z: 0, x2: 10, z2: 8, r: .5, low: true }], tgt = { x: 0, z: -30 };
+  const ai = (o = {}) => ({ id: 3, alive: true, x: 0, z: 0, reload: 0, ...o });
+  const down = (u, g = 0) => Array.from({ length: 64 }, (_, i) => SK.coverCrouch(u, rocks, tgt, i * .1, g)).filter(Boolean).length;
+  assert.ok(down(ai()) > 30 && down(ai()) < 64, 'engaging beside cover: crouched most of the time, peeks up to fire');
+  assert.equal(down(ai(), 1), 0, 'never while moving'); assert.equal(down(ai({ alive: false })), 0, 'not when dead');
+  assert.equal(down(ai({ reload: 1 })), 64, 'stays down to reload');
+  assert.equal(Array.from({ length: 64 }, (_, i) => SK.coverCrouch(ai({ z: 6 }), rocks, { x: 0, z: 40 }, i * .1)).filter(Boolean).length, 0, 'cover behind him (target the other way) is no cover');
+  assert.equal(down(ai({ x: 40, z: 40 })), 0, 'open ground: stands');
+  assert.ok(down(ai({ x: 11.2, z: 4 }), 0) === 0, 'a wall beside him but not toward the target is no cover');
+  assert.ok(Array.from({ length: 64 }, (_, i) => SK.coverCrouch(ai({ x: 11.2, z: 4 }), rocks, { x: -20, z: 4 }, i * .1)).some(Boolean), 'capsule cover (sandbag line) between him and the target counts');
+  assert.ok(Array.from({ length: 64 }, (_, i) => SK.coverCrouch(ai({ x: 30, z: 30, coverPt: { x: 30.5, z: 30 } }), [], null, i * .1)).some(Boolean), 'holding his cover point'); }
+{ const G = await import('./gunplay-core.mjs'), o = { x: 0, y: 1.5, z: 0 }, d = { x: 0, y: 0, z: -1 }, flat = () => 0;
+  const stand = { id: 1, x: 0, z: -10 }, low = { id: 2, x: 0, z: -10, crouchH: SK.CROUCH_H };
+  assert.ok(G.rayHit(o, d, [stand], flat, 50).u === stand, 'a chest-high shot hits a standing soldier');
+  assert.equal(G.rayHit(o, d, [low], flat, 50).u, null, 'and passes over a soldier crouched at cover');
+  const r = G.rayHit({ x: 0, y: 1.1, z: 0 }, d, [low], flat, 50); assert.ok(r.u === low && r.head, 'his head is lower too'); }
+{ const page = read('./conquest.mjs');
+  assert.match(page, /coverCrouch\(u, map\.rocks/, 'AI crouch from cover'); assert.match(page, /u\.crouchH = k > \.5 \? CROUCH_H : 0/, 'crouched hitbox');
+  assert.match(page, /\(crK\.get\(u\.id\) \|\| 0\) \* \.4/, 'AI rifle dips 40 cm like the player\'s'); assert.match(page, /crouch: u === P \? crouch : \(crK\.get\(u\.id\) \|\| 0\) > \.5/, 'rig crouches');
+  assert.match(page, /fallen\.push\(/, 'far kills fall'); assert.match(page, /-\(1 \+ Math\.min\(1, age \/ T\)\)/, 'death pose in the crowd');
+  assert.match(page, /asset\.look\(SOLDIER_CLASSES\.indexOf\(classOf\(u\.cls\)\), toneOf\(u\.id\)\)/, 'far crowd wears class kits + skin tones');
+  assert.match(page, /loadConquestInfantry\(MAXU \+ FALL_CAP, id\)/, 'crowd room for falling bodies');
+  const cap = read('../space/capital-interior.mjs'); assert.match(cap, /crew\.anim\.itemSize/, 'boarding crew writes the crowd anim by item size');
+  assert.match(cap, /'vid', 'vcls'\]/, 'a crew copied from a soldier-shader crowd keeps vcls (else every vertex is clipped)'); assert.match(cap, /getAttribute\('aAnim'\)\?\.itemSize/, 'crew aAnim as wide as its source'); }
+
 // ---------- kill switch + roster
 globalThis.location = { search: '?soldiers=classic' };
 const SK2 = await import('./soldier-kit.mjs?classic'); assert.equal(SK2.SOLDIERS, false, '?soldiers=classic = old models');
@@ -137,7 +186,7 @@ assert.match(page, /antialias: !lowTier \|\| \(SOLDIERS && touch\)/, 'phones get
 assert.match(page, /R\.setPixelRatio\(Math\.min\(devicePixelRatio \|\| 1, lowTier \? 1 : 1\.5\)\)/, 'mobile DPR cap kept');
 assert.match(page, /createSoldierPool\(S, kit/); assert.match(page, /makeSoldier\(kit, \{ cls: P\.cls/, 'the player wears the soldier body');
 assert.match(page, /R\.compileAsync\(S, C\)/, 'soldier programs linked before battle');
-assert.match(crowd, /uniform vec3 vatGrow/); assert.match(crowd, /customProgramCacheKey = \(\) => 'vat-shared'/, 'one crowd program (growth is a uniform)');
+assert.match(crowd, /uniform vec3 vatGrow/); assert.match(crowd, /customProgramCacheKey = \(\) => 'vat-soldier'/, 'one crowd program (growth, poses, tones are uniforms / instance data), not the City crowd key');
 assert.ok(!/new THREE\.(Point|Spot|Directional|Hemisphere)Light/.test(read('./soldier-kit.mjs')), 'no lights added');
 const credits = read('../assets/conquest/troops/CREDITS.md');
 for (const k of ['Universal Base Characters', 'Modular Character Outfits', 'Universal Animation Library', 'CC0']) assert.ok(credits.includes(k), 'credits name ' + k);

@@ -36,6 +36,7 @@ const num = v => (typeof v === 'number' && isFinite(v)) ? Math.max(-2000, Math.m
 const send = (ws, o) => { if (ws.readyState === 1 && ws.bufferedAmount < 768e3) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); };
 const { roomKey } = require('./city-room');
 const { makeWanted, infamousEnabled, infamousStreetsEnabled, infamousPulseEnabled } = require('./city-wanted');
+const InfamousEvents = require('./infamous-events');
 const { useEco } = require('./city-blockers');
 useEco(() => { try { return Eco.data(); } catch { return null; } });
 const { makeCityVehicles } = require('./city-vehicle-claim');
@@ -93,7 +94,7 @@ function roomOf(key) {
         if (!o.active) room.vehicles?.release(o.id,Date.now());
         const payload = JSON.stringify(o);
         for (const c of room.clients.values()) send(c.ws, payload);
-      }, () => { room.dirty = true; }, { skill:true, reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id), citywide:infamousStreetsEnabled(), canDrive:c=>!!room.vehicles?.driver(c.id), residentPreview:()=>!!room.residents||!!room.movingTraffic?.interaction, confrontResident:(id,pos,now)=>Civic.confront(room,id,pos,now), contactCourier:(id,pos,now)=>Civic.contact(room,id,pos,now), pulse:infamousPulseEnabled() });
+      }, () => { room.dirty = true; }, { skill:true, onEvent:(type,data)=>InfamousEvents.emit(type,{room:key,...data}), reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id), citywide:infamousStreetsEnabled(), canDrive:c=>!!room.vehicles?.driver(c.id), residentPreview:()=>!!room.residents||!!room.movingTraffic?.interaction, confrontResident:(id,pos,now)=>Civic.confront(room,id,pos,now), contactCourier:(id,pos,now)=>Civic.contact(room,id,pos,now), pulse:infamousPulseEnabled() });
     }
     if (key==='xrpl' && room.wanted?.citywide && process.env.CITY_INFAMOUS_CURB!=='0') {
       room.vehicles = makeCityVehicles({mark:()=>{ room.dirty=true; }, startWanted:(c,n,activeOnly)=>room.wanted.carStolen(c,n,activeOnly)});
@@ -179,7 +180,9 @@ function attach(ws, url, pass, ip, routes) {
     if (m.t === 'wanted') { if(!(room.vehicles&&m.op==='take-parked-car'))room.wanted?.handle(c, m, n); return; }
     if (m.t === 'p' && room.wanted?.input(c,m.wd,n)) return;
     if (m.t==='p' && !cvChecked && room.wanted?.roam(c,m,n)===false) return;
-    if (room.wanted?.position(c) && !(room.wanted.citywide && m.t==='p')) return; // no state-mutating city actions during contest
+    // No state-mutating city actions during a contest. Citywide INFAMOUS is part of the shared city,
+    // so chat, NFT looks and AMM watch (social / read-only) keep working while Wanted.
+    if (room.wanted?.position(c) && !(room.wanted.citywide && ['p','c','nft','ammn'].includes(m.t))) return;
     if (m.t === 'dock' || m.t === 'undock') { Fleet.dock(c, m, clients, o => send(ws, o)); return; }   // multi-ship docking ports (server/space-fleet.js)
     if (m.t === 'p') { c.x = num(m.x); c.y = num(m.y); c.z = num(m.z); c.r = Math.round((+m.r || 0) * 100) / 100; c.b = m.b ? 1 : 0; c.bt = Fish.BOATS.some(v => v.id === m.bt) ? m.bt : 'skiff'; if (c.acct && c.bt !== 'skiff') { if (!c.btOk || c.btOk.id !== c.bt || n - c.btOk.t > 30e3) { let own = false; try { own = Fish.get(c.acct).boats.includes(c.bt); } catch (e) { } c.btOk = { id: c.bt, t: n, ok: own }; } if (!c.btOk.ok) c.bt = 'skiff'; }   /* signed-in: only show a boat class the server says this wallet owns */ c.md = ['w', 'f', 'b'].includes(m.md) ? m.md : 'f'; c.j = (hasJet(acct) && m.j) ? 1 : 0; if (m.k && c.k === undefined) { try { c.k = !!(c.acct && Pay.owned(c.acct).includes('drone_burncoin')); } catch (e) { c.k = false; } } else if (!m.k) c.k = undefined; c.pm = PlayerLook.authorizedPm(m.pm, c.acct); c.rc = m.rc ? 1 : 0; c.rn = Math.max(1, Math.min(5, (m.rn | 0) || 1));   /* raccoons the client shows (1 per RACC NFT, max 5); clamped below to the verified count */ c.cc = m.cc ? 1 : 0;   /* Chicken Companion opt-in; only re-broadcast for verified Roost chicken owners (server/chicken-companion.js) */   /* Raccoon Companion opt-in; only re-broadcast for verified RACC holders (server/raccoon-companion.js) */ c.sh = Fleet.shipState(m.sh, c, clients);   /* flying CB1 in City airspace: [x,y,z,yaw,pitch,pad] (server/space-fleet.js) */
       if(m.em===MOONWALK.id&&c.md==='w'&&!c.b&&!c.j&&c.acct&&Pay.hasItem(c.acct,MOONWALK.item)){

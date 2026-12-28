@@ -1,11 +1,13 @@
 import {instrumentHud} from './city-loaner-hud.mjs';
 import {vehicleWearLabel} from './city-vehicle-wear.mjs';
-import {LOANERS,poseClear,stepLoaner,loanerExit,chooseRecallBay,boxContact} from './city-loaner-core.mjs';
+import {LOANERS,poseClear,stepLoaner,loanerExit,chooseRecallBay,boxContact,chaseCamBack,fitChaseCam,easeChaseCam,chaseCamHeight,chaseCamReach} from './city-loaner-core.mjs';
 import {distToStreet, lanePoint} from './traffic-core.mjs';
 import {CITY_CURB_FLEET,nearCityVehicle} from './city-curb-fleet.mjs';
 import {citySeatScene} from './city-seat-scene.mjs';
 import {sharedSeatReceipt,sharedSeatFrame} from './city-seat-handoff.mjs';
 import {CURB_CONFIRM_LABEL,makeCurbConfirmation,submitCurbClaim,queuedCurbClaimStatus} from './city-curb-confirm.mjs';
+// ?chasecam=classic: the old fixed 6.5 m chase camera that jumps to 2 m when a building is behind.
+const CHASE_CLASSIC=new URLSearchParams(location.search).get('chasecam')==='classic';
 
 // The garage remains a private local preview. Curb cars use separate room-owned identities.
 export function createCityLoaners(c,sim,{wet,peopleNear,sharedObstacle,wear=false,preview=true,curb=false}) {
@@ -379,11 +381,22 @@ export function createCityLoaners(c,sim,{wet,peopleNear,sharedObstacle,wear=fals
    c.P.pos.set(q.x,0,q.z);c.P.vel.set(0,0,0);c.P.onGround=true;
    c.avatar.position.copy(cPos);c.avatar.visible=false;
    const sx=Math.sin(q.yaw),sz=Math.cos(q.yaw);
-   const tx=q.x-sx*6.5,tz=q.z-sz*6.5;
-   // Avoid pulling the chase camera into buildings.
-   const clear=!solid(tx,tz,.55);
    const cam=c.C.position,a=1-Math.exp(-14*dt);
-   cam.x+=((clear?tx:q.x-sx*2)-cam.x)*a;cam.y+=((clear?3.4:5.1)-cam.y)*a;cam.z+=((clear?tz:q.z-sz*2)-cam.z)*a;
+   if(CHASE_CLASSIC){
+    const tx=q.x-sx*6.5,tz=q.z-sz*6.5;
+    // Avoid pulling the chase camera into buildings.
+    const clear=!solid(tx,tz,.55);
+    cam.x+=((clear?tx:q.x-sx*2)-cam.x)*a;cam.y+=((clear?3.4:5.1)-cam.y)*a;cam.z+=((clear?tz:q.z-sz*2)-cam.z)*a;
+   }else{
+    // Pull back with speed; when a building is behind, slide in only as far as needed and ease back out.
+    const want=chaseCamBack(q.speed),reach=chaseCamReach(want,(q.x-cam.x)*sx+(q.z-cam.z)*sz);
+    const fit=fitChaseCam(reach,d=>!solid(q.x-sx*d,q.z-sz*d,.55));
+    q.camBack=easeChaseCam(q.camBack,Math.min(fit,want),dt);
+    const back=Math.min(q.camBack,fit+.25);
+    cam.x+=(q.x-sx*back-cam.x)*a;cam.y+=(chaseCamHeight(back,want)-cam.y)*a;cam.z+=(q.z-sz*back-cam.z)*a;
+    // The lerp trails the car at speed: never let that trail carry the camera past the clear spot.
+    const over=(q.x-cam.x)*sx+(q.z-cam.z)*sz-(fit+.5);if(over>0){cam.x+=sx*over;cam.z+=sz*over;}
+   }
    c.C.lookAt(q.x+sx*4,1.04,q.z+sz*4);
    const hp=Math.ceil(q.body/q.spec.body*100);
    const state=hp===0?'Disabled':hp<=35?'Critical':hp<=72?'Damaged':hp<100?'Scuffed':'Intact';

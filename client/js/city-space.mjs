@@ -410,6 +410,8 @@ function init() {
     const manual = opts.destination === 'free-flight' || viaSpace;
     const orbital = manual && resumeSector;
     if (fs || !SP.ready || blocked() || window.__universeRailActive?.() || (opts.departCity && (!manual || !departure)) || (planetFlight && !planetEnabled)) return false;
+    // Dismount before the accepted flight captures player/camera state.
+    if (window.__skate?.active) window.__skate.toggle(false);
     if (fleetEnabled && Number.isInteger(opts.pad) && padTops[opts.pad]) { myPad = opts.pad; ship.position.copy(parkPos()); ship.rotation.set(0, -Math.PI / 2, 0); }
     const airportIntercept = airportInterception({ city: window.__cityScene,
       wanted: window.__cityWanted?.citywide && window.__cityWanted.active });

@@ -234,7 +234,7 @@ body.touch #vExit::after{display:none}
 .mctl button{background:var(--fill)!important;border:1px solid var(--edge)!important;color:var(--txt)!important;border-radius:50%!important}
 .mctl .mplay{background:var(--ember-grad)!important;color:#1b0700!important;border:0!important}
 .mprog{background:var(--fill-2)!important}.mprog i{background:var(--ember-grad)!important}
-.mlist button,#signin,#skTut button,#cityChat .crep,#guide .gpause,.linkBtn{background:none!important;border:0!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;box-shadow:none!important}
+.mlist button,#signin,#cityChat .crep,#guide .gpause,.linkBtn{background:none!important;border:0!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;box-shadow:none!important}
 .mlist button{color:var(--txt-2)!important;min-height:36px;width:100%;text-align:left!important;border-radius:var(--r-xs)!important;padding:0 6px!important}
 .mlist button:hover{background:var(--fill)!important;color:#fff!important}
 .mlist li.cur button{color:var(--ember-hi)!important}.mlinks a{color:var(--ember-hi)!important}
@@ -383,9 +383,6 @@ body.touch #gearBar button[data-k]::after{display:none}
 #skBtns button{height:48px!important;border-radius:var(--r-pill)!important;border:1px solid var(--ember-line)!important;background:rgba(14,10,10,.62)!important;color:#ffdcc0!important;font:800 11.5px var(--f-ui)!important;letter-spacing:.06em;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
 #skBtns button.on,#skBtns button:active{background:var(--ember-grad)!important;color:#1b0700!important}
 #skHud{top:calc(var(--row2) + 46px)!important;font-family:var(--f-ui)!important}
-#skTut{bottom:calc(var(--bottom) + var(--ctl-h) + 70px)!important;background:var(--glass-2)!important;border:1px solid var(--ember-line)!important;border-radius:var(--r)!important;font-family:var(--f-ui)!important;-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);z-index:var(--z-ctl)!important;max-width:calc(100vw - 2*var(--edge-x));box-sizing:border-box}
-#skTut b{color:var(--ember-hi)!important}
-#skTut button{min-height:32px;color:var(--txt-3)!important}
 #bBar{right:auto!important;left:50%!important;transform:translateX(-50%);bottom:calc(var(--bottom) + var(--ctl-h) + 16px)!important;z-index:var(--z-ctl)!important}
 #bBar button{font:700 14px var(--f-ui)!important;min-height:var(--tap);padding:0 20px!important;border-radius:12px!important;border:1px solid var(--edge)!important;background:var(--glass-2)!important;color:var(--txt)!important;-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
 #droneBar{bottom:calc(var(--bottom) + var(--ctl-h) + 16px)!important;z-index:var(--z-ctl)!important}
@@ -410,7 +407,7 @@ body.rpOn #minimap,body.rpOn #keysBtn,body.rpOn #rChip{opacity:0;pointer-events:
 
 
 /* centred floaters: size to content, not to the half-viewport left:50% leaves them */
-#prompt,#tapTip,#vHint,#tourCap,#evbanner,#banner,#whaleToast,#skTut,#rToast,#rpCall,.alertPill{width:max-content!important}
+#prompt,#tapTip,#vHint,#tourCap,#evbanner,#banner,#whaleToast,#rToast,#rpCall,.alertPill{width:max-content!important}
 /* ==========================================================================
    Desktop: tour & first-person modes keep corners clear
    ========================================================================== */
@@ -518,7 +515,6 @@ body.touch.mExplore #info,body.touch.mFly #info{bottom:calc(var(--bottom) + var(
   #fUI{bottom:calc(var(--bottom) + 60px)!important;max-height:calc(100dvh - 120px);overflow:auto}
   #bBar,#droneBar{bottom:calc(var(--bottom) + 8px)!important}
   #rpBar{padding:6px 10px!important}
-  #skTut{bottom:calc(var(--bottom) + 8px)!important;max-width:min(380px,calc(100vw - 420px))}
 }
 
 /* ==========================================================================
@@ -526,7 +522,7 @@ body.touch.mExplore #info,body.touch.mFly #info{bottom:calc(var(--bottom) + var(
    ========================================================================== */
 body.touch #wchip,body.touch #live{min-height:36px!important}
 body.touch #info .x,body.touch #music .x,body.touch #recap .x,body.touch #rPanel .x,body.touch #fPanel .x,body.touch #bagList .bx,body.touch #aegisModal .am-x,body.touch #skGear .sg-x{width:var(--tap)!important;height:var(--tap)!important}
-body.touch #info button,body.touch #info summary,body.touch #bagList .bdim,body.touch #skGear .sg-tabs button,body.touch #droneBar button,body.touch #hud details.sec>summary,body.touch #tlOpen,body.touch #skTut button{min-height:var(--tap)!important}
+body.touch #info button,body.touch #info summary,body.touch #bagList .bdim,body.touch #skGear .sg-tabs button,body.touch #droneBar button,body.touch #hud details.sec>summary,body.touch #tlOpen{min-height:var(--tap)!important}
 body.touch #rChip,body.touch #skGearBtn,body.touch #keysBtn{min-height:var(--tap)!important}
 body.touch.mExplore #skGearBtn{left:var(--left)!important;bottom:auto!important;top:calc(var(--row2) + 200px)!important}
 body.rpOn #btns .seg{opacity:0;pointer-events:none}

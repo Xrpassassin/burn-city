@@ -1,3 +1,4 @@
+import {mountMap} from './hole-map.mjs';
 import * as THREE from 'three';
 import {COURSE,CLUBS,createPractice,WINDS,readBest,saveBest,recommend,bearing,distance,clamp,SWING_DURATION,shotFeedback,greenRead,greenReadText} from './physics.mjs';
 import {HOLES,FOUR_HOLES,FIVE_HOLES,modelFor} from './course.mjs';
@@ -221,6 +222,10 @@ function roundHUD(s){
   result.replaceChildren(title,summary,card);
   if(score.complete){const best=document.createElement('small');best.textContent='Round best '+(readRoundBest(getStorage(),roundOpts)??'—')+' · Return to City or play again';result.append(best)}
 }
+const updateMap=mountMap($("holeMap"),()=>({course,state:game.state,gesture:gestureMode,
+  shot:{club:$club.value,aim:Number($aim.value),power:Number($power.value),spin:spinChoice?.value||"neutral"}}));
+$("controls").addEventListener("input",updateMap);
+$("controls").addEventListener("change",updateMap);
 function updateUI(force=false){
   const s=game.state,ready=s.phase==='ready',canCancel=s.phase==='swing';
   if(!force&&s.phase===lastPhase&&s.strokes===lastStrokes)return;
@@ -240,6 +245,7 @@ function updateUI(force=false){
   if(ready&&!previousReady&&s.strokes>0&&!force){resetInputs();shotOrigin=null}
   format.disabled=!canChangeFormat();
   previousReady=ready;
+  updateMap();
 }
 const viewport=createFrameViewport(renderer,camera);
 function resize(){const {width,height}=field.getBoundingClientRect();viewport.queue(width,height)}

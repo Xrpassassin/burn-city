@@ -6,7 +6,8 @@ const {mkdirSync}=require('node:fs');
 (async()=>{
  const base=new URL(process.argv[2]).origin,shots=process.argv[3];assert.equal(new URL(base).hostname,'127.0.0.1');assert.ok(shots);mkdirSync(shots,{recursive:true});
  const browser=await chromium.launch({...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{}),args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});
- const params={mode:'explore',q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:base,weather:'clear'};
+ // Keep the existing long-route legacy regression as a rollback proof.
+ const params={mode:'explore',q:'low',arcadepin:'0',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:base,weather:'clear'};
  const ready=p=>p.waitForFunction(()=>window.__ready&&window.__cityLife?.ready&&window.__cityProps?.ready&&window.__cityWanted?.canLeaveForPractice===true&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:150000});
  async function mount(ctx){await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());await ctx.routeWebSocket(url=>url.origin!==base.replace(/^http/,'ws'),ws=>ws.close());}
  async function site(p){return p.evaluate(async()=>{

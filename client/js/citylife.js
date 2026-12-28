@@ -6,6 +6,7 @@ import { npcLife } from './npc-life.mjs';
 import { registerWalkInShop, MAIN_STREET_WALLS as storeWalls, MAIN_STREET_FIXTURES as fixtures } from './walk-in-shop-core.mjs';
 import { bindVisibleMart } from './city-aion-mart-core.mjs';
 import {coffeePinSite} from './city-coffee-pin-core.mjs';
+import {arcadePinSite} from './city-arcade-pin-core.mjs';
 import {bindVisibleFieldLocker} from './city-aion-field-locker-core.mjs';
 import { shopPalette, streetShopInterior } from './shop-fitouts.mjs';
 import { mountShopFitoutAssets } from './shop-fitout-assets.mjs';
@@ -328,7 +329,7 @@ function build() {
     if (!free(cx, cz, 6.4, { offroad: true }) || distToStreets(st, cx, cz, s) < 12 || distToStreets(st, cx, cz) < 9.5 || distToStreets(st, p.x + rx * 14, p.z + rz * 14, s) < 8 || distToStreets(st, p.x + rx * 10.8 + p.tx * 5.5, p.z + rz * 10.8 + p.tz * 5.5, s) < 8 || distToStreets(st, p.x + rx * 10.8 - p.tx * 5.5, p.z + rz * 10.8 - p.tz * 5.5, s) < 8) continue;
     spots.push({ s, m, side, len, p, rx, rz, d: Math.hypot(cx - spawn.x, cz - spawn.z) }); } }
   spots.sort((a, b) => a.d - b.d);
-  let coffeeRefs=null;
+  let coffeeRefs=null,arcadeRefs=null;
   for (const [id, wall, trim] of SHOPS) {
     const o = spots.find(o => free(o.p.x + o.rx * 10.8, o.p.z + o.rz * 10.8, 6.4, { offroad: true })); if (!o) break;
     const x = o.p.x + o.rx * 6.3, z = o.p.z + o.rz * 6.3, yaw = Math.atan2(o.rx, o.rz);
@@ -340,6 +341,7 @@ function build() {
     const layout = registerWalkInShop('main-street:'+id,{x,y:0,z},yaw,{walls:storeWalls,furniture:fixtures[id]});
     L.shops.push({ id, x, z, yaw, door, layout, s: o.s, m: o.m, len: o.len, side: o.side });
     claim(x + o.rx * 4.5, z + o.rz * 4.5, 6.4);
+    if(id==='arcade')arcadeRefs={shop:L.shops.at(-1),building:blds.at(-1),interior:interiors.at(-1),signs:signs.slice(-2),claim:taken.at(-1)};
     if(id==='coffee')coffeeRefs={shop:L.shops.at(-1),building:blds.at(-1),interior:interiors.at(-1),signs:signs.slice(-2),claim:taken.at(-1)};
   }
   // police + fire stations: frontage on a street, not too far from spawn
@@ -411,6 +413,25 @@ function build() {
       const layout=registerWalkInShop('main-street:coffee',{x,y:0,z},yaw,{walls:storeWalls,furniture:fixtures.coffee});
       Object.assign(coffeeRefs.shop,{layout,door:{x:x+Math.cos(yaw)*2.6-Math.sin(yaw)*.2,z:z-Math.sin(yaw)*2.6-Math.cos(yaw)*.2},s:o.s,m:o.m,len:o.len,side:o.side});
       Object.assign(coffeeRefs.claim,pin.claim);
+    }
+  }
+
+  // Only relocate low-tier Pixel Arcade after the unchanged CityLife allocations.
+  // The original high/medium storefront is our exact shared physical anchor.
+  if(arcadeRefs&&new URLSearchParams(location.search).get('arcadepin')!=='0'){
+    const pin=arcadePinSite({scene:window.__cityScene,tier,eco:c.E,legacy:arcadeRefs.shop,spots,
+      free:(x,z,r)=>free(x,z,r,{offroad:true}),surface:a=>{
+        const cs=Math.cos(a.yaw),sn=Math.sin(a.yaw);
+        for(let lx=-5.3;lx<=5.31;lx+=.4)for(let lz=-2.12;lz<=9.11;lz+=.4){
+          const x=a.x+lx*cs+lz*sn,z=a.z-lx*sn+lz*cs;
+          const y=c.groundAt(x,z,3);if(!Number.isFinite(y)||Math.abs(y)>.1||c.isCitySurfaceWet(x,z)||distToStreets(st,x,z)<2.85)return false;
+        }return true;
+      }});
+    if(pin){const {x,z,yaw}=pin.pose,o=pin.site;
+      for(const ref of [arcadeRefs.shop,arcadeRefs.building,arcadeRefs.interior,...arcadeRefs.signs])Object.assign(ref,{x,z,yaw});
+      const layout=registerWalkInShop('main-street:arcade',{x,y:0,z},yaw,{walls:storeWalls,furniture:fixtures.arcade});
+      Object.assign(arcadeRefs.shop,{layout,door:{x:x+Math.cos(yaw)*2.6-Math.sin(yaw)*.2,z:z-Math.sin(yaw)*2.6-Math.cos(yaw)*.2},s:o.s,m:o.m,len:o.len,side:o.side});
+      Object.assign(arcadeRefs.claim,pin.claim);
     }
   }
 

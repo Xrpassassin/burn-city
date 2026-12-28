@@ -1,0 +1,56 @@
+name: Pixel Arcade common physical location
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/city-arcade-pin-preview.yml'
+      - 'client/js/city-arcade-pin-core*.mjs'
+      - 'client/js/citylife.js'
+      - 'client/js/cityprops*.mjs'
+      - 'client/js/streetprops.js'
+      - 'client/js/traffic*.mjs'
+      - 'client/js/walk-in-shop-core.mjs'
+      - 'client/js/shop-fitout*.mjs'
+      - 'client/js/arcade-cabinet-core*.mjs'
+      - 'client/arcade/**'
+      - 'client/vendor/jsnes-3.1.0/**'
+      - 'scripts/arcade/**'
+      - 'scripts/city-arcade-pin-world-compare.mjs'
+      - 'scripts/city-preview-server.cjs'
+      - 'scripts/city-officer-mart-visit-local-only.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-arcade-pin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm ci --ignore-scripts
+      - run: node --test client/js/city-arcade-pin-core.test.mjs client/js/city-coffee-pin-core.test.mjs client/js/cityprops-core.test.mjs client/js/arcade-cabinet-core.test.mjs
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: node scripts/arcade/arcade-pin-sw-browser.cjs
+      - name: Exact canonical placement, actual keyboard and phone play and rollback world
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8424 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 MARKET_HOLOGRAM=0 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=0 CITY_SHARED_RESIDENT=0 CITY_SHARED_RESIDENT_OFFICER=0 CITY_AION_ECONOMY=0 BURN_UNIVERSE_PILOT=1 node --require ./scripts/city-officer-mart-visit-local-only.cjs scripts/city-preview-server.cjs >/tmp/arcade-pin-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..40}; do curl -fsS http://127.0.0.1:8424/health && break; sleep .3; done
+          test "$(curl -s -o /tmp/arcade-pin-chart.json -w "%{http_code}" http://127.0.0.1:8424/api/market-hologram?city=xrpl)" = 404
+          mkdir -p /tmp/arcade-pin-shots
+          set +e
+          (node scripts/arcade/arcade-pin-native.cjs http://127.0.0.1:8424 /tmp/arcade-pin-shots &&
+           node scripts/city-arcade-pin-world-compare.mjs http://127.0.0.1:8424 /tmp/arcade-pin-shots/world.json) & testpid=$!
+          wait -n -p ended "$pid" "$testpid"; status=$?
+          if [[ "$ended" == "$pid" ]]; then kill "$testpid" 2>/dev/null || true; [[ "$status" == 0 ]] && status=1; fi
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arcade-pin-native
+          path: /tmp/arcade-pin-shots
+          if-no-files-found: ignore

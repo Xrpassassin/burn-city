@@ -40,6 +40,7 @@ import { requiresHomefrontSceneRebuild, mergeHomefrontInputSnapshot, playerPosit
 import { createTracerPool } from './homefront-tracers.mjs';
 import { buildPlayerWalker, buildWalker, poseWalker } from '../js/walker.js';
 import { buildFolkNpc } from '../js/folk-npc.mjs';   // rescue survivor + escorts on the realistic folk body (?npcs=classic = primitive walker)
+import { cullable as cullFolk } from './homefront-folk-survivors.mjs';   // folk parts arrive unculled: cull them like the yard survivors
 import * as WP from '../js/walker-phase.mjs';   // explorers' primitive-rig phase from distance (?gait=classic: wall time)
 import { getPlayerModel } from '../js/player-model-choice.mjs';
 import { lookModel, nftLookFor } from '../js/player-look.mjs';
@@ -816,7 +817,7 @@ function boot(host) {
       // using the same cached walker assets as playable characters.
       if (rescueReady) {
         // folk body: a ~1.7 m adult once the walker scale is applied (height is in walker units)
-        const npc = buildFolkNpc({suit:0x766551,accent:0xdca66c,skin:1,lite:true,armor:'ragged_robe',sex:p.id&&String(p.id).length%2?'f':'m',height:1.7/(EXPLORER_SCALE*0.88)});
+        const npc = buildFolkNpc({onReady:h=>cullFolk(h.root),suit:0x766551,accent:0xdca66c,skin:1,lite:true,armor:'ragged_robe',sex:p.id&&String(p.id).length%2?'f':'m',height:1.7/(EXPLORER_SCALE*0.88)});
         applyHomefrontFieldLook(THREE,npc,{lite:true});
         npc.scale.setScalar(EXPLORER_SCALE*0.88);
         npc.position.set(SURVIVOR_OFFSET.x,0,SURVIVOR_OFFSET.z);
@@ -1406,7 +1407,7 @@ function boot(host) {
       npc.userData.isLocalPlayer=false;
       explorerPositions.set(key,{x:escort.x,y:targetY,z:escort.z});
       const legendary=escort.rarity==='legendary';
-      const walker=buildFolkNpc({
+      const walker=buildFolkNpc({onReady:h=>cullFolk(h.root),
         suit:legendary?0xa47f39:0x685386,
         accent:legendary?0xffcf67:0xcda4f3,
         skin:1,lite:true,armor:legendary?'wardens_mail':'leather_cuirass',

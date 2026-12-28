@@ -25,7 +25,7 @@ export function buildFolkNpc(opts = {}) {
   const show = v => { for (const c of prim) c.visible = v; for (const it of w.userData.folkWear || []) if (!it.seated) it.prop.visible = v; };
   show(false);
   w.userData.folkNpc = true;
-  w.userData.defaultAvatar = mountFolkAvatar(w, { height: opts.height ?? 1.9, look: folkLookFor(opts), onReady: () => seatFolkWear(w),
+  w.userData.defaultAvatar = mountFolkAvatar(w, { height: opts.height ?? 1.9, look: folkLookFor(opts), onReady: hero => { seatFolkWear(w); opts.onReady?.(hero, w); },
     fallback: (visible, why) => { if (why === 'missing') show(!!visible); } });
   return w;
 }

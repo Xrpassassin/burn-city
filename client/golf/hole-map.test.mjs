@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {FIVE_HOLES,bearing,modelFor,BALL_RADIUS} from './course.mjs';
-import {createPractice,WINDS} from './physics.mjs';
+import {FIVE_HOLES,RIVER_REACH,SIX_HOLES,bearing,modelFor,BALL_RADIUS} from './course.mjs';
+import {createPractice,WINDS,shotFeedback} from './physics.mjs';
 import {predict,projection} from './hole-map.mjs';
 
 test('map axes match the forward camera and preserve metres on every course',()=>{
@@ -53,4 +53,28 @@ test('isolated forecast agrees with real swings, including cancellations and bou
   }
   console.log({count,putts,off,rollOut,offCarry});
   assert.ok(rollOut&&offCarry&&putts);
+});
+
+test('River Reach predicts true first contact and hazard separately from returned ball, including a dry bounce into water',()=>{
+ const h=RIVER_REACH,m=modelFor(h);
+ for(const [aim,power,spin,first] of [[0,76,'neutral','water'],[-4,55,'roll','fairway']]){
+  const g=createPractice({course:h,wind:WINDS[2]}),before=structuredClone(g.state),shot={club:'driver',aim,power,spin};
+  const forecast=predict(h,g.state,shot);assert.deepEqual(g.state,before);
+  assert.ok(forecast.water);assert.equal(forecast.end,null);assert.equal(forecast.out,false);assert.equal(forecast.bounce.lie,first);
+  assert.equal(m.surfaceAt(forecast.water.x,forecast.water.z),'water');
+  assert.deepEqual(forecast.path.at(-1),forecast.water);
+  assert.ok(g.start(shot.club,bearing(g.state.ball,h.pin)+aim,power,{spin}));
+  for(let i=0;i<130&&['moving','swing'].includes(g.state.phase);i++)g.advance(.25);
+  const s=g.state;assert.equal(s.strokes,2);assert.equal(s.penalties,1);assert.equal(s.contactCount,1);
+  assert.equal(s.phase,'ready');assert.equal(s.ball.x,h.tee.x);assert.equal(s.ball.z,h.tee.z);assert.equal(s.shot.outOfBounds,undefined);
+  assert.deepEqual(forecast.water,s.shot.waterHazard);assert.deepEqual(forecast.bounce,s.shot.firstLanding);
+  assert.match(s.message,/Water hazard.*penalty/);assert.equal(shotFeedback(s,h),null);
+  assert.ok(g.start('driver',bearing(s.ball,h.pin)-10,88));
+  for(let i=0;i<130&&['moving','swing'].includes(s.phase);i++)g.advance(.25);
+  assert.equal(s.penalties,1);assert.equal(s.strokes,3);assert.equal(s.contactCount,2);assert.equal(m.surfaceAt(s.ball.x,s.ball.z),'fairway');
+ }
+ // Every mapped coordinate uses the exact physical river at the same metres.
+ const {world,project}=projection(h.bounds);for(const p of [h.tee,h.pin,{x:0,z:76}]){
+  const [x,z]=world(...project(p));assert.ok(Math.hypot(x-p.x,z-p.z)<1e-9);
+ }
 });

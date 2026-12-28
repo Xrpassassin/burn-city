@@ -2,8 +2,8 @@
 // queried by the golf physics. The broad mown first-cut band still plays as rough.
 import {COURSE,modelFor,clamp} from './course.mjs';
 export const ART_WIDTH=256, ART_HEIGHT=512, FIRST_CUT_M=1.65;
-const names=Object.freeze(['rough','fairway','green','tee','sand']);
-const colors=Object.freeze({rough:[65,88,47],firstCut:[76,109,51],fairway:[93,137,67],green:[116,151,75],tee:[112,143,72],sand:[194,176,137]});
+const names=Object.freeze(['rough','fairway','green','tee','sand','water']);
+const colors=Object.freeze({rough:[65,88,47],firstCut:[76,109,51],fairway:[93,137,67],green:[116,151,75],tee:[112,143,72],sand:[194,176,137],water:[49,102,117]});
 const smooth=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t)};
 const mix=(a,b,t)=>a+(b-a)*t;
 function hash(x,z){
@@ -55,6 +55,11 @@ export function courseGroundArt(course=COURSE){
     }
     light-=edge*.022;
    }
+  }
+  if(lie==='water'){
+   // Calm subdued teal with fine, static ripple bands. A flat surface, not
+   // grass masquerading as a water hazard. No extra shader or draw calls.
+   light+=Math.exp(-22*Math.sin(z*.48+x*.15)**2)*.13;
   }
   const c=colors[lie]||colors.rough;
   for(let k0=0;k0<3;k0++)pixels[k*4+k0]=Math.round(Math.max(0,Math.min(255,mix(c[k0],colors.firstCut[k0],cut)*light)));

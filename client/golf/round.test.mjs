@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {COURSE,HOLES,COPPER_RIDGE,FOUR_HOLES,CYPRESS_HOLLOW,FIVE_HOLES,modelFor,bearing,distance} from './course.mjs';
+import {COURSE,HOLES,COPPER_RIDGE,FOUR_HOLES,CYPRESS_HOLLOW,FIVE_HOLES,RIVER_REACH,SIX_HOLES,modelFor,bearing,distance} from './course.mjs';
 import {COURSE as LEGACY,createPractice,WINDS,readBest,saveBest,recommend} from './physics.mjs';
 import {courseGroundArt,ART_WIDTH,ART_HEIGHT} from './course-art.mjs';
-import {createRound,readRoundBest,saveRoundBest,ROUND_PAR,ROUND_BEST_KEY,ROUND4_BEST_KEY,ROUND5_BEST_KEY} from './round.mjs';
-import {ROUND_PLAN,ROUND_TOTAL,ROUND4_PLAN,ROUND4_TOTAL,ROUND5_PLAN,ROUND5_TOTAL} from '../../scripts/golf-round-test-plan.mjs';
+import {createRound,readRoundBest,saveRoundBest,ROUND_PAR,ROUND_BEST_KEY,ROUND4_BEST_KEY,ROUND5_BEST_KEY,ROUND6_BEST_KEY} from './round.mjs';
+import {ROUND_PLAN,ROUND_TOTAL,ROUND4_PLAN,ROUND4_TOTAL,ROUND5_PLAN,ROUND5_TOTAL,ROUND6_PLAN,ROUND6_TOTAL,RIVER_CROSS_PLAN} from '../../scripts/golf-round-test-plan.mjs';
 const play=(game,h,[id,a,p,spin])=>{
  assert.equal(game.start(id,bearing(game.state.ball,h.pin)+a,p,{spin}),true);
  for(let i=0;i<200&&['swing','moving'].includes(game.state.phase);i++)game.advance(.25);
@@ -144,4 +144,68 @@ test('five-hole practice uses 12 real shots, safe state transitions and independ
  assert.equal(saveRoundBest(storage,score),false);assert.equal(saveRoundBest(storage,score,{extended:true}),false);
  assert.equal(saveRoundBest(storage,score,opts),true);assert.equal(saveRoundBest(storage,score,opts),false);
  assert.equal(readRoundBest(storage,opts),ROUND5_TOTAL);assert.equal(store.get(ROUND5_BEST_KEY),String(ROUND5_TOTAL));assert.equal(readRoundBest(storage),ROUND_TOTAL);assert.equal(readRoundBest(storage,{extended:true}),ROUND4_TOTAL);assert.equal(readBest(storage),2);
+});
+
+test('River Reach has one true river and two independently playable three-shot routes',()=>{
+ const h=RIVER_REACH,m=modelFor(h),b=h.bounds;
+ assert.deepEqual(SIX_HOLES.slice(0,5),FIVE_HOLES);assert.equal(SIX_HOLES[5],h);
+ assert.ok(distance(h.tee,h.pin)>240&&h.par===4);
+ assert.equal(m.surfaceAt(h.tee.x,h.tee.z),'tee');assert.equal(m.surfaceAt(h.pin.x,h.pin.z),'green');
+ assert.equal(m.surfaceAt(-18,76),'fairway');assert.equal(m.surfaceAt(0,76),'water');
+ assert.equal(m.surfaceAt(3,119),'fairway');assert.equal(m.surfaceAt(13,197),'fairway');
+ for(const sand of h.bunkers)assert.equal(m.surfaceAt(sand.x,sand.z),'sand');
+ const art=courseGroundArt(h),names=['rough','fairway','green','tee','sand','water'],dx=(b.maxX-b.minX)/ART_WIDTH,dz=(b.maxZ-b.minZ)/ART_HEIGHT;
+ const count=Object.fromEntries(names.map(x=>[x,0]));
+ for(let j=0;j<ART_HEIGHT;j++)for(let i=0;i<ART_WIDTH;i++){
+  const x=b.minX+(i+.5)*dx,z=b.minZ+(j+.5)*dz,y=m.heightAt(x,z),lie=m.surfaceAt(x,z),k=j*ART_WIDTH+i;
+  assert.equal(names[art.lies[k]],lie);assert.ok(Number.isFinite(y)&&y>h.baseY);
+  count[lie]++;
+  if(lie==='water'){assert.equal(y,h.waterLevel);assert.ok(art.pixels[k*4+2]>art.pixels[k*4+1]&&art.pixels[k*4+1]>art.pixels[k*4]);}
+ }
+ assert.ok(count.water>10000&&count.fairway>20000);assert.equal(art.pixels.byteLength,524288);
+ const safe=createPractice({course:h,wind:WINDS[2]}),risk=createPractice({course:h,wind:WINDS[2]});
+ // Airborne crossing is legal: it passes over real mapped water before
+ // touching down well beyond the bent shore, and no penalty is charged.
+ const cross=createPractice({course:h,wind:WINDS[2]});
+ assert.ok(cross.start('driver',bearing(cross.state.ball,h.pin)+1,100));
+ let aboveWater=0;
+ for(let i=0;i<3900&&['moving','swing'].includes(cross.state.phase);i++){
+  cross.advance(1/120);const b=cross.state.ball;
+  if(cross.state.phase==='moving'&&m.surfaceAt(b.x,b.z)==='water'){aboveWater++;assert.ok(b.y>m.heightAt(b.x,b.z)+.1);}
+ }
+ assert.ok(aboveWater>30);assert.equal(cross.state.penalties,0);
+ for(const [game,plan] of [[safe,ROUND6_PLAN[5]],[risk,RIVER_CROSS_PLAN]]){
+  for(const [j,shot] of plan.entries()){
+   play(game,h,shot);assert.equal(game.state.strokes,j+1);assert.equal(game.state.penalties,0);
+   if(j===0){assert.equal(m.surfaceAt(game.state.ball.x,game.state.ball.z),'fairway');const d=distance(game.state.ball,h.pin);assert.ok(game===safe?d>107&&d<109:d>43&&d<46);}
+   if(j===1)assert.equal(m.surfaceAt(game.state.ball.x,game.state.ball.z),'green');
+  }
+  assert.equal(game.state.phase,'holed');assert.equal(game.state.ball.x,h.pin.x);assert.equal(game.state.ball.z,h.pin.z);
+ }
+ console.log('River Reach exact texture sample counts',count);
+});
+test('six-hole round protects all earlier scores and stores real six-hole result independently',()=>{
+ const store=new Map(),storage={getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)};
+ saveBest(storage,2);store.set(ROUND_BEST_KEY,'7');store.set(ROUND4_BEST_KEY,'10');store.set(ROUND5_BEST_KEY,'12');
+ const opts={six:true},r=createRound(opts);assert.equal(r.snapshot().par,21);assert.equal(readRoundBest(storage,opts),null);
+ for(const [i,h] of SIX_HOLES.entries()){
+  const g=r.game;assert.equal(r.course,h);assert.equal(g.state.strokes,0);assert.equal(r.next(),false);
+  for(const shot of ROUND6_PLAN[i])play(g,h,shot);
+  assert.equal(g.state.penalties,0);assert.equal(g.state.phase,'holed');assert.equal(r.capture(),true);assert.equal(r.capture(),false);
+  if(i<5){assert.equal(saveRoundBest(storage,r.snapshot(),opts),false);assert.equal(r.next(),true);assert.equal(r.next(),false);}
+ }
+ const score=r.snapshot();assert.equal(score.total,ROUND6_TOTAL);assert.equal(score.complete,true);
+ assert.deepEqual(score.holes.map(h=>h.strokes),[2,2,3,3,2,3]);assert.equal(r.next(),false);
+ assert.equal(saveRoundBest(storage,score,{five:true}),false);assert.equal(saveRoundBest(storage,score,opts),true);
+ // The penalty scenario used by the native replay still records exactly
+ // one extra stroke beyond the two committed contacts, not a hidden skip.
+ const penalized=createRound(opts);
+ for(const [i,h] of SIX_HOLES.entries()){
+  if(i===5){play(penalized.game,h,['driver',0,76,'neutral']);assert.equal(penalized.game.state.strokes,2);assert.equal(penalized.game.state.penalties,1);}
+  for(const shot of ROUND6_PLAN[i])play(penalized.game,h,shot);
+  assert.equal(penalized.capture(),true);if(i<5)assert.equal(penalized.next(),true);
+ }
+ assert.equal(penalized.snapshot().total,17);assert.equal(penalized.snapshot().holes.at(-1).strokes,5);
+ assert.equal(penalized.snapshot().holes.at(-1).penalties,1);assert.equal(saveRoundBest(storage,penalized.snapshot(),opts),false);
+ assert.equal(store.get(ROUND6_BEST_KEY),'15');assert.equal(readRoundBest(storage,{five:true}),12);assert.equal(readRoundBest(storage,{extended:true}),10);assert.equal(readRoundBest(storage),7);assert.equal(readBest(storage),2);
 });

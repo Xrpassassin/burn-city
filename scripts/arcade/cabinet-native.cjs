@@ -159,24 +159,43 @@ const {mkdirSync}=require('node:fs');
    assert.ok(bounds.every(x=>x.inside&&x.w>=44&&x.h>=44),'screen/buttons must fit and touch targets >=44 '+JSON.stringify(bounds));
    await p.screenshot({path:shots+'/'+name+'-playing.png'});
    if(!touch){
-    const session=await ctx.newCDPSession(p);
-    await session.send('Emulation.setFocusEmulationEnabled',{enabled:false});
-    await p.evaluate(()=>{
-     window.transitions=[];
-     for(const type of ['blur','focus','visibilitychange'])
-      (type==='visibilitychange'?document:window).addEventListener(type,()=>transitions.push([type,document.hidden,__arcadeDraws]));
+    // Chromium headless shell keeps separate top-level pages focused even
+    // after bringToFront(). Transfer focus between real browsing contexts
+    // inside the modal instead. The ancestor document still has focus, so
+    // verify the active context and trusted Window events directly.
+    const paused=await p.evaluate(()=>{
+     const dialog=document.querySelector('#bcArcadeCabinet');
+     const back=dialog.querySelector('header button');
+     back.focus();
+     const frame=document.createElement('iframe');
+     frame.title='Test focus target';
+     frame.style.cssText='position:absolute;width:1px;height:1px;border:0;top:0;left:0';
+     dialog.append(frame);
+     const events=[];
+     const record=e=>events.push({type:e.type,trusted:e.isTrusted,draws:window.__arcadeDraws});
+     window.addEventListener('blur',record);
+     window.addEventListener('focus',record);
+     window.__returnCabinetFocus=()=>{
+      back.focus();
+      frame.remove();
+      window.removeEventListener('blur',record);
+      window.removeEventListener('focus',record);
+      delete window.__returnCabinetFocus;
+      return {events,restored:document.activeElement===back&&document.hasFocus()};
+     };
+     frame.contentWindow.focus();
+     if(document.activeElement!==frame||!frame.contentDocument.hasFocus())throw Error('child context did not take focus');
+     return window.__arcadeDraws;
     });
-    const other=await ctx.newPage();await other.bringToFront();
-    await p.waitForFunction(()=>!document.hasFocus(),null,{polling:100});
-    const paused=await p.evaluate(()=>__arcadeDraws);
-    await p.waitForTimeout(500);assert.equal(await p.evaluate(()=>__arcadeDraws),paused);
-    await session.send('Page.setWebLifecycleState',{state:'frozen'});
-    await p.waitForTimeout(400);
-    await session.send('Page.setWebLifecycleState',{state:'active'});
-    await p.bringToFront();await other.close();
-    await p.waitForFunction(n=>__arcadeDraws>n,paused);
-    console.log('native transitions',await p.evaluate(()=>transitions));
-    await session.detach();
+    await p.waitForTimeout(500);
+    await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    assert.equal(await p.evaluate(()=>window.__arcadeDraws),paused);
+    await p.screenshot({path:shots+'/'+name+'-paused.png'});
+    const transfer=await p.evaluate(()=>window.__returnCabinetFocus());
+    console.log('native window focus transfer',transfer);
+    assert.ok(transfer.restored);
+    assert.deepEqual(transfer.events,['blur','focus'].map(type=>({type,trusted:true,draws:paused})));
+    await p.waitForFunction(n=>window.__arcadeDraws>n,paused);
     // Headless tabs may stay visible even when blurred. Independently exercise
     // the visibility handler with a synthetic event in this test document.
     const hiddenDraws=await p.evaluate(()=>{

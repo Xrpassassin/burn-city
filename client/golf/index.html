@@ -13,10 +13,10 @@
 <form id="controls" aria-label="Golf swing controls">
   <label class="club"><span>Club<small id="clubRated" hidden>Rated<br>carry</small></span><select id="club"></select></label>
   <div class="adjust">
-    <label>Aim relative to pin <output id="aimOut">0°</output><input id="aim" type="range" min="-180" max="180" step=".25" value="0" aria-label="Aim relative to pin"></label>
+    <label>Aim relative to pin <output id="aimOut">0°</output><input id="aim" type="range" min="-180" max="180" step=".01" value="0" aria-label="Aim relative to pin"></label>
     <label>Power <output id="powerOut">95%</output><input id="power" type="range" min="1" max="100" step="1" value="95" aria-label="Shot power"></label>
   </div>
-  <div class="precision"><label>Fine aim <input id="fineAim" type="number" inputmode="decimal" min="-180" max="180" step=".25" aria-label="Exact aim angle" value="0"></label><label>Fine power <input id="finePower" type="number" inputmode="decimal" min="1" max="100" step="1" aria-label="Exact shot power" value="95"></label></div>
+  <div class="precision"><label>Fine aim <input id="fineAim" type="number" inputmode="decimal" min="-180" max="180" step=".01" aria-label="Exact aim angle" value="0"></label><label>Fine power <input id="finePower" type="number" inputmode="decimal" min="1" max="100" step="1" aria-label="Exact shot power" value="95"></label></div>
   <div class="actions"><button type="submit" id="swing">Swing</button><button type="button" id="cancel" disabled>Cancel</button><button type="button" id="restart">Restart</button></div>
   <p id="message" role="status" aria-live="polite">Select a club, aim and set power.</p>
 </form>

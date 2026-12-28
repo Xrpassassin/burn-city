@@ -238,6 +238,16 @@ function build() {
     }, k * 700);
     toast(`🎆 Fireworks over ${d.name}${chg(d) > 0 ? ` · market +${chg(d).toFixed(1)}%` : ''}`); EV.fireworks = (EV.fireworks || 0) + 1; return true;
   }
+  // NPC takedowns (npc-takedown.mjs): send a parked ambulance to a knocked-out person; two medics walk over on arrival.
+  // finish() sends the crew + ambulance home (the patient is drawn by the takedown runtime). null = none free.
+  EV.ambulanceRun = (x, z) => {
+    const v = vehicles.find(q => q.kind === 'ambulance' && q.state === 'parked'); if (!v) return null;
+    const run = { v, arrived: false, done: false, at: () => v.g.position };
+    if (!dispatch(v, x, z, veh => { veh.sp = 18; run.arrived = true; const p = veh.g.position; veh.crew = [spawnPerson('medic', p.x + 1.2, p.z), spawnPerson('medic', p.x - 1.2, p.z)]; veh.crew.forEach((cp, i) => cp.tgt = { x: x + (i ? -.8 : .8), z: z + .6 }); })) return null;
+    v.sp = 26;   // lights and sirens: a knocked-out person is picked up in ~20 s from most of the city
+    run.finish = () => { if (run.done) return; run.done = true; v.onArrive = null; v.sp = 18; v.crew.forEach(removePerson); v.crew = []; goHome(v); };
+    return run;
+  };
   EV.trigger = (type, name) => { const d = name && c.N ? c.N[name] : null; return ({ crime: () => crime(d), fire: () => fire(d, 'test'), medical, show, fireworks: () => fireworks(d) })[type]?.(); };
 
   // ---------- live feed: large sells start fires in the sold token's district

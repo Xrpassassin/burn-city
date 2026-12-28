@@ -5,6 +5,7 @@ import { peerChickenFlock } from './chicken-companion-core.mjs';
 import { companionWire, raccoonsShown } from './raccoon-companion.mjs';
 import { peerCompanionOn } from './raccoon-companion-core.mjs';
 import { makeCityWanted } from './city-wanted.mjs';
+import { makeNpcTakedown } from './npc-takedown.mjs';
 import { sharedResidentReceipt, sharedSocialReceipt, sharedSocialRows } from './citizens-core.mjs';
 import {sharedHelpPresentation} from './shared-help-presentation.mjs';
 import { sharedTrafficReceipt } from './city-shared-traffic-core.mjs';
@@ -84,7 +85,7 @@ window.__citySend=o=>{
 };
 let firekeeperWelcomeId=0,firekeeperSocketToken="";
 let ws=null,myId=0,canChat=false,online=0,retry=0,lastSend=0,lastPos='',unread=0,open=false;
-const peers=new Map();const cityWanted=makeCityWanted({world:W, peers,self:()=>myId,send:o=>window.__citySend(o)});window.__peers=peers;let onMsg=null;if(/[?&]debug=1/.test(location.search))window.__cityMsg=m=>onMsg&&onMsg({data:JSON.stringify(m)});const layer=el('div');layer.id='ptags';document.body.append(layer);
+const peers=new Map();const cityWanted=makeCityWanted({world:W, peers,self:()=>myId,send:o=>window.__citySend(o)});window.__peers=peers;const npcKo=window.__npcTakedown=makeNpcTakedown({world:W,self:()=>myId,send:o=>window.__citySend(o)});let onMsg=null;if(/[?&]debug=1/.test(location.search))window.__cityMsg=m=>onMsg&&onMsg({data:JSON.stringify(m)});const layer=el('div');layer.id='ptags';document.body.append(layer);
 let geo=null;const mats=new Map();
 const CAP=MOB?24:120;let IB=null;
 function inst(){if(IB)return IB;const C=W(),g=droneGeo();const mk=(geo,mat)=>{const m=new THREE.InstancedMesh(geo,mat,CAP);m.userData.peer=1;m.count=0;m.frustumCulled=false;m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);C.S.add(m);return m};
@@ -205,7 +206,7 @@ function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)re
   ws.onopen=()=>{retry=0;panel.classList.add('on')};
   ws.onmessage=onMsg=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}
     if(residentSocket===ws&&!document.hidden&&!window.__estatesCityPresencePaused&&(m?.t==='w'||m?.t==='civic'))civicPrecinctChannel.accept(residentSocket,m,navigator.onLine!==false);
-    if(m.t==='w'){publishResident(m,true);myId=m.id;if(residentSocket===ws)window.__cityCurbCars={enabled:m.curbVehicles===true,self:myId,rows:Array.isArray(m.cv)?m.cv:[],receivedAt:performance.now(),seatReady:navigator.onLine!==false&&Array.isArray(m.cv),seatAwaitWelcome:navigator.onLine===false};if(m.curbVehicles)dispatchEvent(new Event('bc-curb-vehicles'));cityWanted.welcome(m.wantedPreview,m.wantedCitywide,m.fightLayout);if(m.room)window.__cityRoom=m.room;canChat=m.canChat;firekeeperWelcomeId=myId;if(firekeeperPreview)applyMine();window.__myName=m.name||'';window.__jetOK=!!m.jet;if(m.name){window.__myColor=colOf(m.name);dispatchEvent(new CustomEvent('bc-mycolor',{detail:window.__myColor}))}log.replaceChildren();(m.msgs||[]).forEach(x=>addMsg({...x},false));renderFoot();log.scrollTop=log.scrollHeight}
+    if(m.t==='w'){publishResident(m,true);myId=m.id;if(residentSocket===ws)window.__cityCurbCars={enabled:m.curbVehicles===true,self:myId,rows:Array.isArray(m.cv)?m.cv:[],receivedAt:performance.now(),seatReady:navigator.onLine!==false&&Array.isArray(m.cv),seatAwaitWelcome:navigator.onLine===false};if(m.curbVehicles)dispatchEvent(new Event('bc-curb-vehicles'));cityWanted.welcome(m.wantedPreview,m.wantedCitywide,m.fightLayout);npcKo.welcome(m.npcKo);if(m.room)window.__cityRoom=m.room;canChat=m.canChat;firekeeperWelcomeId=myId;if(firekeeperPreview)applyMine();window.__myName=m.name||'';window.__jetOK=!!m.jet;if(m.name){window.__myColor=colOf(m.name);dispatchEvent(new CustomEvent('bc-mycolor',{detail:window.__myColor}))}log.replaceChildren();(m.msgs||[]).forEach(x=>addMsg({...x},false));renderFoot();log.scrollTop=log.scrollHeight}
     else if(m.t==='s'){publishResident(m);if(residentSocket===ws&&residentWelcomed&&window.__cityCurbCars?.enabled&&navigator.onLine!==false)window.__cityCurbCars={...window.__cityCurbCars,rows:Array.isArray(m.cv)?m.cv:[],receivedAt:performance.now(),seatReady:window.__cityCurbCars.seatAwaitWelcome!==true&&Array.isArray(m.cv)};if(m.room)window.__cityRoom=m.room;online=m.n;badge();const ids=new Set();for(const [id,name,guest,x,y,z,r,b,k,md,j,fs,fl,bt,pm,sh] of m.p){ids.add(id);upsert(id,name,guest,x,y,z,r);const q=peers.get(id);if(q){q.cv=Array.isArray(m.cv)&&m.cv.some(v=>v[1]===id);q.sh=Array.isArray(sh)&&(sh.length===6||sh.length===7)?sh:null;   /* Space Fleet: ship state [x,y,z,yaw,pitch,pad(,hull)] (space-fleet.mjs draws it) */q.em=m.emotes?.[id]||null;q.rc=peerCompanionOn(m.rc,id);q.rn=Math.max(0,Math.min(5,(m.rn&&typeof m.rn==='object'?m.rn[id]:0)|0));q.cc=peerChickenFlock(m.cc,id);q.pm=modelFromWire(pm);q.b=b;q.bt=bt||'skiff';q.k=k;q.md=md||(b?'b':'f');q.j=j;q.fs=fs||0;setFlair(q,fl)}}for(const id of [...peers.keys()])if(!ids.has(id))drop(id);applyWantedSnapshot(m)}
     else if(m.t==='aion-economy'){
       if(residentSocket===ws&&residentWelcomed&&cityRoom==='xrpl'&&m.room==='xrpl'&&!document.hidden&&navigator.onLine!==false&&window.__cityAionEconomy){
@@ -226,6 +227,7 @@ function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)re
     else if(m.t==='wanted-kit'){cityWanted.kitEvent(m)}
     else if(m.t==='wanted-nade'){cityWanted.nadeEvent(m)}
     else if(m.t==='wanted-shot'){cityWanted.shotEvent(m)}
+    else if(m.t==='nko'){npcKo.event(m)}
     else if(m.t==='wanted-correct'){cityWanted.correct(m)}
     else if(m.t==='wanted-dialog'){cityWanted.dialog(m)}
     else if(m.t==='c'){addMsg(m,true);bubble(m.pid,m.b)}
@@ -236,7 +238,7 @@ function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)re
     else if(m.t==='ammx'){dispatchEvent(new CustomEvent('bc-amm-trades',{detail:m}))}   // nearby AMM tube traffic relayed by the server (server/amm-nearby-watch.js)
     else if(m.t==='n'){for(const k in m.m){if(m.m[k])nfts.set(+k,m.m[k]);else nfts.delete(+k);const p=peers.get(+k);if(p)setNft(p);if(firekeeperPreview&&+k===myId)applyMine()}}
     else if(m.t==='e'){if(m.e==='city_full')retry=5;}if(m.t==='e')toast(m.e==='message_removed'?'Message removed (violates chat rules).':m.e==='muted'?'You are muted for a while.':m.e==='slow_down'?'Slow down a little.':m.e==='banned'?'This account can\'t chat.':m.e==='city_full'?'City is full right now.':'Sign in with XAMAN to chat.')};
-  ws.onclose=()=>{civicPrecinctChannel.suspend(residentSocket);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();ws=null;online=0;badge();for(const id of [...peers.keys()])drop(id);if(firekeeperPreview)applyMine();if(firekeeperPreview)applyMine();later()};ws.onerror=()=>{}}
+  ws.onclose=()=>{civicPrecinctChannel.suspend(residentSocket);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();npcKo.close();ws=null;online=0;badge();for(const id of [...peers.keys()])drop(id);if(firekeeperPreview)applyMine();if(firekeeperPreview)applyMine();later()};ws.onerror=()=>{}}
 // Mobile network loss can be reported before the socket close handshake.
 addEventListener('offline',()=>{civicPrecinctChannel.suspend(ws);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;if(window.__cityCurbCars?.enabled)window.__cityCurbCars={...window.__cityCurbCars,seatReady:false,seatAwaitWelcome:true};});
 // A retained OPEN socket may never receive another welcome after the network
@@ -250,7 +252,7 @@ addEventListener('online',()=>{
   else if(!ws)connect();
 });
 function later(){if(document.hidden)return;setTimeout(connect,Math.min(30e3,2e3*2**Math.min(retry++,4)))}
-document.addEventListener('visibilitychange',()=>{if(document.hidden){civicPrecinctChannel.suspend(ws);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();if(ws){ws.onclose=null;ws.close();ws=null;for(const id of [...peers.keys()])drop(id);if(firekeeperPreview)applyMine()}}else connect()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){civicPrecinctChannel.suspend(ws);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();npcKo.close();if(ws){ws.onclose=null;ws.close();ws=null;for(const id of [...peers.keys()])drop(id);if(firekeeperPreview)applyMine()}}else connect()});
 addEventListener('pagehide',()=>{civicPrecinctChannel.suspend(ws);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;try{if(ws){ws.onclose=null;ws.close();ws=null;if(firekeeperPreview)applyMine()}}catch(e){}});
 
 // my position (few updates on phones)
@@ -296,7 +298,7 @@ if(/[?&]debug=1/.test(location.search))window.__cityChat={bubble,upsert,peers,me
 (function boot(){if(!window.__ready||!W())return setTimeout(boot,500);setTimeout(()=>{connect();pingCityVisit({server:SRV,token:token()});requestAnimationFrame(loop);if(window.__cityScene==='xrpl')setInterval(curbDriveHeartbeat,500)},MOB?1500:400)})();
 window.__cityNet={peers,get ws(){return ws},open:setOpen,setPaused(paused){
   window.__estatesCityPresencePaused=Boolean(paused);
-  if(paused){civicPrecinctChannel.suspend(ws);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();if(ws){ws.onopen=null;ws.onclose=null;ws.onmessage=null;ws.close();ws=null;}online=0;badge();for(const id of [...peers.keys()])drop(id);if(firekeeperPreview)applyMine();if(IB)for(const k in IB)IB[k].count=0;}
+  if(paused){civicPrecinctChannel.suspend(ws);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();npcKo.close();if(ws){ws.onopen=null;ws.onclose=null;ws.onmessage=null;ws.close();ws=null;}online=0;badge();for(const id of [...peers.keys()])drop(id);if(firekeeperPreview)applyMine();if(IB)for(const k in IB)IB[k].count=0;}
   else {lastPos='';lastSend=0;connect();}
 }};
 // ---------- NFT characters (RACC / Firekeepers / 589 Protocol holders) ----------

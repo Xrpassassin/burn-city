@@ -62,7 +62,7 @@ export function loadFolkSurvivors() {
     return { F, Flo, dressFolk: gear.dressFolk };
   })().catch(e => { console.warn('[homefront] folk survivors unavailable, keeping survivor.glb', e?.message || e); assetsP = null; return null; });
 }
-async function loadFolkLo() {
+export async function loadFolkLo() {
   const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');   // plain GLB (no meshopt: the page's CSP blocks WASM)
   const L = new GLTFLoader(), base = new URL('../undercroft/assets/models/folk/', import.meta.url).href, out = {};
   await Promise.all(['m', 'f'].map(async sex => { const g = await L.loadAsync(base + 'folk_' + sex + '_lo.glb'); g.parts = {}; for (const c of g.scene.children) g.parts[c.name] = c;

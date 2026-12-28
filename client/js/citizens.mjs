@@ -28,6 +28,7 @@ import {makeMartBagPresentation} from './city-aion-mart-bag.mjs';
 import {makeFieldLockerPresentation} from './city-aion-field-locker.mjs';
 
 const Q = new URLSearchParams(location.search);
+const EXTRA_CAP = 40;   // event crews/suspects/fans + airport travellers drawn as citizens (CC.addExtra)
 const ASSETS = new URL('../assets/citizens/', import.meta.url), DATA = new URL('../data/citizens/', import.meta.url);
 const CC = window.__cityCitizens = { ready: false, stats: {} };
 // ?gait=classic: no idle sway (far LOD people standing still were frozen statues; now they breathe and shift weight,
@@ -131,7 +132,7 @@ async function init() {
   const models = man.models.filter(m => !m.namedOnly || named.some(profile => profile.modelId === m.id));
   const beachWorld=window.__estate?.beach?.visitorWorld;
   const beachProfiles=(beachWorld?.profiles||[]).filter(p=>crowdIds.includes(p.modelId));
-  const cap = (peds ? peds.count : 0) + (shop ? shop.count : 0) + named.length + beachProfiles.length + 1; // one optional server-owned beat officer
+  const cap = (peds ? peds.count : 0) + (shop ? shop.count : 0) + named.length + beachProfiles.length + 1 + EXTRA_CAP; // one optional server-owned beat officer + headroom for extras (event crews, airport travellers)
   const FAR = {}; await Promise.all(models.map(async m => { FAR[m.id] = await loadFar(m, Math.max(1, cap)); }));
   // agents: crowd copies read their source instance; named ones run their own schedule
   const agents = [], rnd = (i, k) => { const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return x - Math.floor(x); };
@@ -187,7 +188,7 @@ async function init() {
   const fieldLocker=FIELD_LOCKER_ON?makeFieldLockerPresentation(THREE,c.S):null;
   const protectedArm = model => ['casual-m-b', 'keys-portrait'].includes(model) ? 'R' : null;
   const getSlot = model => {
-    let s = slots.find(o => !o.agent && o.model === model); if (s) return s;
+    let s = slots.find(o => !o.agent && o.model === model); if (s) return s;   // (an extra holds its slot through .agent too)
     if (slots.filter(o => o.model === model).length >= B.near) return null;
     if (!NEAR[model]) { want(model); return null; }   // far LOD keeps drawing them until the near model has loaded
     const g = NEAR[model], root = SkeletonUtils.clone(g.scene); root.traverse(o => { if (o.isMesh) { o.frustumCulled = false; } });
@@ -277,6 +278,34 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
   }
   const lifeLayer = makeLifeLayer(THREE);
   const chatPoses = new Set();
+  // Extras: people owned by other City systems (events.js crews/suspects/fans, airport travellers) drawn with the same
+  // scanned bodies: far = the shared VAT InstancedMesh of their model (no new program), near = this rigged slot pool
+  // (same near budget as the crowd). The owner moves them (x, z, y, yaw); the walk cycle follows the distance they cover.
+  // They never join `agents` (chat picking, AION lives and the shared social sync only see the crowd).
+  const extras = new Set(), farLoads = {};
+  let extraSeq = 0;
+  const farFor = id => {
+    if (FAR[id]) return FAR[id];
+    const m = man.models.find(x => x.id === id);
+    if (m && !farLoads[id]) farLoads[id] = loadFar(m, Math.max(1, cap)).then(pool => { if (!FAR[id]) { FAR[id] = pool; c.S.add(pool.mesh); } }).catch(e => console.warn('citizens extra', id, e));
+    return null;
+  };
+  CC.addExtra = ({ model, tint = null, x = 0, z = 0, y = 0, yaw = 0 } = {}) => {
+    if (!man.models.some(m => m.id === model) || extras.size >= EXTRA_CAP) return null;
+    farFor(model); const k = 900 + extraSeq++;
+    const a = { extra: true, model, tint: new THREE.Color(1.8, 1.8, 1.8), nearTint: null, x, z, y, yaw, px: x, pz: z, ph: rnd(k, 7), v: 0, walkWeight: 0, lean: 0, pace: rnd(k, 2), habit: rnd(k, 9) * 6, hidden: false, slot: null };
+    if (tint) { a.tint.setRGB(tint[0], tint[1], tint[2]); a.nearTint = new THREE.Color(tint[0] / 1.8, tint[1] / 1.8, tint[2] / 1.8); }
+    a.remove = () => { extras.delete(a); if (a.slot) { a.slot.root.visible = false; a.slot.agent = null; a.slot = null; } };
+    extras.add(a); return a;
+  };
+  CC.extras = extras;
+  // near slots keep their model's shared materials; a tinted extra (firefighter coat, medic shirt) gets the slot's own copies
+  const slotTint = (s, col) => {
+    if (!col && !s.tinted) return;
+    if (!s.own) { s.own = []; s.root.traverse(o => { if (o.isMesh && o.material && !Array.isArray(o.material)) { const m = o.material.clone(); s.own.push([o, o.material, m, m.color.clone()]); } }); }
+    for (const [o, orig, m, base] of s.own) { o.material = col ? m : orig; if (col) m.color.copy(base).multiply(col); }
+    s.tinted = !!col;
+  };
   function tick(frameAt=performance.now()) {
     requestAnimationFrame(tick); if (window.__cityPaused) return;
     const now = performance.now(), wallDt=Math.min(.8,(now-last)/1000),dt=Math.min(.1,wallDt); last = now; if (dt <= 0) return;
@@ -463,13 +492,17 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
     }
     if (lives) lives.perceive(agents, now);
     if ((pickT -= dt) <= 0) {
-      pickT = .25; const sel = new Set(pickNear(agents, cx, cz, B.near, B.nearR, vis, true));
-      for (const s of slots) if (s.agent && !sel.has(agents.indexOf(s.agent))) { lifeLayer.restore(s); resetNpcAffect(s.agent); s.agent.slot = null; s.agent = null; s.root.visible = false; }
-      for (const i of sel) { const a = agents[i]; if (a.slot) continue; let s = null; try { s = getSlot(a.model); } catch (e) { CC.nearError = String(e && e.stack || e); } if (!s) continue; s.agent = a; a.slot = s; s.idle.reset().play(); }
+      pickT = .25; const pool = extras.size ? agents.concat([...extras]) : agents, sel = new Set(pickNear(pool, cx, cz, B.near, B.nearR, vis, true).map(i => pool[i]));
+      for (const s of slots) if (s.agent && !sel.has(s.agent)) { lifeLayer.restore(s); if (!s.agent.extra) resetNpcAffect(s.agent); s.agent.slot = null; s.agent = null; s.root.visible = false; }
+      for (const a of sel) { if (a.slot) continue; let s = null; try { s = getSlot(a.model); } catch (e) { CC.nearError = String(e && e.stack || e); } if (!s) continue; s.agent = a; a.slot = s; slotTint(s, a.extra ? a.nearTint : null); s.idle.reset().play(); }
       nearSet = slots.filter(s => s.agent).length;
     }
     const affectNow=AFFECT_ON&&window.__cityScene==='xrpl'?acceptedNpcMemoryTime():null;
-    for (const s of slots) if (s.agent) {
+    for (const s of slots) if (s.agent?.extra) {
+      const a = s.agent; s.root.position.set(a.x, a.y, a.z); idleSway(a, now, _sw); s.root.rotation.set(_sw.x, a.yaw, _sw.z); s.root.visible = !a.hidden;
+      s.walk.time = a.ph * s.walk.getClip().duration; s.walk.setEffectiveWeight(a.walkWeight); s.idle.setEffectiveWeight(1 - a.walkWeight); s.mixer.update(dt);
+    }
+    for (const s of slots) if (s.agent && !s.agent.extra) {
       const a = s.agent; s.root.position.set(a.x, a.y, a.z); idleSway(a, now, _sw); s.root.rotation.set((a.scuffling ? Math.sin(now * .009) * .13 : 0) + _sw.x - .18*(a.sharedReactionW||0), citizenRenderYaw(a), a.lean + _sw.z);
       s.root.visible = !a.hidden;
       if (a.hidden) { resetNpcAffect(a); continue; }
@@ -483,8 +516,13 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
     for (const id in FAR) FAR[id].mesh.count = 0;
     const eu = new THREE.Euler(0, 0, 0, 'YXZ');
     let drawn = 0;
-    for (const a of agents) {
-      if (a.hidden || a.slot) continue;
+    for (const a of extras) {   // distance-driven cycle, like the crowd: no foot slide whatever speed the owner moves them at
+      const F = FAR[a.model] || farFor(a.model); let step = Math.hypot(a.x - a.px, a.z - a.pz); if (step > 3) step = 0; a.px = a.x; a.pz = a.z;
+      a.v += (step / dt - a.v) * (1 - Math.exp(-8 * dt)); if (F) a.ph = (a.ph + step / F.stride) % 1;
+      const ww = Math.min(1, a.v / .75); a.walkWeight += (ww * ww * (3 - 2 * ww) - a.walkWeight) * (1 - Math.exp(-12 * dt));
+    }
+    for (const a of extras.size ? agents.concat([...extras]) : agents) {
+      if (a.hidden || a.slot || !FAR[a.model]) continue;
       const dx = a.x - cx, dz = a.z - cz; if (dx * dx + dz * dz > B.farR * B.farR || !vis(a)) continue;
       const F = FAR[a.model], n = F.mesh.count++;
       idleSway(a, now, _sw); q.setFromEuler(eu.set(_sw.x - .18*(a.sharedReactionW||0), citizenRenderYaw(a), a.lean + _sw.z)); m4.compose(pv.set(a.x, a.y, a.z), q, one); F.mesh.setMatrixAt(n, m4); F.mesh.setColorAt(n, a.tint);

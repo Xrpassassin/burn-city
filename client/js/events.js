@@ -5,6 +5,7 @@
 import { pooledNpc, routeJobNpc, jobEvent, cityNpcNavigation } from './npc-life-adapters.mjs';
 import { makeGait, stepGait } from './npc-gait.mjs';
 import { buildPerson, poseAt, partMatrices, footDrop, applyPose } from './npc-limbs.mjs';
+import { addRealPerson } from './npc-real-looks.mjs';
 import * as THREE from 'three';
 import { notify } from './notify-lane.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -121,9 +122,14 @@ function build() {
   const limbGeo = kind => { const T = limbT[kind] || (limbT[kind] = (() => { const b = buildPerson(PCOL[kind], { colored, box }), g = merge(b.geos);
     return { g, part: b.part, rest: g.attributes.position.array.slice(), restN: g.attributes.normal.array.slice() }; })());
     const g = T.g.clone(); g.attributes.position.setUsage(THREE.DynamicDrawUsage); g.attributes.normal.setUsage(THREE.DynamicDrawUsage); return { g, T }; };
-  function spawnPerson(kind, x, z) { const identity = pooledNpc(kind), safe = cityNpcNavigation().stand({x,z}) || {x,z}; x=safe.x; z=safe.z; jobEvent(identity.mind,'work','incident:'+kind); if (GAIT_ON) { const L = limbGeo(kind), m = new THREE.Mesh(L.g, pmat); m.position.set(x, 0, z); grp.add(m); const p = { kind, m, mind: identity.mind, identity, x, z, tgt: null, sp: identity.mind?.profile.pace || 1.6, ph: Math.random() * 6, limb: L }; people.push(p); return p; }
+  // Real bodies (npc-real-looks.mjs): when the citizens module is up, each role is played by a scanned person drawn in
+  // the crowd's own VAT/rig pools; the primitive mesh below stays as the hidden mover (and the ?npcs=classic look).
+  let seq = 0;
+  function spawnPerson(kind, x, z) { const p = spawnPrim(kind, x, z), real = addRealPerson(kind, (seq++ * 7919 + Math.floor(Math.random() * 1e4)) | 0, { x: p.m.position.x, z: p.m.position.z, yaw: p.m.rotation.y });
+    if (real) { p.real = real; p.m.visible = false; } return p; }
+  function spawnPrim(kind, x, z) { const identity = pooledNpc(kind), safe = cityNpcNavigation().stand({x,z}) || {x,z}; x=safe.x; z=safe.z; jobEvent(identity.mind,'work','incident:'+kind); if (GAIT_ON) { const L = limbGeo(kind), m = new THREE.Mesh(L.g, pmat); m.position.set(x, 0, z); grp.add(m); const p = { kind, m, mind: identity.mind, identity, x, z, tgt: null, sp: identity.mind?.profile.pace || 1.6, ph: Math.random() * 6, limb: L }; people.push(p); return p; }
     if (!pgeo[kind]) pgeo[kind] = person(kind); const m = new THREE.Mesh(pgeo[kind], pmat); m.position.set(x, 0, z); grp.add(m); const p = { kind, m, mind: identity.mind, identity, x, z, tgt: null, sp: identity.mind?.profile.pace || 1.6, ph: Math.random() * 6 }; people.push(p); return p; }
-  function removePerson(p) { if(p.navigation)cityNpcNavigation().cancel(p.navigation); p.identity?.release(); grp.remove(p.m); if (p.limb) p.limb.g.dispose(); const i = people.indexOf(p); if (i >= 0) people.splice(i, 1); }
+  function removePerson(p) { if(p.navigation)cityNpcNavigation().cancel(p.navigation); p.identity?.release(); if (p.real) { p.real.remove(); p.real = null; } grp.remove(p.m); if (p.limb) p.limb.g.dispose(); const i = people.indexOf(p); if (i >= 0) people.splice(i, 1); }
 
   // ---------- scene props: fires, crime markers, crowds, fireworks
   const fireMat = flameMaterial(c.U), flameGeo = (() => { const a = new THREE.PlaneGeometry(1, 1.6).translate(0, .8, 0), b = a.clone().rotateY(Math.PI / 2); return mergeGeometries([a, b]); })();
@@ -281,7 +287,7 @@ function build() {
       if (!p.tgt) g.yaw = p.m.rotation.y;   // standing: other code (suspect, performer) owns the facing
       const r = stepGait(g, q.x, q.z, to.x, to.z, p.sp, dt);
       if (cityNpcNavigation().segment(q,r)) { q.x = r.x; q.z = r.z; } else if(p.navigation) { p.navigation.status='blocked';p.navigation.retry=performance.now()+1500; } q.y = r.y; p.m.rotation.order = 'YXZ'; p.m.rotation.set(r.pitch, r.yaw, r.roll);
-      if (p.limb) {   // limbs from the same distance-driven phase; the legs' own reach sets the height (no extra bob)
+      if (p.limb && !p.real) {   // limbs from the same distance-driven phase; the legs' own reach sets the height (no extra bob)
         const cam = window.__city?.C?.position, far = cam && (cam.x - q.x) ** 2 + (cam.z - q.z) ** 2 > 70 * 70;
         if (!far || !p.posed) { const w = Math.min(1, g.v / .8), mats = partMatrices(poseAt(g.ph, w), p.mats), L = p.limb.T;
           p.mats = mats; applyPose(p.limb.g, L.rest, L.restN, L.part, mats, -footDrop(mats, L.rest, L.part)); p.posed = true; }
@@ -315,6 +321,8 @@ function build() {
         if (a.t > 70) { a.crowd.forEach(removePerson); removePerson(a.perf); EV.active.splice(i, 1); }
       }
     }
+    // real bodies follow their movers (the footfall bob is the scan's own walk; only the street-show hop lifts them)
+    for (const p of people) if (p.real) { const q = p.m.position; p.real.x = q.x; p.real.z = q.z; p.real.y = q.y > .08 ? q.y : 0; p.real.yaw = p.m.rotation.y; }
     // fireworks particles
     for (let i = fwPool.length - 1; i >= 0; i--) { const f = fwPool[i]; f.t += dt; const P = f.p.geometry.attributes.position; for (let j = 0; j < f.vel.length / 3; j++) { f.vel[j * 3 + 1] -= 9.8 * dt * .4; P.setXYZ(j, P.getX(j) + f.vel[j * 3] * dt, P.getY(j) + f.vel[j * 3 + 1] * dt, P.getZ(j) + f.vel[j * 3 + 2] * dt); } P.needsUpdate = true; f.p.material.opacity = Math.max(0, 1 - f.t / 2.2); if (f.t > 2.2) { grp.remove(f.p); f.p.geometry.dispose(); fwPool.splice(i, 1); } }
   }

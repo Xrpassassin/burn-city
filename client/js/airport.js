@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import { FORECOURT, terminalTrip, yieldsAtCrossing } from './airport-forecourt.mjs';
 import { bannerFlightPose } from './airport-banner-route.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { addRealPerson } from './npc-real-looks.mjs';
 
 const A = window.__airport = { ready: false, log: [] };
 const Q = new URLSearchParams(location.search), RATE = +(Q.get('airrate') || 1);
@@ -344,7 +345,14 @@ function build() {
   const NP = NC + 8, paxIM = new THREE.InstancedMesh(pedGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .8, emissive: 0x101418 }), NP); paxIM.frustumCulled = false; grp.add(paxIM);
   const SH = [0xd23b3b, 0x2f6fd8, 0xe8e2d6, 0x2a2a30, 0x3fa66b, 0xe0a030, 0x8a4fd0, 0x1fb5c0]; const pax = []; for (let i = 0; i < NP; i++) { paxIM.setColorAt(i, new THREE.Color(SH[i % SH.length])); pax.push({ mind: attachJobNpc('airport-traveler-'+i,'traveler',null,'airport:terminal'), on: false, x: 0, z: 0, tx: 0, tz: 0, done: null }); paxIM.setMatrixAt(i, hide); } paxIM.instanceColor.needsUpdate = true;
   const doorZ = TERM.z + TERM.d / 2 + .5;
-  function spawnPax(x, z, tx, tz, done) { const p = pax.find(p => !p.on); if (!p) { done && done(); return; } const safe=cityNpcNavigation().stand({x,z}); if(!safe){done?.();return;} Object.assign(p, { on: true, x:safe.x, z:safe.z, tx, tz, done, navigation:null, destination:null, tripDeadline:performance.now()+90000 }); }
+  // Travellers are scanned citizens (npc-real-looks.mjs) pulling a suitcase (bagIM, one instanced draw) once the citizens
+  // module is up; the capsule figure stays for ?npcs=classic / ?citizens=0.
+  const bagGeo = merge([box(.4, .5, .25, 0, .3, 0, 0x2a2d34), box(.05, .32, .05, 0, .7, -.08, 0x9a9ea6), box(.16, .04, .05, 0, .86, -.08, 0x9a9ea6)]);
+  const bagIM = new THREE.InstancedMesh(bagGeo, paxIM.material, NP); bagIM.frustumCulled = false; for (let i = 0; i < NP; i++) bagIM.setColorAt(i, new THREE.Color(SH[(i * 3 + 1) % SH.length]).lerp(new THREE.Color(0x30333a), .55)); bagIM.count = 0;   // instance colours: same program as the capsule travellers bagIM.name = 'airport-traveller-bags'; grp.add(bagIM);
+  let paxSeq = 0;
+  const dropReal = p => { if (p.real) { p.real.remove(); p.real = null; } };
+  function spawnPax(x, z, tx, tz, done) { const p = pax.find(p => !p.on); if (!p) { done && done(); return; } const safe=cityNpcNavigation().stand({x,z}); if(!safe){done?.();return;} Object.assign(p, { on: true, x:safe.x, z:safe.z, tx, tz, done, navigation:null, destination:null, tripDeadline:performance.now()+90000 });
+    dropReal(p); p.real = addRealPerson('traveler', paxSeq++ * 31 + pax.indexOf(p), { x: p.x, z: p.z, y: grp.position.y, yaw: Math.atan2(tx - p.x, tz - p.z) }); }
   function startCar(k) { const stop = curbStops[(Math.random() * curbStops.length) | 0]; const trip = terminalTrip(stop); k.path = trip.path; k.stopAt = trip.stopAt; k.i = 0; [k.x,k.z] = k.path[0]; k.state = 'drive'; k.pick = Math.random() < .5; }
   function updCars(dt) {
     cars.forEach((k, i) => {
@@ -362,12 +370,16 @@ function build() {
     });
     carIM.instanceMatrix.needsUpdate = true;
     const t = performance.now() / 1000;
+    let bags=0,prims=0;
     pax.forEach((p,i)=>{if(!p.on)return;const r=routeJobNpc(p,{x:p.tx,z:p.tz},dt,p.mind?.profile.pace||1.3);p.x=r.x;p.z=r.z;
-      if(r.status==='arrived'){jobEvent(p.mind,'visit','airport:terminal');p.on=false;paxIM.setMatrixAt(i,hide);p.done?.();return;}
+      if(r.status==='arrived'){jobEvent(p.mind,'visit','airport:terminal');p.on=false;dropReal(p);paxIM.setMatrixAt(i,hide);p.done?.();return;}
       // A passenger whose destination cannot be reached leaves the pool offscreen;
       // pickup callbacks still release the car instead of stranding its driver.
-      if(r.status==='unreachable' && performance.now()>p.tripDeadline){p.on=false;paxIM.setMatrixAt(i,hide);p.done?.();return;}
-      q.setFromAxisAngle(up,r.yaw);m4.compose(v.set(p.x,.06+Math.abs(Math.sin(t*7+i))*.04,p.z),q,one);paxIM.setMatrixAt(i,m4);});
+      if(r.status==='unreachable' && performance.now()>p.tripDeadline){p.on=false;dropReal(p);paxIM.setMatrixAt(i,hide);p.done?.();return;}
+      if(p.real){p.real.x=p.x;p.real.z=p.z;p.real.yaw=r.yaw;paxIM.setMatrixAt(i,hide);   // suitcase rolls at the right hand, a step behind
+        q.setFromAxisAngle(up,r.yaw);m4.compose(v.set(p.x-Math.cos(r.yaw)*.34-Math.sin(r.yaw)*.25,.02,p.z+Math.sin(r.yaw)*.34-Math.cos(r.yaw)*.25),q,one);bagIM.setMatrixAt(bags++,m4);return;}
+      prims++;q.setFromAxisAngle(up,r.yaw);m4.compose(v.set(p.x,.06+Math.abs(Math.sin(t*7+i))*.04,p.z),q,one);paxIM.setMatrixAt(i,m4);});
+    bagIM.count=bags;bagIM.visible=bags>0;bagIM.instanceMatrix.needsUpdate=true;paxIM.visible=prims>0;
     // a few travellers always milling at the doors
     if (Math.random() < dt * .5) { const x = (Math.random() - .5) * 180; spawnPax(x, CURB.z + 1, x + (Math.random() - .5) * 10, doorZ, null); }
     paxIM.instanceMatrix.needsUpdate = true;

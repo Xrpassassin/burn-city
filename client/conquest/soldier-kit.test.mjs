@@ -79,7 +79,7 @@ assert.equal(pool.stats().shown, 4); assert.deepEqual(pool.stats().classes.sort(
 const s1 = pool.slots.find(s => s.unit?.id === 1);
 assert.notEqual(s1.mesh.material, pool.slots.find(s => s.unit?.id === 2).mesh.material, 'sides use their own team material');
 assert.equal(s1.mesh.material.customProgramCacheKey(), pool.slots.find(s => s.unit?.id === 2).mesh.material.customProgramCacheKey(), 'same program for both sides');
-units[4].x = 40; units[0].alive = false; units[0].x = 90; ids = pool.update(units, cam, .5, state, () => 0);   // the core moves the dead to their spawn
+units[4].x = 40; units[0].alive = false; units[0].hp = 0; units[0].x = 90; ids = pool.update(units, cam, .5, state, () => 0);   // the core moves the dead to their spawn
 assert.ok(ids.has(1) && s1.dead, 'a soldier killed up close keeps its slot to fall'); assert.equal(s1.root.position.x, 3, 'and falls where he died'); assert.ok(s1.act.lo_death.getEffectiveWeight() === 1, 'death clip plays');
 { const crowd = [...units, U(11, 5), U(12, 6), U(13, 7)]; const busy = pool.update(crowd, cam, 1 / 30, state, () => 0);
   assert.ok(!busy.has(1) && [11, 12, 13, 2].every(i => busy.has(i)), 'live soldiers close by take the rigs before a falling body'); pool.update(units, cam, 1 / 30, state, () => 0); }
@@ -90,14 +90,16 @@ assert.ok(!ids.has(1) && ids.size === 3, 'the body leaves the pool after the fal
   let got = p2.update(us, cam, 1 / 30, state, () => 0); assert.ok(!got.has(25), 'the fifth soldier is in the crowd');
   us[0].x = 60; got = p2.update(us, cam, 1 / 30, state, () => 0); assert.ok(got.has(25), 'he takes the rig freed by a soldier walking away');
   const p3 = SK.createSoldierPool(new THREE.Scene(), kit, { lowTier: true }), vs = [U(31, 3), U(32, 4), U(33, 5), U(34, 6), U(35, 9)];
-  p3.update(vs, cam, 1 / 30, state, () => 0); vs[0].x = 60; vs[4].alive = false; vs[4].x = 120;   // 31 walks off, 35 is shot the same frame
+  p3.update(vs, cam, 1 / 30, state, () => 0); vs[0].x = 60; vs[4].alive = false; vs[4].hp = 0; vs[4].x = 120;   // 31 walks off, 35 is shot the same frame
   got = p3.update(vs, cam, 1 / 30, state, () => 0); const body = p3.slots.find(s => s.unit?.id === 35);
   assert.ok(got.has(35) && body && body.dead && body.root.position.x === 9, 'a soldier killed outside the pool still falls where he died');
-  vs[3].alive = false; vs[3].x = 120; got = p3.update(vs, cam, 1 / 30, state, () => 0);
+  vs[3].alive = false; vs[3].hp = 0; vs[3].x = 120; got = p3.update(vs, cam, 1 / 30, state, () => 0);
   assert.ok(got.has(34) && p3.slots.find(s => s.unit?.id === 34).dead, 'a pooled soldier keeps his rig to fall');
-  const vanish = [U(41, 3)]; const p4 = SK.createSoldierPool(new THREE.Scene(), kit, { lowTier: true }); vanish[0].alive = false;
-  assert.ok(!p4.update(vanish, cam, 1 / 30, state, () => 0).has(41), 'a soldier never seen alive (joined dead) gets no fall'); }
-units[0].alive = true; units[0].x = 2; ids = pool.update(units, cam, 1 / 30, state, () => 0); const back = pool.slots.find(s => s.unit?.id === 1);
+  const vanish = [U(41, 3)]; const p4 = SK.createSoldierPool(new THREE.Scene(), kit, { lowTier: true }); vanish[0].alive = false; vanish[0].hp = 0;
+  assert.ok(!p4.update(vanish, cam, 1 / 30, state, () => 0).has(41), 'a soldier never seen alive (joined dead) gets no fall');
+  vs[2].alive = false; vs[2].x = 120; got = p3.update(vs, cam, 1 / 30, state, () => 0);   // hp left: benched, or the mate the player took over
+  assert.ok(!got.has(33), 'a soldier who leaves without being killed does not fall'); }
+units[0].alive = true; units[0].hp = 100; units[0].x = 2; ids = pool.update(units, cam, 1 / 30, state, () => 0); const back = pool.slots.find(s => s.unit?.id === 1);
 assert.ok(back && !back.dead && back.act.lo_death.getEffectiveWeight() === 0, 'respawned soldier stands again');
 
 // ---------- layered animation + rifle IK on a lone soldier

@@ -139,10 +139,11 @@ export function createSoldierPool(scene, kit, { lowTier = false, tint = {} } = {
         const held = byUnit.get(u.id), seen = last.get(u.id);
         // a soldier who dies without a rig (the crowd drew him: the pool was full or he had just walked in) falls in a free slot
         // from where he was last seen alive, instead of vanishing (the core moves the dead to their spawn at once)
-        const died = !u.alive && !held && seen?.alive;
+        // only a kill falls (hurt() leaves hp 0); a benched soldier or the squadmate the player took over (Incursion swap) just leaves
+        const killed = !u.alive && !(u.hp > 0), died = killed && !held && seen?.alive;
         if (u.alive) { if (seen) { seen.x = u.x; seen.z = u.z; seen.yaw = u.yaw; seen.alive = true; } else last.set(u.id, { x: u.x, z: u.z, yaw: u.yaw, alive: true }); }
         else if (seen) seen.alive = false;
-        if (!u.alive && !(held && held.dieT < 2.6) && !died) continue;
+        if (!u.alive && !(killed && held && held.dieT < 2.6) && !died) continue;
         const d = u.alive ? Math.hypot(u.x - cam.x, u.z - cam.z) : held ? Math.hypot(held.at.x - cam.x, held.at.z - cam.z) : Math.hypot(seen.x - cam.x, seen.z - cam.z);
         if (lodFor(d, !!held || died) === 'near') { cand.push([d + (u.alive ? 0 : 1000), u]); if (died) fresh.add(u.id); }   // the living first: a falling body never takes a rig from a live soldier
       }

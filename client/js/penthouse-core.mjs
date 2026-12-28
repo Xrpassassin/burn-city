@@ -11,13 +11,16 @@ export const ROOM = Object.freeze({ x0: 30, x1: 47, z0: -7, z1: 7, y: 7 });
 // Crew: ids start with 'vip-' so server/npc-world.mjs seeds them and server/npc-chat.mjs gives them the VIP persona.
 // post = where they stand (tower-local metres); yaw = walker rotation.y (walker models face -z at 0); the bouncer stands by the PRIVATE lift in the ground-floor lobby.
 export const VIP_CREW = Object.freeze([
+  // folk = a realistic folk body (folk-npc.mjs; ?npcs=classic keeps `model`): sex, skin 0..4 (walker scale), outfit, hair style + colour
   { id: 'vip-host', name: 'Saffron Vale', role: 'penthouse host', model: 'hover-mage', suit: 0x3a1420, vip: true,
+    folk: { sex: 'f', skin: 2, armor: 'lumenweave_robe', hair: 1, hairCol: 0x6a3a22, height: 1.84 },
     personality: 'velvet-voiced host of the PYRETHEUM penthouse; charming, a little flirty in a playful PG way, remembers every regular and treats holders like royalty',
     post: { x: 32.8, z: -3.2, yaw: -2.11 } },
   { id: 'vip-bartender', name: 'Rook Calloway', role: 'penthouse bartender', model: 'gas-mask-guy', suit: 0x1c1a22, vip: true,
     personality: 'dry-witted bartender who pours smoke-and-ember cocktails, roasts everyone savagely but affectionately and hears all the City gossip first',
     post: { x: 45.6, z: -4.8, yaw: Math.PI / 2 } },
   { id: 'vip-fixer', name: 'Marlowe Quill', role: 'high-roller fixer', model: 'hover-mage', suit: 0x14181f, vip: true,
+    folk: { sex: 'm', skin: 4, armor: 'scribes_mantle', hair: 0, hairCol: 0x14161c, height: 1.9 },
     personality: 'smooth high-roller and fixer who trades in rumours about the City, the towers, the black holes and the space lanes; never gives tips, only stories',
     post: { x: 37.0, z: 4.0, yaw: .46 } },
   { id: 'vip-bouncer', name: 'Tank Moretti', role: 'velvet-rope bouncer', model: 'gas-mask-guy', suit: 0x101012, vip: false,

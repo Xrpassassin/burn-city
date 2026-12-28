@@ -35,6 +35,7 @@ export function createMaraInteraction({THREE,scene,game}) {
   panel.append(heading,dialogue,choices,mission,close);game.append(panel);
   button.addEventListener('click',()=>{if(!button.hidden){panel.hidden=false;choices.hidden=false;dialogue.textContent='Three ships vanished beyond the reef. The Crown insists they were never here. What brings you to Cinder Cove, captain?';}});
   return {
+    npc,
     update(ashore,position){
       const nearby=canTalkToMara(ashore,position,npc.position);
       button.hidden=!nearby;

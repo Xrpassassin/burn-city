@@ -368,6 +368,26 @@ function makeWanted(clients, emit, dirty, { onEvent=()=>{}, evade=evadeEnabled()
       return true;
     },
     // Reserved for an authoritative vehicle service. Never reached via a client Wanted message.
+    // Carjacking a traffic car (server/city-carjack.js). Off INFAMOUS it starts a pursuit (why 'carjack', same rejoin
+    // cooldown / walking rules as a curb theft); inside one every jack raises heat (+1 strike). Re-entering an abandoned
+    // jacked car is the same theft but adds no heat inside a running pursuit. Hooks: 'vehicle-taken' {heat, carjack:1}
+    // and 'crime' kind 'carjack'. Never money.
+    carjack(c, now, { retake = false, x, z } = {}) {
+      if (clients.get(c.id)!==c || !citywide) return false;
+      let s=states.get(c.id);
+      if(!s||now>=s.until){
+        if(s)return false;
+        if(now<(rejoin.get(c)??0)||!walking(c,now,citywide)||start(c,now,'carjack',undefined,c.layoutV))return false;
+        s=states.get(c.id); if(!s) return false;
+      }else if(!retake){
+        s.strikes=Math.min(3,s.strikes+1);
+        const heat=Math.min(MAX_HEAT,s.strikes>=3?3:s.strikes+1);
+        if(heat!==s.heat){s.heat=heat;s.guardAt=Math.min(s.guardAt,now+HEAT_INTERVAL[heat]);publish(c,s,'heat');}
+      }
+      fire('vehicle-taken',c,{heat:s.heat,carjack:1,...(Number.isFinite(x)?{x,z}:{})});
+      crime(c,s,'carjack',now);
+      return true;
+    },
     carStolen(c, now, activeOnly = false) {
       if (clients.get(c.id)!==c) return false;
       const active=states.get(c.id);

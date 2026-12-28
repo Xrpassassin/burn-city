@@ -100,15 +100,18 @@ export function citySeatScene(c,{groupName='NPC vehicle handoff'}={}) {
    const from=c.P.pos.clone(),along=(from.x-car.x)*Math.sin(car.yaw)+(from.z-car.z)*Math.cos(car.yaw);
    active={car,from,along,direction:[-1,1].includes(direction)?direction:seatDriverStepDirection(car.type,along),previous:0,seconds:0,began:performance.now()};return true;
   },
-  step(){
+  step(timeScale=1,at=null){
    if(!active)return false;
-   const now=performance.now();
+   const now=active.began+(performance.now()-active.began)*timeScale;   // timeScale: carjack debug slow motion only (1 = real time)
    // Real elapsed time avoids stretching the visual handoff past the
    // room lease on low frame rates. A mandatory visual beat may cost one
    // frame; the remaining elapsed time is not discarded.
-   active.seconds=advanceCitySeat(active.seconds,(now-active.began)/1000-active.seconds);
+   active.seconds=Number.isFinite(at)?Math.max(0,Math.min(1.35,at)):advanceCitySeat(active.seconds,(now-active.began)/1000-active.seconds);   // at: carjack debug freeze-frame only
    return frame(active.car,active.seconds);
   },
-  reset(){active=null;observerFrame=renderedObserver=null;group.visible=false;hinge.visible=false;},
+  reset(){active=null;observerFrame=renderedObserver=null;group.visible=false;hinge.visible=false;actor.visible=true;},
+  // Carjack (carjack.mjs): hide only the driver body once the shared knock-out stand-in has taken over.
+  hideActor(hidden=true){actor.visible=!hidden;},
+  get group(){return group;},
  };
 }

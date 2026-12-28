@@ -66,12 +66,32 @@ function makeNpcTakedown({ clients, broadcast, reply = () => {}, wanted = () => 
     else fire('npc-knocked-out', c, { npc: id, kind: m.k, weapon: m.w, x: r1(npc.x), z: r1(npc.z) });
     return null;
   }
+  // A carjacked driver knocked out by the jack itself (server/city-carjack.js): no hit-points, no reach check (the jack
+  // was validated there). Scheduled for `at` (the animation beat) and shared like any other down. Returns false when
+  // BURN CITY MEDICAL is full (the driver then just flees).
+  const pending = [];
+  function forceDown(c, { id, x, z, kind = 'x', weapon = 'fist', model = null, at = Date.now() } = {}) {
+    if (!c || clients.get(c.id) !== c || !K.validId(id) || !K.inBounds({ x, z }) || downs.has(id)) return false;
+    if (downs.size + pending.length >= K.LIMITS.roomDown) return false;
+    pending.push({ c, id, x: r1(x), z: r1(z), kind, weapon, model: K.validModel(model) ? model : null, at });
+    return true;
+  }
   function tick(now = Date.now()) {
+    for (let i = pending.length - 1; i >= 0; i--) {
+      const p = pending[i]; if (p.at > now) continue; pending.splice(i, 1);
+      if (downs.has(p.id)) continue;
+      const from = attackerPose(p.c, 'fist') || { x: p.x + 1, z: p.z };
+      const yaw = Math.round(K.fallYaw(p, from) * 100) / 100;
+      downs.set(p.id, { x: p.x, z: p.z, yaw, at: now, quick: false, m: p.model, by: p.c.id, kind: p.kind });
+      stats.downs++;
+      broadcast({ t: 'nko', op: 'down', id: p.id, by: p.c.id, x: p.x, z: p.z, yaw, q: 0, w: p.weapon, ...(p.model ? { m: p.model } : {}) });
+      fire('npc-hospitalized', p.c, { npc: p.id, kind: p.kind, weapon: p.weapon, x: p.x, z: p.z, carjack: true });
+    }
     for (const [id, d] of downs) if (K.koDone(now - d.at, d.quick)) { downs.delete(id); broadcast({ t: 'nko', op: 'up', id }); }
     if (health.size > 256) for (const [id, r] of health) if (now - r.at >= K.KO.regenMs) health.delete(id);
   }
   // For the welcome packet: every NPC that is down / in hospital now, with its age (ms) so a joiner lands mid-timeline.
   const snapshot = (now = Date.now()) => [...downs].map(([id, d]) => [id, d.x, d.z, d.yaw, now - d.at, d.quick ? 1 : 0, d.m || '']);
-  return { handle, tick, snapshot, stats: () => ({ ...stats, down: downs.size }), downs };
+  return { handle, tick, snapshot, forceDown, stats: () => ({ ...stats, down: downs.size }), downs };
 }
 module.exports = { makeNpcTakedown, npcTakedownEnabled: enabled };

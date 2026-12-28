@@ -6,6 +6,10 @@ on:
       - 'client/js/city-coffee-pin-core*.mjs'
       - 'client/js/citylife.js'
       - 'client/js/cityprops*.mjs'
+      - 'client/arcade/**'
+      - 'client/js/arcade-cabinet-core*.mjs'
+      - 'client/vendor/jsnes-3.1.0/**'
+      - 'scripts/arcade/**'
       - 'client/js/streetprops.js'
       - 'client/js/traffic*.mjs'
       - 'client/js/walk-in-shop-core.mjs'
@@ -18,13 +22,13 @@ permissions:
 jobs:
   mounted-location:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 60  # Three full on-foot routes on software WebGL, plus shop suites
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - run: npm ci --ignore-scripts
-      - run: node --test client/js/city-coffee-pin-core.test.mjs client/js/city-aion-mart-core.test.mjs client/js/cityprops-core.test.mjs server/city-residents-routine.test.js server/city-npc-mart-locker.test.js server/city-npc-mart-stock.test.js server/city-npc-economy.test.js server/city-traffic-occupancy.test.js
+      - run: node --test client/js/city-coffee-pin-core.test.mjs client/js/city-aion-mart-core.test.mjs client/js/cityprops-core.test.mjs server/city-residents-routine.test.js server/city-npc-mart-locker.test.js server/city-npc-mart-stock.test.js server/city-npc-economy.test.js server/city-traffic-occupancy.test.js client/js/arcade-cabinet-core.test.mjs
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps --only-shell chromium
       - name: Actual low world comparison, real day/night walk and old-site clearance, other-chain isolation
@@ -39,7 +43,8 @@ jobs:
           set +e
           (node scripts/city-coffee-pin-world-compare.mjs http://127.0.0.1:8414 /tmp/coffee-pin-shots/world.json &&
            node scripts/city-coffee-pin-walk-browser.mjs http://127.0.0.1:8414 /tmp/coffee-pin-shots &&
-           node scripts/city-coffee-pin-chain-browser.mjs http://127.0.0.1:8414) & testpid=$!
+           node scripts/city-coffee-pin-chain-browser.mjs http://127.0.0.1:8414 &&
+           node scripts/arcade/cabinet-native.cjs http://127.0.0.1:8414 /tmp/coffee-pin-shots/arcade) & testpid=$!
           wait -n -p ended "$pid" "$testpid"; status=$?
           if [[ "$ended" == "$pid" ]]; then kill "$testpid" 2>/dev/null || true; [[ "$status" == 0 ]] && status=1; fi
           exit "$status"

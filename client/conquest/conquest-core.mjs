@@ -5,6 +5,7 @@
 export const RING = 9, FIELD = 120, BLEED_S = 2.5, MAX_S = 480, RESPAWN_S = 4, TICKETS = 150;
 import { gunOf, falloff } from './gunplay-core.mjs';
 import { TERRAIN, terrainRocks } from './incursion-core.mjs';
+import { dressMap, dentAt, segSeg2 } from './incursion-maps.mjs';
 import { shieldMax, absorb, regen, onDeath, sees, noise, tactics, tickNades, formSquads, leaderOf, NADES, HEAR_R } from './combat-core.mjs';
 // Classes (Battlefront II style): three open from the start, three unlocked with renown (server-recorded, war-core
 // RENOWN; in-game only). One ability each (Q / the ability button; AI uses theirs too). unlock = renown needed.
@@ -93,9 +94,12 @@ export function rng(seed) { let s = (seed >>> 0) || 1; return () => ((s = (Math.
 export function hash32(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
 // the battlefield for a sector: 3 posts on a diagonal (attacker A, centre B, defender C), cover rocks (deterministic)
 // terrain (Incursions, incursion-core.mjs): an id from TERRAIN reshapes the cover + height scale; none = the classic map
-export function makeMap(sector, terrain = null) {
+// opts.dress (default on): Incursion map dressing (incursion-maps.mjs: landmarks, lanes, ruins, trenches, wire, craters);
+// false (?mapdress=0) = the plain terrain layout from #1169
+export function makeMap(sector, terrain = null, opts = {}) {
   const r = rng(hash32('conquest:' + sector)), posts = [{ id: 'A', x: -78, z: 62 }, { id: 'B', x: (r() - .5) * 20, z: (r() - .5) * 20 }, { id: 'C', x: 78, z: -62 }];
-  if (terrain && TERRAIN[terrain]) { const T = TERRAIN[terrain]; return { sector, posts, rocks: terrainRocks(terrain, posts, r, { RING, FIELD }), terrain, hk: T.hk, slow: T.slow }; }
+  if (terrain && TERRAIN[terrain]) { const T = TERRAIN[terrain], map = { sector, posts, rocks: terrainRocks(terrain, posts, r, { RING, FIELD }), terrain, hk: T.hk, slow: T.slow };
+    return opts.dress === false ? map : dressMap(map, rng(hash32('dress:' + sector + ':' + terrain)), { RING, FIELD, heightAt }); }
   const rocks = [];
   for (let i = 0; rocks.length < 22 && i < 400; i++) {
     const x = (r() - .5) * FIELD * 1.8, z = (r() - .5) * FIELD * 1.8, rad = 2.2 + r() * 3.6;
@@ -105,27 +109,40 @@ export function makeMap(sector, terrain = null) {
   }
   return { sector, posts, rocks };
 }
-export const heightAt = (map, x, z) => (map.hk ?? 1) * (Math.sin(x * .045 + hash32(map.sector) % 7) * 1.1 + Math.cos(z * .038) * .9 + Math.sin((x + z) * .021) * 1.6);
+export const heightAt = (map, x, z) => map.dents?.length ? baseHeight(map, x, z) + dentAt(map.dents, x, z) : baseHeight(map, x, z);   // dents = shell craters (dressed Incursions)
+const baseHeight = (map, x, z) => (map.hk ?? 1) * (Math.sin(x * .045 + hash32(map.sector) % 7) * 1.1 + Math.cos(z * .038) * .9 + Math.sin((x + z) * .021) * 1.6);
+// cover pieces: rocks are circles at (x, z); dressed walls / sandbag lines / wrecks are capsules (x, z)-(x2, z2) of radius r.
+// nearOn(o, x, z) leaves the closest point of o's axis to (x, z) in NP (scratch, no allocation in the hot loops)
+export const NP = { x: 0, z: 0 };
+export function nearOn(o, x, z) {
+  if (o.x2 === undefined) { NP.x = o.x; NP.z = o.z; return NP; }
+  const dx = o.x2 - o.x, dz = o.z2 - o.z, t = Math.max(0, Math.min(1, ((x - o.x) * dx + (z - o.z) * dz) / (dx * dx + dz * dz || 1)));
+  NP.x = o.x + dx * t; NP.z = o.z + dz * t; return NP;
+}
 const inField = v => Math.max(-FIELD, Math.min(FIELD, v));
 export function pushOut(map, x, z, rad = .45) {   // slide out of rocks + clamp to the field
-  for (const o of map.rocks) { const dx = x - o.x, dz = z - o.z, d = Math.hypot(dx, dz), m = o.r + rad; if (d < m) { const k = d > 1e-6 ? m / d : 0; x = o.x + dx * k || o.x + m; z = o.z + dz * k; } }
+  for (let pass = map.dress ? 2 : 1; pass--;)   // dressed maps: a second pass, so joined walls / sandbag arcs can't push you into the next piece
+    for (const o of map.rocks) { const c = nearOn(o, x, z), cx = c.x, cz = c.z, dx = x - cx, dz = z - cz, d = Math.hypot(dx, dz), m = o.r + rad; if (d < m) { const k = d > 1e-6 ? m / d : 0; x = cx + dx * k || cx + m; z = cz + dz * k; } }
   return [inField(x), inField(z)];
 }
 // is the point (x, y, z) inside solid cover? (rocks: the drawn dodecahedron is ~0.9 r wide and 0.85 h tall at its middle)
 export function solidAt(map, x, y, z) {
-  for (const o of map.rocks) { const dx = x - o.x, dz = z - o.z; if (dx * dx + dz * dz < o.r * o.r * .8 && y < heightAt(map, o.x, o.z) + (o.h || 3) * .85) return true; }
+  for (const o of map.rocks) { const c = nearOn(o, x, z), cx = c.x, cz = c.z, dx = x - cx, dz = z - cz; if (dx * dx + dz * dz < o.r * o.r * .8 && y < heightAt(map, cx, cz) + (o.h || 3) * .85) return true; }
   return false;
 }
 export function los(map, a, b) {   // line of sight (rocks are tall cylinders)
   const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz || 1;
-  for (const o of map.rocks) { const t = Math.max(0, Math.min(1, ((o.x - a.x) * dx + (o.z - a.z) * dz) / L2)), px = a.x + dx * t - o.x, pz = a.z + dz * t - o.z; if (px * px + pz * pz < o.r * o.r * .8) return false; }
+  for (const o of map.rocks) {
+    if (o.low) continue;   // waist-high cover (sandbags, wire, tank traps): soldiers see and shoot over it
+    if (o.x2 !== undefined) { if (segSeg2(a.x, a.z, b.x, b.z, o.x, o.z, o.x2, o.z2) < o.r * o.r * .8) return false; continue; }
+    const t = Math.max(0, Math.min(1, ((o.x - a.x) * dx + (o.z - a.z) * dz) / L2)), px = a.x + dx * t - o.x, pz = a.z + dz * t - o.z; if (px * px + pz * pz < o.r * o.r * .8) return false; }
   return true;
 }
 
 // ---------- battle state
 // opts: { sector, me (power), foe (power), defend (player side holds B+C), cap (max units incl. humans), bonus (extra p tickets), seed }
 export function createBattle(o) {
-  const map = makeMap(o.sector, o.terrain), cap = Math.max(4, Math.min(24, o.cap | 0 || 12));
+  const map = makeMap(o.sector, o.terrain, { dress: o.dress }), cap = Math.max(4, Math.min(24, o.cap | 0 || 12));
   const own = o.defend ? ['e', 'p', 'p'] : ['p', null, 'e'];
   const st = { map, me: o.me, foe: o.foe, defend: !!o.defend, t: 0, tickets: { p: TICKETS + (o.bonus | 0), e: TICKETS }, bleed: 0, over: null, seq: 1, feed: [],
     posts: map.posts.map((p, i) => ({ ...p, own: own[i], prog: own[i] === 'p' ? 1 : own[i] === 'e' ? -1 : 0, who: '' })), units: [], cap, aim: o.aim !== false, halo: o.halo !== false, shots: [], shotSeq: 0, rand: rng(o.seed || hash32(o.sector + o.me + o.foe)) };
@@ -368,13 +385,29 @@ function think(st, u, dt) {
     const dx = u.goal.x - u.x, dz = u.goal.z - u.z, d = Math.hypot(dx, dz);
     if (d > 1.2) { mx = dx / d; mz = dz / d; u.yaw = Math.atan2(dx, -dz); }
   }
+  if (st.map.dress) [mx, mz] = unstick(st, u, mx, mz, !!tgt);
   const l = Math.hypot(mx, mz); u.moving = l > .05;
   if (u.moving) {
     let nx = u.x + mx / l * sp * dt, nz = u.z + mz / l * sp * dt;
     // steer round rocks: if blocked, slide along the rock
-    for (const o of st.map.rocks) { const dx = nx - o.x, dz = nz - o.z, d = Math.hypot(dx, dz); if (d < o.r + .6) { const tx = -dz / (d || 1), tz = dx / (d || 1), s = (mx * tx + mz * tz) >= 0 ? 1 : -1; nx = u.x + tx * s * sp * dt; nz = u.z + tz * s * sp * dt; } }
+    for (const o of st.map.rocks) { const c = nearOn(o, nx, nz), dx = nx - c.x, dz = nz - c.z, d = Math.hypot(dx, dz); if (d < o.r + .6) { const tx = -dz / (d || 1), tz = dx / (d || 1), s = (mx * tx + mz * tz) >= 0 ? 1 : -1; nx = u.x + tx * s * sp * dt; nz = u.z + tz * s * sp * dt; } }
     [u.x, u.z] = pushOut(st.map, nx, nz);
   }
+}
+// dressed Incursion maps (walls, ruins, trench parapets): a soldier that has wanted to move but made < 1 m of progress in
+// 1.5 s picks a sidestep detour (8 m along the blocking wall, alternating sides) for 1.6 s, then tries its goal again.
+// Classic / undressed maps never call this.
+function unstick(st, u, mx, mz, fighting) {
+  const want = Math.hypot(mx, mz) > .05;
+  if (u.detour && u.detour.until > st.t) { const dx = u.detour.x - u.x, dz = u.detour.z - u.z, d = Math.hypot(dx, dz); if (d > .8) return [dx / d, dz / d]; u.detour = null; }
+  if (!u.chk || !want) { u.chk = { x: u.x, z: u.z, t: st.t }; return [mx, mz]; }
+  if (st.t - u.chk.t < 1.5) return [mx, mz];
+  const moved = Math.hypot(u.x - u.chk.x, u.z - u.chk.z); u.chk = { x: u.x, z: u.z, t: st.t };
+  if (moved > 1 || fighting) return [mx, mz];
+  u.unstuck = (u.unstuck || 0) + 1; const l = Math.hypot(mx, mz) || 1, s = u.unstuck % 2 ? 1 : -1, back = .45;
+  const [x, z] = pushOut(st.map, u.x + (-mz / l * s - mx / l * back) * 8, u.z + (mx / l * s - mz / l * back) * 8, .6);
+  u.detour = { x, z, until: st.t + 1.6 };
+  return [u.detour.x - u.x, u.detour.z - u.z];
 }
 // real players fill AI slots: with n humans on side p, that many of side p's AI soldiers stand down (benched AI leave the
 // field without costing a ticket and come back when a player leaves). Returns the number of AI soldiers on duty for p.

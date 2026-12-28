@@ -1,4 +1,5 @@
 import { battlefield } from '../conquest/battlefields.mjs';
+import { incursionName, terrainFor, dayOf } from '../conquest/incursion-core.mjs';
 import { beginOrbitDescent, orbitStorage } from './orbit-return.mjs';
 // Faction War v1 client (lazy, created by gof.mjs; rules in war-core.mjs, authority in server/space-gof.mjs +
 // server/space-war-pvp.js). Kill switch ?war=0 (server SPACE_WAR=0). Adds no draw calls and no programs: everything is
@@ -30,7 +31,9 @@ font:700 10.5px/1.25 system-ui;color:#ffe3c2;background:#140a05b8;border:1px sol
 #bcWarBadge span.hot{color:#ff9a7a}#bcWarBadge[hidden]{display:none}
 body:not(.bc-space) #bcWarBadge,body.bc-bst #bcWarBadge,body.bc-iss #bcWarBadge{display:none}`;
 
-const CONQUEST_OFF = new URLSearchParams(location.search).get('conquest') === '0';   // ?conquest=0 hides the ground-battle prompt
+const CONQUEST_OFF = new URLSearchParams(location.search).get('conquest') === '0';
+// Incursions: ?incursion=0 here or the server's INCURSIONS=0 (war view incursion:false) = the old "Ground assault" prompt + page
+const INCURSION_OFF = new URLSearchParams(location.search).get('incursion') === '0';   // ?conquest=0 hides the ground-battle prompt
 export function createFactionWar({ city, war, system, setFlight, getFlight, say, op, capWon = () => false }) {
   const st = document.createElement('style'); st.textContent = css; document.head.append(st);
   const badge = document.createElement('div'); badge.id = 'bcWarBadge'; badge.hidden = true; badge.setAttribute('data-gm-avoid', ''); badge.setAttribute('aria-live', 'polite');
@@ -98,7 +101,7 @@ export function createFactionWar({ city, war, system, setFlight, getFlight, say,
     if(sv?.outpost&&F&&sv.own===F)return {id:'war-surface:'+sec.id,action:'gof-war-ground',sector:sec.id,
       outpost:true,contested:!!sv.hot,label:`Surface outpost: ${field.name}`,sub:sv.hot?'Trading post, mine, or ground defense':'Trading post and mine'};
     if(!sv?.hot&&!(F&&capWon(sec.id)))return null;   // a flagship win (capital-battle.mjs) unlocks the ground battle for 30 min even when the sector cooled down
-    return { id: 'war-ground:' + sec.id, action: 'gof-war-ground', sector: sec.id, label: (F ? 'Ground assault: ' : 'Practice battle: ') + field.name, sub: (F ? 'Conquest' : 'Practice') + ' · ' + field.terrain };
+    return { id: 'war-ground:' + sec.id, action: 'gof-war-ground', sector: sec.id, label: (F ? 'Ground assault: ' : 'Practice battle: ') + field.name, sub: (F ? 'Conquest' : 'Practice') + ' · ' + field.terrain, ...(incOn() && { label: (F ? 'Incursion: ' : 'Practice incursion: ') + incursionName(sec.id, terrainFor(sec.id, dayOf())), sub: field.name + ' · ' + (F ? 'Faction incursion' : 'Practice') }) };
   }
   function eligibleForDescent(sector, f) {
     const vitals = war?.stats?.().player;
@@ -158,7 +161,9 @@ export function createFactionWar({ city, war, system, setFlight, getFlight, say,
       go({ sector: b.sector, me: b.me, foe: b.foe, token: b.token, defend: b.defend ? 1 : 0, bonus: b.bonus | 0 }, f);
     } finally { descending = false; }
   }
+  function incOn() { return !INCURSION_OFF && view?.incursion !== false; }
   function go(q, flight) {
+    if (!incOn()) q = { ...q, incursion: 0 };
     tell('⬇ Dropping to the surface…');
     const u = new URL('./conquest/', location.href);
     for (const [k, v] of Object.entries(q)) u.searchParams.set(k, String(v));

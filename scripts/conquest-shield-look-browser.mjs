@@ -9,7 +9,7 @@ try {
       const faults = []; page.on('pageerror', e => faults.push(e.message));
       page.on('console', e => { if (/Shader Error|VALIDATE_STATUS/.test(e.text())) faults.push(e.text()); });
       await page.route('**/api/**', r => r.fulfill({ status: 404, json: {} }));
-      await page.goto(base + '/conquest/?conquesttest=1&coop=0&practice=0&tier=low&commander=0&cutscenes=0');
+      await page.goto(base + '/conquest/?incursion=0&conquesttest=1&coop=0&practice=0&tier=low&commander=0&cutscenes=0');
       await page.locator('#cqDeploy').click();
       await page.waitForFunction(() => window.__conquest?.alive && window.__conquest.models().playerVisible && window.__conquest.near());
       await page.evaluate(() => {

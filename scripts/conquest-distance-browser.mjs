@@ -12,7 +12,7 @@ try {
       page.on('pageerror', err => faults.push(err.message));
       page.on('console', msg => { if (/THREE.WebGLProgram: Shader Error/.test(msg.text())) faults.push(msg.text()); });
       await ctx.route('**/api/**', r => r.fulfill({ status:404, json:{} }));
-      await page.goto(base + '/conquest/?conquesttest=1&coop=0&practice=0&commander=0&tier=low&cutscenes=0&stilltroops=' + (still ? 1 : 0));
+      await page.goto(base + '/conquest/?incursion=0&conquesttest=1&coop=0&practice=0&commander=0&tier=low&cutscenes=0&stilltroops=' + (still ? 1 : 0));
       await page.locator('#cqDeploy').click();
       await page.waitForFunction(() => {
         const t = window.__conquest;

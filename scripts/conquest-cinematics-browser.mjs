@@ -9,7 +9,7 @@ import { chromium } from 'playwright';
 const base = process.argv[2] || 'http://127.0.0.1:8080', shots = process.env.SHOTS;
 const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'] });
 const until = (page, fn, arg, ms = 30000) => page.waitForFunction(fn, arg, { timeout: ms });
-const url = q => base + '/conquest/?conquesttest=1&coop=0&practice=0&tier=low&commander=0' + q;
+const url = q => base + '/conquest/?incursion=0&conquesttest=1&coop=0&practice=0&tier=low&commander=0' + q;
 try {
   for (const [width, height, touch] of [[320, 568, true], [1024, 720, false]]) {
     const page = await browser.newPage({ viewport: { width, height }, hasTouch: touch, isMobile: touch });

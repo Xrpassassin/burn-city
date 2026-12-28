@@ -26,6 +26,7 @@ import { enableOrbitReturn } from './orbit-result.mjs';
 import { mountOutpostPanel } from './outpost-panel.mjs';
 import { mountConquestLandmarks } from './landmarks.mjs';
 import { battlefield, battlefieldStyle } from './battlefields.mjs';
+import * as I from './incursion-core.mjs';
 import { createWeaponFx, fxOf } from './weapon-fx.mjs';
 import { actionMotion, blendVisual, poseHeldProp, stepRecharge } from './weapon-motion.mjs';
 import { createPlayerWeaponGrip } from './weapon-grip.mjs';
@@ -57,8 +58,15 @@ const foe = POWER[Q.get('foe')] && Q.get('foe') !== me ? Q.get('foe') : 'vorr';
 let token = /^[a-z0-9]{6,24}$/.test(Q.get('token') || '') ? Q.get('token') : null;
 const peacefulVisit = !token && /^[a-f0-9]{24}$/.test(Q.get('visit')||'') ? Q.get('visit') : null;
 const gearLab = !token && Q.get('loadout') === 'lab' && Q.get('coop') === '0' && Q.get('practice') === '0';
-const battleMode = peacefulVisit ? 'Surface outpost' : gearLab ? 'Loadout Lab' : token ? (Q.get('defend') === '1' ? 'Territory defense' : 'Faction conquest') : 'Ground practice';
-document.title = field.name + ' · ' + battleMode + ' | Far Wake';
+// Incursions (incursion-core.mjs): "<Area> <Terrain> Incursion" names, terrain layout, squad swap, battle rating, crits.
+// ?incursion=0 = the old Ground Conquest; the server's INCURSIONS=0 reaches here as ?incursion=0 from the space prompt and
+// as war.incursion === false (loadMeta turns the rules off). ?terrain=<ridge|dunes|marsh|canyon|crater|flats> forces one.
+let INC = Q.get('incursion') !== '0' && !peacefulVisit && !gearLab && !roverLab;
+const terrain = INC ? I.terrainFor(sector, I.dayOf(), Q.get('terrain')) : null;
+const incName = INC ? I.incursionName(sector, terrain) : null;
+const battleMode = peacefulVisit ? 'Surface outpost' : gearLab ? 'Loadout Lab' : token ? (Q.get('defend') === '1' ? (INC ? 'Incursion defense' : 'Territory defense') : (INC ? 'Faction incursion' : 'Faction conquest')) : (INC ? 'Practice incursion' : 'Ground practice');
+const siteName = () => INC && incName ? incName : field.name;
+document.title = siteName() + ' · ' + battleMode + ' | Far Wake';
 const warBattle = !!token;   // started from a contested sector in space (faction locked); else a practice battle (side picked here)
 let renown = 0, practiceAsked = false;   // server-recorded renown (class unlocks); read from /api/space/gof/war
 const defend = Q.get('defend') === '1', bonus = Math.max(0, Math.min(30, +Q.get('bonus') || 0));
@@ -71,14 +79,16 @@ const lowTier = touch || (navigator.hardwareConcurrency || 4) <= 4 || Q.get('tie
 document.body.classList.toggle('touch', touch);
 document.body.classList.toggle('cq-rover-lab', roverLab);
 
-if (OFF) { $('cqLoading').innerHTML = 'Ground Conquest is switched off. <a href="../" style="color:#ffd79a;margin-left:8px">Return to BURN City</a>'; throw new Error('conquest off'); }
+if (OFF) { $('cqLoading').innerHTML = 'Ground battles are switched off. <a href="../" style="color:#ffd79a;margin-left:8px">Return to BURN City</a>'; throw new Error('conquest off'); }
 
 // ---------- renderer / scene
 const canvas = $('cqView');
 const R = new THREE.WebGLRenderer({ canvas, antialias: !lowTier, powerPreference: 'high-performance' });
 R.setPixelRatio(Math.min(devicePixelRatio || 1, lowTier ? 1 : 1.5)); R.setSize(innerWidth, innerHeight, false);
 R.outputColorSpace = THREE.SRGBColorSpace;
-const S = new THREE.Scene(), surf = K.SURFACE[SECTORS[sector][1]];
+const S = new THREE.Scene(), surf0 = K.SURFACE[SECTORS[sector][1]];
+// terrain tint: the sector's ground shifted a third of the way toward the terrain's colour (marsh greener, dunes sandier)
+const surf = terrain ? { ...surf0, ground: new THREE.Color(surf0.ground).lerp(new THREE.Color(I.TERRAIN[terrain].tint), .35).getHex() } : surf0;
 S.background = new THREE.Color(surf.sky); S.fog = new THREE.Fog(surf.fog, 60, 260);
 const FOV_WIDE = 68, FOV_SHOULDER = 36;
 const C = new THREE.PerspectiveCamera(FOV_WIDE, innerWidth / innerHeight, .1, 600);
@@ -88,7 +98,7 @@ if (SURFACE_ART) { S.add(...surfaceLighting(field.style)); surfaceHorizon(S, fie
 else { S.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a2a20, 1.6)); const sun = new THREE.DirectionalLight(0xfff0dc, 1.8); sun.position.set(60, 120, 40); S.add(sun); }
 addEventListener('resize', () => { R.setSize(innerWidth, innerHeight, false); C.aspect = innerWidth / innerHeight; C.updateProjectionMatrix(); });
 
-const st = K.createBattle({ sector, me, foe, defend, bonus, cap: lowTier ? 12 : 20, humans: 1, aim: Q.get('groundaim') !== '0', halo: HALO_ON });   // ?groundaim=0 = classic AI hit roll
+const st = K.createBattle({ sector, terrain, me, foe, defend, bonus, cap: lowTier ? 12 : 20, humans: 1, aim: Q.get('groundaim') !== '0', halo: HALO_ON });   // ?groundaim=0 = classic AI hit roll
 if (roverLab) st.units.length = 0;
 const map = st.map;
 const CMD = Q.get('commander') === '0' ? null : createCommander(st, { power: { p: me, e: foe } });
@@ -106,7 +116,7 @@ const gy = (x, z) => K.heightAt(map, x, z);
   }
   const m = new THREE.Mesh(g, mat);
   m.name = 'cq_ground'; S.add(m);
-  if (TEST) canvas.dataset.conquestSurface = SURFACE_ART ? field.style : 'flat';
+  if (TEST) { canvas.dataset.conquestSurface = SURFACE_ART ? field.style : 'flat'; canvas.dataset.terrain = terrain || 'classic'; }
 }
 // rocks (1 draw)
 {
@@ -218,7 +228,17 @@ function tracer(a, b, css) { const i = trI++ % TR; trPos.set([a.x, a.y, a.z, b.x
 
 // ---------- player
 const prefs = loadPrefs();
-const P = K.addUnit(st, 'p', prefs.cls, false); P.name = (() => { try { return (localStorage.getItem('bc_name') || 'You').slice(0, 14); } catch { return 'You'; } })();
+const P = K.addUnit(st, 'p', prefs.cls, false);
+let swapsLeft = 0, brScale = null, critMsg = null;
+let incMsg = null;   // transient HUD line text (squad swap); crits use critMsg. Not the kill feed: on an iPhone SE it runs into the capture chip
+function incursionOn() {   // Mount & Blade party: you lead the first friendly squad; War Thunder crits through st.crit
+  if (!INC) return;
+  I.leadSquad(st, P);
+  st.crit = (s, v, dmg) => { const k = I.critHook(s, v, dmg); if (k && v === P) { critMsg = { k, until: performance.now() + 2600 }; } return k; };
+}
+function incursionOff() { INC = false; st.crit = null; st.toughK = st.spreadK = null; brScale = null; swapsLeft = 0; P.lead = false; }
+const applyBR = () => { if (INC) brScale = I.applyRating(st, I.battleRating(renown, P.cls)); };
+incursionOn(); applyBR(); P.name = (() => { try { return (localStorage.getItem('bc_name') || 'You').slice(0, 14); } catch { return 'You'; } })();
 let camYaw = 0, camPitch = -.12, alive = false, deployedOnce = false;
 const playerLook = buildPlayerWalker({ model: getPlayerModel(), lite: lowTier, tint: null });
 playerLook.name = 'cq_selected_player';
@@ -260,8 +280,10 @@ if (cloak) {
 }
 $('cqNameP').textContent = POWER[me].short; $('cqNameE').textContent = POWER[foe].short;
 $('cqNameP').parentElement.style.setProperty('--c', POWER[me].css); $('cqNameE').parentElement.style.setProperty('--c', POWER[foe].css);
+const incEl = $('cqInc');
 const postEls = st.posts.map(p => { const e = document.createElement('span'); e.className = 'post'; e.textContent = p.id; e.title = postName(p.id); e.setAttribute('aria-label',postName(p.id)); $('cqPosts').append(e); return e; });
 function renderHud() {
+  if (incEl) { const now = performance.now(), live = critMsg && critMsg.until > now, msg = !live && incMsg && incMsg.until > now ? incMsg : null; incEl.hidden = !INC; if (INC) { incEl.classList.toggle('crit', !!live); incEl.classList.toggle('swap', !!msg); incEl.textContent = live ? (critMsg.k === 'jam' ? '⚠ Jammed' : '⚠ Leg hit') : msg ? msg.text : `BR${brScale?.label || '1.0'} ♟${I.party(st, P).filter(u => u.alive).length} ⇄${swapsLeft}`; incEl.title = live ? I.critText(critMsg.k) : msg ? msg.title : 'Battle rating · squad alive · squad swaps left'; } }
   $('cqTkP').textContent = st.tickets.p; $('cqTkE').textContent = st.tickets.e;
   st.posts.forEach((p, i) => { const e = postEls[i], k = Math.abs(p.prog); e.style.setProperty('--c', p.prog >= 0 ? SIDE_CSS.p : SIDE_CSS.e); e.style.setProperty('--p', Math.round(k * 100) + '%'); e.style.setProperty('--b', SIDE_CSS[p.own]); });
   const here = alive && st.posts.find(p => (P.x - p.x) ** 2 + (P.z - p.z) ** 2 <= K.RING * K.RING);
@@ -293,8 +315,9 @@ function showFeed(text) { const d = document.createElement('div'); d.textContent
 // small upgrade tree, a big Deploy button. Touch-first; landscape phones get map | preview | loadout columns.
 function openSpawn(msg = '') {
   hud.hidden = true; $('cqSpawn').hidden = false; alive = false; releaseInput();
-  $('cqTitle').textContent = `${field.name}`;
-  $('cqBrief').textContent = field.terrain ? battleMode + ' · ' + field.terrain : battleMode;
+  if (INC && P.cls !== prefs.cls && K.unlocked(prefs.cls, renown)) P.cls = prefs.cls;   // a squad swap may have changed your class
+  $('cqTitle').textContent = siteName();
+  $('cqBrief').textContent = INC ? `${battleMode} · ${field.name} · ${I.TERRAIN[terrain].blurb}${brScale ? ' · BR ' + brScale.label : ''}` : field.terrain ? battleMode + ' · ' + field.terrain : battleMode;
   $('cqSub').textContent = msg || `${POWER[me].name} ${defend ? 'defends' : 'attacks'} against ${POWER[foe].name}. Hold more command posts to bleed their reinforcements.`;
   if (!K.unlocked(P.cls, renown)) P.cls = 'trooper';
   drawClasses(); drawSides();
@@ -398,7 +421,7 @@ function drawSides() {
 }
 async function loadMeta() {
   if (roverLab) return;
-  try { const { warFetch } = await import('../space/gof-net.mjs'); const w = await warFetch(); if (w?.me) { renown = w.me.renown | 0; if (!alive && K.unlocked(prefs.cls, renown)) { P.cls = prefs.cls; carIx = K.CLASS_IDS.indexOf(P.cls); } } } catch {}
+  try { const { warFetch } = await import('../space/gof-net.mjs'); const w = await warFetch(); if (w?.incursion === false && INC) incursionOff(); if (w?.me) { renown = w.me.renown | 0; applyBR(); if (!alive && K.unlocked(prefs.cls, renown)) { P.cls = prefs.cls; carIx = K.CLASS_IDS.indexOf(P.cls); } } } catch {}
   try { const r = await fetch(`/api/space/conquest/rooms?sector=${sector}`, { cache: 'no-store' }); const j = await r.json(); if (j?.ok) roomCounts = j.rooms; } catch {}
   if (!$('cqSpawn').hidden) { drawClasses(); drawSides(); }
 }
@@ -410,7 +433,7 @@ $('cqDeploy').onclick = () => {
     if (CIN.landing(L, Math.atan2(mid.x - L.x, -(mid.z - L.z)), () => { camPos.copy(C.position); doDeploy(); })) return; $('cqSpawn').hidden = false; }
   doDeploy();
 };
-function doDeploy() { if (!K.unlocked(P.cls, renown)) P.cls = 'trooper'; equipLoadout(); if (!K.spawn(st, P, spawnAt)) { openSpawn('That post was lost. Pick another.'); return; } if (gearLab) K.equipSandbox(P); alive = true; deployedOnce = true; camYaw = P.yaw; $('cqSpawn').hidden = true; hud.hidden = false; askPractice(); }
+function doDeploy() { if (!K.unlocked(P.cls, renown)) P.cls = 'trooper'; equipLoadout(); if (INC) { swapsLeft = I.SWAPS; applyBR(); I.leadSquad(st, P); } if (!K.spawn(st, P, spawnAt)) { openSpawn('That post was lost. Pick another.'); return; } if (gearLab) K.equipSandbox(P); alive = true; deployedOnce = true; camYaw = P.yaw; $('cqSpawn').hidden = true; hud.hidden = false; askPractice(); }
 // practice battles get a server token at the first deploy (records renown; nothing else); offline = unrecorded practice
 async function askPractice() {
   if (warBattle || practiceAsked || Q.get('practice') === '0') return; practiceAsked = true;
@@ -541,6 +564,10 @@ const solidAt = (x, y, z) => K.solidAt(map, x, y, z);
 let hmT = 0; function hitMark(kind) { const e = $('cqHitMark'); e.className = 'on' + (kind === 3 ? ' kill' : kind === 2 ? ' head' : kind === 1.5 ? ' sh' : ''); clearTimeout(hmT); hmT = setTimeout(() => { e.className = ''; }, kind === 3 ? 260 : 140); }
 function playerStep(dt) {
   if (!alive) return;
+  if (!P.alive && INC && swapsLeft > 0 && !net.guest && !st.over) {   // Enlisted: take over a living squadmate at once
+    const u = I.swapTarget(st, P);
+    if (u) { const was = u.name; swapsLeft--; I.takeOver(st, P, u); equipLoadout(); camYaw = P.yaw; hitFlash(); incMsg = { text: `⇄ Now ${was}`, title: `You took over ${was} (${K.CLASSES[P.cls].name}) · ${swapsLeft} swap${swapsLeft === 1 ? '' : 's'} left`, until: performance.now() + 3000 }; return; }
+  }
   if (!P.alive) { alive = false; respawnAt = performance.now() + K.RESPAWN_S * 1000; hitFlash(); openSpawn(`You were taken down. ${st.tickets.p} reinforcements left.`); return; }
   const k = input.keys, fx = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0) + input.mx, fz = (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0) - (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) + input.my;
   if (rover?.update(P, fx, -fz, dt)) return;
@@ -907,17 +934,17 @@ async function finish(over) {
   const won = over.win === 'p'; $('cqEnd').hidden = false;
   if (won && CIN && deployedOnce) { showVictor = P.alive; CIN.victory(P.alive ? P : st.posts[1], () => { showVictor = false; }); }   // the end card waits under the scene (CSS)
   $('cqEndTitle').textContent = won ? 'Victory' : 'Defeat';
-  $('cqEndSub').textContent = `${field.name} · ${over.why === 'tickets' ? (won ? 'the enemy ran out of reinforcements' : 'your reinforcements ran out') : over.why === 'posts' ? (won ? 'every post is yours' : 'all posts lost') : over.why === 'left' ? 'you left the field' : 'time ran out'} · tickets ${st.tickets.p} / ${st.tickets.e} · ${P.kills} kills`;
+  $('cqEndSub').textContent = `${siteName()} · ${over.why === 'tickets' ? (won ? 'the enemy ran out of reinforcements' : 'your reinforcements ran out') : over.why === 'posts' ? (won ? 'every post is yours' : 'all posts lost') : over.why === 'left' ? 'you left the field' : 'time ran out'} · tickets ${st.tickets.p} / ${st.tickets.e} · ${P.kills} kills`;
   // medals (BF2-style end screen awards; cosmetic, computed here)
   if (!gearLab && deployedOnce) { const xp = L.xpFor({ kills: P.kills, caps: P.caps, won }); prefs.xp[P.cls] = (prefs.xp[P.cls] | 0) + xp; savePrefs(prefs); $('cqEndSub').textContent += ` · +${xp} ${K.CLASSES[P.cls].name} weapon XP`; }   // weapon XP for the class you ended on (device-local, in-game only)
   const md = K.medals(st, P), mbox = $('cqMedals'); mbox.replaceChildren(...md.map(m => { const e = document.createElement('span'); e.textContent = m; return e; }));
   const w = $('cqEndWar');
-  if (!token) { w.textContent = 'Practice battle (not recorded). Ground assaults from a contested sector in space move the war map.'; enableOrbitReturn(sector); return; }
+  if (!token) { w.textContent = INC ? 'Practice incursion (not recorded). Incursions launched from a contested sector in space move the war map.' : 'Practice battle (not recorded). Ground assaults from a contested sector in space move the war map.'; enableOrbitReturn(sector); return; }
   w.textContent = 'Reporting to fleet command…';
   try {
     const { op, why } = await import('../space/gof-net.mjs');
     const r = await op({ op: 'war-battle-end', token, won, kills: P.kills, caps: P.caps });
-    if (r.ok) { const x = r.result, rn = `+${x.renown} renown (${x.total})`, nu = K.CLASS_IDS.filter(c => !K.unlocked(c, renown) && K.unlocked(c, x.total)).map(c => K.CLASSES[c].name);
+    if (r.ok) { const x = r.result, rn = `+${x.renown} renown (${x.total})${INC ? ' · party ' + (1 + I.party(st, P).length) + ' strong' : ''}`, nu = K.CLASS_IDS.filter(c => !K.unlocked(c, renown) && K.unlocked(c, x.total)).map(c => K.CLASSES[c].name);
       renown = x.total;
       w.textContent = (x.practice ? `Practice · ${rn}` : x.won ? `+${x.xp} war XP · +${x.inf} influence in ${SECTORS[sector][0]}${x.flip ? ' · the sector is now held by ' + POWER[x.flip.to].name : ''} · ${rn}` : `+${x.xp} war XP · ${POWER[foe].name} gained ground in ${SECTORS[sector][0]} · ${rn}`) + (nu.length ? ` · Unlocked: ${nu.join(', ')}` : ''); }
     else w.textContent = why(r.reason);
@@ -949,7 +976,7 @@ $('cqAgain').onclick = () => { const u = new URL(location.href); u.searchParams.
   }
   spawnAt = K.spawnPosts(st, 'p')[0]?.id || null; openSpawn(); requestAnimationFrame(frame); loadMeta();
 })();
-if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, yaw: camYaw, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, cine: () => CIN && { active: CIN.active, kind: CIN.kind, ship: !!CIN.ship, shipVisible: !!CIN.ship?.visible, fov: C.fov, cam: C.position.toArray().map(v => +v.toFixed(1)), shipAt: CIN.ship ? CIN.ship.position.toArray().map(v => +v.toFixed(1)) : null, shipSize: CIN.ship ? new THREE.Box3().setFromObject(CIN.ship).getSize(new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) : null }, skipCine: () => CIN?.skip(), halo: () => HALO && { ...HALO.state(), melee: HALO.melee, nade: HALO.nade, pick: HALO.pick }, vatBroken: () => vatBroken, modelSockets: () => Object.fromEntries(gunSockets), crowdDetail: () => [...infantry.values()].map(a => ({ count: a.mesh.count, still: a.mesh.material.customProgramCacheKey() !== 'vat-shared' })), weaponPose: () => {
+if (TEST) window.__conquest = { st, P, net, stats, incursion: () => ({ on: INC, name: incName, terrain, br: brScale, swaps: swapsLeft, squad: P.squad, lead: !!P.lead, party: I.party(st, P).map(u => ({ name: u.name, alive: u.alive, cls: u.cls })), crit: critMsg, msg: incMsg }), K, aimZoom: () => ({ zoom, auto: prefs.autoFire, yaw: camYaw, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, cine: () => CIN && { active: CIN.active, kind: CIN.kind, ship: !!CIN.ship, shipVisible: !!CIN.ship?.visible, fov: C.fov, cam: C.position.toArray().map(v => +v.toFixed(1)), shipAt: CIN.ship ? CIN.ship.position.toArray().map(v => +v.toFixed(1)) : null, shipSize: CIN.ship ? new THREE.Box3().setFromObject(CIN.ship).getSize(new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) : null }, skipCine: () => CIN?.skip(), halo: () => HALO && { ...HALO.state(), melee: HALO.melee, nade: HALO.nade, pick: HALO.pick }, vatBroken: () => vatBroken, modelSockets: () => Object.fromEntries(gunSockets), crowdDetail: () => [...infantry.values()].map(a => ({ count: a.mesh.count, still: a.mesh.material.customProgramCacheKey() !== 'vat-shared' })), weaponPose: () => {
   const matrix = weaponMatrix(P, P.yaw, lastDraw, new THREE.Matrix4()).toArray();
   return { holding: playerHolding, ...visuals.get(P), ...action, matrix, first: !!viewWeapon?.visible };
 }, models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };

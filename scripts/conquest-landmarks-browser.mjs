@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-const url=(process.argv[2] || 'http://127.0.0.1:8080')+'/conquest/?conquesttest=1&coop=0&practice=0&tier=low';
+const url=(process.argv[2] || 'http://127.0.0.1:8080')+'/conquest/?incursion=0&conquesttest=1&coop=0&practice=0&tier=low';
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined,args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 try {
   for (const [width,height,touch,degraded,sector,name,style,post] of [[390,844,true,false,'ash-field','Stonefire Refinery','refinery','Intake Pipes'],[1024,720,false,false,'cri-shoals','Veil Shoals Array','glass','Border Arch'],[568,320,true,true,'burn-drift','Iron Drift Relay','relay','Cargo Pad']]) {

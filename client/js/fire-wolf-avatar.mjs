@@ -11,7 +11,7 @@ import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from '../vendor/three/examples/jsm/utils/SkeletonUtils.js';
 import { GAIT_CLIPS, LOCOMOTION, gaitWeights, blendedStride, advancePhase } from './player-gait.mjs';
 
-export const WOLF_MODELS = Object.freeze(['fire-wolf', 'firekeeper-wolf']);
+export const WOLF_MODELS = Object.freeze(['fire-wolf', 'firekeeper-wolf', 'king-589']);
 export const isWolfModel = id => WOLF_MODELS.includes(id);
 
 const ASSET_ROOT = new URL('../assets/players/', import.meta.url);
@@ -19,6 +19,7 @@ const WOLF_FILES = Object.freeze({
   'fire-wolf': 'fire-wolf.glb',
   'mini-shini': 'fire-wolf.glb',
   'firekeeper-wolf': 'firekeeper-wolf.glb',
+  'king-589': 'king-589.glb',
 });
 
 const BLEND_TIME = .12, AIR_TIME = .08;
@@ -87,7 +88,7 @@ function aimWebBone(bone, child, webBase) {
 }
 
 export function buildFireWolf(variant = 'fire-wolf', { lite = false } = {}) {
-  const keeper = variant === 'firekeeper-wolf';
+  const keeper = variant === 'firekeeper-wolf' || variant === 'king-589';
   const file = WOLF_FILES[variant] || WOLF_FILES['fire-wolf'];
   const geos = [], mats = [], ownedMats = [];
 
@@ -215,7 +216,7 @@ export function buildFireWolf(variant = 'fire-wolf', { lite = false } = {}) {
     const p = root.userData.wolfParts;
     if (!asset || !p || p.disposed) return;
     const inst = asset.skinned ? cloneSkinned(asset.scene) : asset.scene.clone(true);
-    inst.name = variant === 'firekeeper-wolf' ? 'firekeeper-wolf-mesh' : 'fire-wolf-mesh';
+    inst.name = variant === 'king-589' ? 'king-589-mesh' : (variant === 'firekeeper-wolf' ? 'firekeeper-wolf-mesh' : 'fire-wolf-mesh');
     // Rigged GLBs are authored at Burn City's 1.80 m rig height; buildFireWolf builds a 2.0 m visual
     // so mountFireWolf's (height / 2) matches default-player-avatar's (height / 1.8) identically.
     inst.scale.setScalar(2 / 1.8);

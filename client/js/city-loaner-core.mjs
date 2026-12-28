@@ -122,3 +122,33 @@ export function chooseRecallBay(car, player, bays, hit, exitClear) {
  }
  return null;
 }
+
+// Chase camera (GTA-style): it pulls back as the car speeds up, and when a building would sit
+// between the car and the camera it slides in only as far as needed (no jump to a fixed close
+// spot) and rises a little to look over the roof line. Pure, node-tested; `?chasecam=classic`
+// keeps the old fixed 6.5 m / 2 m switch in city-loaners.mjs.
+export const CHASE_CAM=Object.freeze({near:6.5,far:9,fullSpeed:28,min:2,height:3.4,blockedHeight:5.1,inRate:20,outRate:3});
+export function chaseCamBack(speed){
+ const k=Math.min(1,Math.abs(Number(speed)||0)/CHASE_CAM.fullSpeed);
+ return CHASE_CAM.near+(CHASE_CAM.far-CHASE_CAM.near)*k*k*(3-2*k);
+}
+// clearAt(d) -> true when the camera spot d metres behind the car is free. At most 4 probes.
+export function fitChaseCam(want,clearAt){
+ if(clearAt(want))return want;
+ let lo=CHASE_CAM.min,hi=want;
+ for(let i=0;i<3;i++){const mid=(lo+hi)/2;if(clearAt(mid))lo=mid;else hi=mid;}
+ return lo;
+}
+// Ease the camera distance: pull in fast (never through a wall), ease back out slowly (no pop).
+export function easeChaseCam(cur,target,dt){
+ if(!Number.isFinite(cur))return target;
+ const rate=target<cur?CHASE_CAM.inRate:CHASE_CAM.outRate;
+ return cur+(target-cur)*(1-Math.exp(-rate*Math.max(0,dt)));
+}
+// The camera trails its target a little at speed, so probe from where it actually is (up to 3 m
+// past the wanted spot) and clamp it there: the lag must never carry it into a wall either.
+export function chaseCamReach(want,along){return Math.min(want+3,Math.max(want,Number(along)||0));}
+export function chaseCamHeight(dist,want){
+ const span=Math.max(1e-3,want-CHASE_CAM.min),t=Math.max(0,Math.min(1,(want-dist)/span));
+ return CHASE_CAM.height+(CHASE_CAM.blockedHeight-CHASE_CAM.height)*t;
+}

@@ -93,6 +93,26 @@ process.env.SPACE_WAR = '0';
 r = await hop('gCqMember01', { op: 'war-battle-start', sector: 'burn-drift', practice: true }); assert.equal(r.body.reason, 'closed');
 delete process.env.SPACE_WAR;
 
+// ---- space Conquest (client/space/space-conquest.mjs): practice + space:true, own daily count, own kill switch, renown only
+{
+  const SG = 'gCqSpace0001';
+  r = await hop(SG, { op: 'war-battle-start', sector: 'burn-drift', practice: true, space: true, me: 'league', foe: 'corsairs' });
+  assert.ok(r.body.ok && r.body.battle.space === true && r.body.battle.practice === true, JSON.stringify(r.body).slice(0, 200));
+  const tk = r.body.battle.token;
+  r = await hop(SG, { op: 'war-battle-end', token: tk, won: true, kills: 999, caps: 999 }, 120_000);
+  assert.ok(r.body.ok && r.body.result.space === true && r.body.result.practice === true);
+  assert.ok(r.body.result.kills <= 120 / 5 && r.body.result.caps <= 120 / 20 + 1, 'kills/caps clamped by battle time');
+  assert.ok(r.body.result.renown > 0 && r.body.result.renown <= WR.RENOWN.perBattle); assert.equal(r.body.result.xp, undefined, 'no war XP'); assert.equal(r.body.result.flip, undefined, 'no territory');
+  let v = await view(SG); assert.equal(v.me.today.space, 1); assert.equal(v.me.today.practice, 0, 'ground practice count untouched');
+  for (let i = 1; i < WR.WAR.spaceDay; i++) { const s0 = await hop(SG, { op: 'war-battle-start', sector: 'burn-drift', practice: true, space: true }); assert.ok(s0.body.ok); await hop(SG, { op: 'war-battle-end', token: s0.body.battle.token, won: false }, 70_000); }
+  r = await hop(SG, { op: 'war-battle-start', sector: 'burn-drift', practice: true, space: true }); assert.equal(r.body.reason, 'daily_cap', 'space battles have their own daily cap');
+  r = await hop(SG, { op: 'war-battle-start', sector: 'burn-drift', practice: true }); assert.ok(r.body.ok, 'ground practice still open after the space cap');
+  process.env.SPACE_CONQUEST_SPACE = '0'; r = await hop('gCqSpace0002', { op: 'war-battle-start', sector: 'burn-drift', practice: true, space: true }); assert.equal(r.body.reason, 'closed');
+  r = await hop('gCqSpace0002', { op: 'war-battle-start', sector: 'burn-drift', practice: true }); assert.ok(r.body.ok, 'SPACE_CONQUEST_SPACE=0 leaves ground practice alone'); delete process.env.SPACE_CONQUEST_SPACE;
+  process.env.SPACE_CONQUEST = '0'; r = await hop('gCqSpace0003', { op: 'war-battle-start', sector: 'burn-drift', practice: true, space: true }); assert.equal(r.body.reason, 'closed'); delete process.env.SPACE_CONQUEST;
+  assert.equal(WR.cleanPlayer({ sc: 5, bt: { id: 'abc', s: 'burn-drift', p: 1, sp: 1, at: 1 } }).bt.sp, 1); assert.equal(WR.cleanPlayer({ bt: { id: 'abc', s: 'burn-drift', sp: 1, at: 1 } }).bt.sp, undefined, 'sp only on practice tokens');
+}
+
 // ---- co-op relay (presence socket): only inside a gc: zone, ≤ 6 frames/s, size capped, untouched payload
 let rt = 1000;
 const relay = Pvp.create({ runtime: () => null, now: () => rt });

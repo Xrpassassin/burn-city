@@ -146,9 +146,12 @@ body.bc-sw-fight .bcMmoTag.pl{opacity:1}`; document.head.append(css);
   // ---- real-player tags in flight (space-player-tags-core.mjs): teal diamond + name + holder flair + distance, fading
   // and collapsing to the diamond with range, decluttered against each other and the notify-lane centre keep-out
   const tagInfo = []; let obs = [], obsAt = 0;
+  const TAG_AVOID = '#bcSpRoam .sr-m:not(.off), #bcSpPrompt, #bcCLog .cl-tick.on, #bcCLog .cl-tab, #bcSw .vit, #bcSw .wpn, #bcSw .tac, .pilot-power, #bcSpaceHud .bot > button, #bcSpaceHud .top, #bcSpaceHud .pilot-select';
   // nav markers (space-roam .sr-m labels) as obstacles, re-read 4x a second (they move with the camera, cheap to measure)
   function navObstacles() { const t = performance.now(); if (t - obsAt < 250) return obs; obsAt = t;
-    obs = [...document.querySelectorAll('#bcSpRoam .sr-m:not(.off)')].map(e => e.getBoundingClientRect()).filter(r => r.width > 2).map(r => ({ x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height })); return obs; }
+    // + the flight action chip, the combat-log ticker/tab and the status card (Dec 27 2026: the Raid prompt and the log
+    // ticker sat on top of player name tags on an iPhone SE): a tag under one of them flips below its ship or drops to the pin
+    obs = [...document.querySelectorAll(TAG_AVOID)].filter(e => !e.hidden && !e.closest('[hidden]') && getComputedStyle(e).visibility !== 'hidden').map(e => [e.getBoundingClientRect(), !e.matches('.sr-m')]).filter(([r]) => r.width > 2).map(([r, hard]) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, hard })); return obs; }
   function playerTags(list, camL) {
     const items = [], vw = innerWidth, vh = innerHeight;
     for (const q of list.slice(0, 12)) {

@@ -294,6 +294,23 @@ export function enemyIntent(e, b) {
   return { target: best, point: { x: best.x + (best.dir?.x || 0) * 60, y: best.y + (best.dir?.y || 0) * 60, z: best.z + (best.dir?.z || 0) * 60 } };
 }
 
+// Goal ships (Dec 27 2026, space Conquest: client/space/space-conquest.mjs): AI on either side that fights FOR a control
+// beacon instead of following the player (allies) or hunting from a patrol home (enemies). s.goal = {x,y,z}: engage the
+// nearest hostile within GOAL_AGGRO of the ship or of its beacon, otherwise circle the beacon (inside its capture ring).
+export const GOAL_AGGRO = 900, GOAL_ORBIT = 170;
+export function goalIntent(s, b) {
+  const g = s.goal || s.home || s;   // militia without an order hold where they dropped in (never the player's formation)
+  let best = null, bd = GOAL_AGGRO;
+  for (const o of b.ships) {
+    if (o.hull <= 0 || o.team === s.team || o.remotePatrol || o.peerFoe || (o.team !== 'ally' && o.team !== 'enemy')) continue;
+    const d = Math.min(dist(o, s), dist(o, g) + 150) * (o.kind === 'player' ? .85 : 1);
+    if (d < bd) { bd = d; best = o; }
+  }
+  if (best) return { target: best, point: best };
+  const a = b.time * .22 + (s.uid % 7) * .9, r = GOAL_ORBIT + (s.uid % 3) * 40;
+  return { target: null, point: { x: g.x + Math.cos(a) * r, y: g.y + 25 * Math.sin(a * 1.7), z: g.z + Math.sin(a) * r } };
+}
+
 // ---------- damage ----------
 export function applyDamage(s, dmg) {
   const n = Math.max(0, dmg), soak = Math.min(s.shield, n);
@@ -426,15 +443,20 @@ export function addTurret(b, o) {
     speed: 0, turn: TURRET.turn, range: TURRET.range, rate: TURRET.rate, skill: TURRET.skill, credits: TURRET.credits, xp: TURRET.xp, radius: 14, dir: { x: 0, y: 1, z: 0 }, ...o });
 }
 // Explicit ship list (race fleets, convoys): same stats path as patrols. Returns the ships spawned.
-export function spawnTypes(b, types, near, level = 1, seed = 1) {
-  const r = rng(seed * 7 + 3), out = [];
+// opt (space Conquest, Dec 27 2026): team 'ally' = militia (kind 'ally', own cap MAX_ALLY_AI, never paid for or credited);
+// scale = stat multiplier for battle-rating matchmaking (default 1: every other caller keeps the unscaled ship).
+export const MAX_ALLY_AI = 6;
+export function spawnTypes(b, types, near, level = 1, seed = 1, opt = {}) {
+  const r = rng(seed * 7 + 3), out = [], ally = opt.team === 'ally';
   for (const id of types) {
     const e = ENEMIES[id]; if (!e) continue;
-    if (b.ships.filter(s => s.team === 'enemy' && !s.turret).length >= MAX_ENEMIES) break;
+    if (!ally && b.ships.filter(s => s.team === 'enemy' && !s.turret).length >= MAX_ENEMIES) break;
+    if (ally && b.ships.filter(s => s.kind === 'ally' && s.hull > 0).length >= MAX_ALLY_AI) break;
     const a = r() * Math.PI * 2, R = 260 + r() * 240, at = { x: near.x + Math.cos(a) * R, y: near.y + (r() - .5) * 120, z: near.z + Math.sin(a) * R };
-    out.push(ship(b, { kind: 'enemy', team: 'enemy', type: id, faction: e.faction, cls: e.cls, x: at.x, y: at.y, z: at.z, home: { x: near.x, y: near.y, z: near.z },
-      maxHull: e.hull, maxShield: e.shield, dps: e.dps * 1.15, speed: e.speed, turn: 1.25 * CLASSES[e.cls].turn, range: CLASSES[e.cls].range * .8, rate: Math.max(2, CLASSES[e.cls].rate - 2),
-      credits: e.credits, xp: e.xp, dir: norm({ x: (b.player?.x ?? near.x) - at.x, y: 0, z: (b.player?.z ?? near.z) - at.z }) }));
+    const lv = Math.max(.5, Math.min(3, +opt.scale || 1));
+    out.push(ship(b, { kind: ally ? 'ally' : 'enemy', team: ally ? 'ally' : 'enemy', type: id, faction: e.faction, cls: e.cls, x: at.x, y: at.y, z: at.z, home: { x: near.x, y: near.y, z: near.z },
+      maxHull: Math.round(e.hull * lv), maxShield: Math.round(e.shield * lv), dps: e.dps * 1.15 * lv, speed: e.speed, turn: 1.25 * CLASSES[e.cls].turn, range: CLASSES[e.cls].range * .8, rate: Math.max(2, CLASSES[e.cls].rate - 2),
+      credits: ally ? 0 : Math.round(e.credits * lv), xp: ally ? 0 : Math.round(e.xp * lv), dir: norm({ x: (b.player?.x ?? near.x) - at.x, y: 0, z: (b.player?.z ?? near.z) - at.z }) }));
   }
   return out;
 }
@@ -502,7 +524,7 @@ function beam(b, p, input, lockedTarget) {
   const T = WEAPON_TYPES.beam, dt = b.dt || 0;
   p.heat = p.heat || 0;
   if (p.overheat && p.heat <= T.resume) p.overheat = false;
-  const on = !!input.fire && !p.overheat && p.hull > 0;
+  const on = !!input.fire && !p.overheat && p.hull > 0 && !(p.jam > 0);
   if (!on) { p.heat = Math.max(0, p.heat - T.cool * dt); p.beamOn = false; return; }
   p.heat = Math.min(1, p.heat + dt / T.heatS); if (p.heat >= 1) { p.overheat = true; b.events.push({ type: 'overheat', by: p.uid }); }
   p.beamOn = true;
@@ -569,7 +591,7 @@ export function firePilot(b, p, input, lockedTarget = b.playerTarget) {
     if (p === b.player) b.assist = assist;
     const wt = p.wtype && WEAPON_TYPES[p.wtype] && WEAPONS.on ? p.wtype : 'bolt';
     if (wt === 'beam') beam(b, p, input, lockedTarget && dot(p.dir, norm({ x: lockedTarget.x - p.x, y: lockedTarget.y - p.y, z: lockedTarget.z - p.z })) > .8 ? lockedTarget : null);
-    else if (input.fire && p.cool <= 0) {
+    else if (input.fire && p.cool <= 0 && !(p.jam > 0)) {
       const t = assist || (lockedTarget && dot(p.dir, norm({ x: lockedTarget.x - p.x, y: lockedTarget.y - p.y, z: lockedTarget.z - p.z })) > .8 ? lockedTarget : null);
       const over = p.over > 0 ? 2 : 1, T = WEAPON_TYPES[wt];
       fire(b, p, t, { dmg: p.dps / p.rate * (over > 1 ? 1.15 : 1) * (input.dmgScale || 1) * (T.directK || 1), kind: wt }); p.cool = 1 / (p.rate * over);
@@ -607,8 +629,9 @@ export function stepBattle(b, dt, input = {}) {
     if (s.shell) { s.cool -= dt; continue; }   // server wing shells (space-patrol.js): pose from presence, fired by the server, no AI
     s.cool -= dt; s.specialCd = Math.max(0, s.specialCd - dt); s.lastHit += dt; s.evade = Math.max(0, s.evade - dt); s.over = Math.max(0, (s.over || 0) - dt);
     if (s.lastHit > SHIELD_REGEN_DELAY && !(s.corrode > 0)) s.shield = Math.min(s.maxShield, s.shield + s.maxShield * SHIELD_REGEN * dt);
+    if (s.jam > 0) s.jam = Math.max(0, s.jam - dt);   // weapons jammed by a component crit (space Conquest)
     if (s.kind === 'player') continue;
-    const intent = s.team === 'ally' ? wingIntent(s, b.tactic, b) : enemyIntent(s, b);
+    const intent = s.goal || s.kind === 'ally' ? goalIntent(s, b) : s.team === 'ally' ? wingIntent(s, b.tactic, b) : enemyIntent(s, b);
     s.target = intent.target;
     if (s.turret) {   // capital-ship turret (capital-battle.mjs): fixed on the hull, swivels toward its target, never moves
       s.vel = { x: 0, y: 0, z: 0 };
@@ -690,6 +713,7 @@ function kill(b, s, by) {
     b.rewards.credits += s.credits; b.rewards.xp += s.xp;
     b.events.push({ type: 'kill', ship: s, by, credits: s.credits, xp: s.xp, at: { x: s.x, y: s.y, z: s.z } });
   } else if (s.kind === 'wing') b.events.push({ type: 'wingDown', ship: s, at: { x: s.x, y: s.y, z: s.z } });
+  else if (s.kind === 'ally') b.events.push({ type: 'allyDown', ship: s, by, at: { x: s.x, y: s.y, z: s.z } });   // Conquest militia (never the player)
   else b.events.push({ type: 'playerDown', at: { x: s.x, y: s.y, z: s.z } });
 }
 export const enemiesLeft = b => b.ships.filter(s => s.team === 'enemy' && s.hull > 0).length;

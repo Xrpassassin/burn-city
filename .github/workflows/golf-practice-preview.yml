@@ -6,6 +6,14 @@ on:
       - 'client/js/experience-registry*'
       - 'client/js/movement-games-menu.js'
       - 'client/js/app.js'
+      - 'client/js/penthouse*'
+      - 'client/js/tower-interior.js'
+      - 'client/sw.js'
+      - 'server/penthouse*'
+      - 'server/auth-sessions.js'
+      - 'server/nft.js'
+      - 'scripts/city-preview-server.cjs'
+      - 'scripts/city-officer-mart-visit-local-only.cjs'
       - 'scripts/golf-*'
       - '.github/workflows/golf-practice-preview.yml'
   workflow_dispatch:
@@ -159,4 +167,46 @@ jobs:
           path: |
             /tmp/golf-cypress-grove-shots
             /tmp/golf-cypress-grove.log
+          if-no-files-found: ignore
+
+  golf-firekeepers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm ci --ignore-scripts
+      - run: node --test client/js/penthouse-golf.test.mjs server/penthouse.test.mjs client/golf/*.test.mjs
+      - run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Local protected tower, three six-hole rounds and rollback
+        env:
+          GOLF_SHOTS: /tmp/firekeepers-golf
+          DRY_RUN: 'true'
+          PORT: '8382'
+          BURN_JOB_IN_SERVER: 'false'
+          XRPL_WSS: ws://127.0.0.1:1
+          ECO_NO_WS: '1'
+          MARKET_HOLOGRAM: '0'
+          CITY_INFAMOUS: '1'
+          CITY_INFAMOUS_STREETS: '1'
+          CITY_INFAMOUS_PULSE: '1'
+          BURN_UNIVERSE_PILOT: '1'
+        run: |
+          mkdir -p "$GOLF_SHOTS"
+          export DATA_DIR=$(mktemp -d)
+          guard=./scripts/city-officer-mart-visit-local-only.cjs
+          node --require "$guard" scripts/city-preview-server.cjs >/tmp/firekeepers-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8382/health >/dev/null
+          node --require "$guard" scripts/golf-vip-browser.mjs
+          kill -0 "$pid"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: firekeepers-golf
+          path: /tmp/firekeepers-golf/*.png
           if-no-files-found: ignore

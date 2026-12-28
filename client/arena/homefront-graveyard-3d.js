@@ -39,6 +39,7 @@ import { nextInteriorEvent } from './homefront-interior-event-feed.mjs';
 import { requiresHomefrontSceneRebuild, mergeHomefrontInputSnapshot, playerPositionUpdates, homefrontInputProximity } from './homefront-input-snapshot.mjs';
 import { createTracerPool } from './homefront-tracers.mjs';
 import { buildPlayerWalker, buildWalker, poseWalker } from '../js/walker.js';
+import { buildFolkNpc } from '../js/folk-npc.mjs';   // rescue survivor + escorts on the realistic folk body (?npcs=classic = primitive walker)
 import * as WP from '../js/walker-phase.mjs';   // explorers' primitive-rig phase from distance (?gait=classic: wall time)
 import { getPlayerModel } from '../js/player-model-choice.mjs';
 import { lookModel, nftLookFor } from '../js/player-look.mjs';
@@ -814,7 +815,8 @@ function boot(host) {
       // The authored rescue POI actually contains a frightened survivor,
       // using the same cached walker assets as playable characters.
       if (rescueReady) {
-        const npc = buildWalker({suit:0x766551,accent:0xdca66c,skin:1,lite:true});
+        // folk body: a ~1.7 m adult once the walker scale is applied (height is in walker units)
+        const npc = buildFolkNpc({suit:0x766551,accent:0xdca66c,skin:1,lite:true,armor:'ragged_robe',sex:p.id&&String(p.id).length%2?'f':'m',height:1.7/(EXPLORER_SCALE*0.88)});
         applyHomefrontFieldLook(THREE,npc,{lite:true});
         npc.scale.setScalar(EXPLORER_SCALE*0.88);
         npc.position.set(SURVIVOR_OFFSET.x,0,SURVIVOR_OFFSET.z);
@@ -1404,10 +1406,11 @@ function boot(host) {
       npc.userData.isLocalPlayer=false;
       explorerPositions.set(key,{x:escort.x,y:targetY,z:escort.z});
       const legendary=escort.rarity==='legendary';
-      const walker=buildWalker({
+      const walker=buildFolkNpc({
         suit:legendary?0xa47f39:0x685386,
         accent:legendary?0xffcf67:0xcda4f3,
-        skin:1,lite:true
+        skin:1,lite:true,armor:legendary?'wardens_mail':'leather_cuirass',
+        sex:String(escort.id).length%2?'f':'m',height:1.74/EXPLORER_SCALE
       });
       applyHomefrontFieldLook(THREE,walker,{lite:true});
       walker.scale.setScalar(EXPLORER_SCALE);
@@ -2716,6 +2719,7 @@ function boot(host) {
           npc.rotation.y+=Math.atan2(Math.sin(facing-npc.rotation.y),Math.cos(facing-npc.rotation.y))*Math.min(1,dt*2.2);
         }else npc.rotation.y=-Math.PI/4+Math.sin(now*0.00025+worldX)*0.25;
         npc.position.y=Math.sin(now*0.002+worldX)*0.025;
+        npc.userData.defaultAvatar?.update(dt,'idle',0);   // folk body breathes through its Idle clip
       }
       if(now-lastSurvivorCheckAt>=600){
         lastSurvivorCheckAt=now;

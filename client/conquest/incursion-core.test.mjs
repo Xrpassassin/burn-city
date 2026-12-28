@@ -21,7 +21,7 @@ assert.ok(secs.length >= 7); for (const s of secs) assert.ok(I.AREAS[s], 'area f
 // ---- terrain: deterministic, posts stay clear, terrain changes the map, classic map unchanged without a terrain
 const RING = K.RING;
 for (const t of I.TERRAIN_IDS) for (const s of secs) {
-  const a = K.makeMap(s, t), b = K.makeMap(s, t);
+  const a = K.makeMap(s, t, { dress: false }), b = K.makeMap(s, t, { dress: false });   // plain terrain layout (dressing: incursion-maps.test.mjs)
   assert.deepEqual(a, b, 'deterministic ' + s + t);
   assert.equal(a.terrain, t); assert.equal(a.hk, I.TERRAIN[t].hk);
   for (const p of a.posts) for (const o of a.rocks) assert.ok(Math.hypot(p.x - o.x, p.z - o.z) >= RING + o.r, `post ${p.id} clear on ${s}/${t}`);
@@ -29,7 +29,7 @@ for (const t of I.TERRAIN_IDS) for (const s of secs) {
 }
 const classic = K.makeMap('ash-field'); assert.equal(classic.terrain, undefined); assert.equal(classic.hk, undefined);
 assert.equal(classic.rocks.length, 22, 'classic map keeps 22 rocks');
-assert.ok(K.makeMap('ash-field', 'canyon').rocks.length > K.makeMap('ash-field', 'flats').rocks.length, 'canyon has walls');
+assert.ok(K.makeMap('ash-field', 'canyon', { dress: false }).rocks.length > K.makeMap('ash-field', 'flats', { dress: false }).rocks.length, 'canyon has walls');
 const hR = Math.abs(K.heightAt(K.makeMap('ash-field', 'ridge'), 30, 10)), hM = Math.abs(K.heightAt(K.makeMap('ash-field', 'marsh'), 30, 10));
 assert.ok(hR > hM, 'ridge is hillier than marsh');
 assert.equal(K.heightAt(classic, 30, 10), K.heightAt({ sector: 'ash-field', posts: [], rocks: [] }, 30, 10), 'classic heights unchanged');

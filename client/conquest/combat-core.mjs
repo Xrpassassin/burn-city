@@ -2,7 +2,7 @@
 // health, grenades, melee, weapon pickups from fallen enemies, enemy squads with leaders (grunts scatter when the leader
 // dies), AI that dodges, seeks cover and flanks"; also AI that looks for enemies with perception). Pure, no DOM / three.
 // Hooked from conquest-core (hurt, spawn, step, think). st.halo === false (?halo=0) turns all of it off.
-import { CLASSES, hurt, los, heightAt, pushOut, solidAt, FIELD } from './conquest-core.mjs';
+import { CLASSES, hurt, los, heightAt, pushOut, solidAt, FIELD, nearOn } from './conquest-core.mjs';
 
 // ---- shields: absorb damage first, recharge after SHIELD_DELAY s without damage
 export const SHIELD = Object.freeze({ trooper: 50, heavy: 60, sniper: 35, engineer: 50, officer: 55, elite: 90 });
@@ -65,7 +65,7 @@ export function tickNades(st, dt, apply = true) {
   for (let i = L.length - 1; i >= 0; i--) {
     const n = L[i]; n.vy -= NADE_G * dt; n.x += n.vx * dt; n.y += n.vy * dt; n.z += n.vz * dt;
     const g = heightAt(st.map, n.x, n.z); if (n.y < g + .1) { n.y = g + .1; n.vy = Math.abs(n.vy) * .25; n.vx *= .35; n.vz *= .35; }
-    for (const o of st.map.rocks) { const dx = n.x - o.x, dz = n.z - o.z, d = Math.hypot(dx, dz); if (d < o.r * .9 && n.y < heightAt(st.map, o.x, o.z) + (o.h || 3) * .85) { const k = (o.r * .9) / (d || 1); n.x = o.x + dx * k; n.z = o.z + dz * k; n.vx *= -.4; n.vz *= -.4; } }
+    for (const o of st.map.rocks) { const c = nearOn(o, n.x, n.z), cx = c.x, cz = c.z, dx = n.x - cx, dz = n.z - cz, d = Math.hypot(dx, dz); if (d < o.r * .9 && n.y < heightAt(st.map, cx, cz) + (o.h || 3) * .85) { const k = (o.r * .9) / (d || 1); n.x = cx + dx * k; n.z = cz + dz * k; n.vx *= -.4; n.vz *= -.4; } }
     [n.x, n.z] = pushOut(st.map, n.x, n.z, 0);
     if ((n.fuse -= dt) > 0) continue;
     L.splice(i, 1);
@@ -133,8 +133,9 @@ export function onDeath(st, v) {
 export function coverPoint(st, u, threat, maxD = 26) {
   let best = null, bd = maxD;
   for (const o of st.map.rocks) {
-    const d = Math.hypot(o.x - u.x, o.z - u.z); if (d > bd || o.r < 1.2) continue;
-    const ax = o.x - threat.x, az = o.z - threat.z, al = Math.hypot(ax, az) || 1, px = o.x + ax / al * (o.r + .9), pz = o.z + az / al * (o.r + .9);
+    const c = nearOn(o, u.x, u.z), ox = c.x, oz = c.z;   // capsules (dressed walls/sandbags): the nearest point of the wall
+    const d = Math.hypot(ox - u.x, oz - u.z); if (d > bd || (o.r < 1.2 && !o.cover)) continue;
+    const ax = ox - threat.x, az = oz - threat.z, al = Math.hypot(ax, az) || 1, px = ox + ax / al * (o.r + .9), pz = oz + az / al * (o.r + .9);
     if (Math.abs(px) > FIELD || Math.abs(pz) > FIELD) continue;
     bd = d; best = { x: px, z: pz, rock: o };
   }

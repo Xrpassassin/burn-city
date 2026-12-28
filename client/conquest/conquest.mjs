@@ -28,6 +28,8 @@ import { mountConquestLandmarks } from './landmarks.mjs';
 import { battlefield, battlefieldStyle } from './battlefields.mjs';
 import * as I from './incursion-core.mjs';
 import { createWeaponFx, fxOf } from './weapon-fx.mjs';
+import { buildMapDress, dressFog, gridSampler } from './map-dress.mjs';
+import { DRESS } from './incursion-maps.mjs';
 import { actionMotion, blendVisual, poseHeldProp, stepRecharge } from './weapon-motion.mjs';
 import { createPlayerWeaponGrip } from './weapon-grip.mjs';
 import * as H from './combat-core.mjs';
@@ -89,23 +91,27 @@ R.outputColorSpace = THREE.SRGBColorSpace;
 const S = new THREE.Scene(), surf0 = K.SURFACE[SECTORS[sector][1]];
 // terrain tint: the sector's ground shifted a third of the way toward the terrain's colour (marsh greener, dunes sandier)
 const surf = terrain ? { ...surf0, ground: new THREE.Color(surf0.ground).lerp(new THREE.Color(I.TERRAIN[terrain].tint), .35).getHex() } : surf0;
-S.background = new THREE.Color(surf.sky); S.fog = new THREE.Fog(surf.fog, 60, 260);
+// Incursion map dressing (incursion-maps.mjs layout + map-dress.mjs art): landmarks, lanes, ruins, trenches, wire, craters,
+// battle smoke and per-terrain haze. ?mapdress=0 = the plain terrain layouts from #1169 (no props, no craters, old fog).
+const MAPDRESS = Q.get('mapdress') !== '0';
+const DH = terrain && MAPDRESS ? dressFog(surf.fog, DRESS[terrain]?.haze) : null, fogHex = DH?.color ?? surf.fog;
+S.background = new THREE.Color(surf.sky); S.fog = new THREE.Fog(fogHex, DH?.near ?? 60, DH?.far ?? 260);
 const FOV_WIDE = 68, FOV_SHOULDER = 36;
 const C = new THREE.PerspectiveCamera(FOV_WIDE, innerWidth / innerHeight, .1, 600);
 // surface art (surface-art.mjs): per-look sun/fill, painted sky dome + far ridges, grained terrain. Kill switch ?surfaceart=0 = the flat look from before.
 const SURFACE_ART = Q.get('surfaceart') !== '0';
-if (SURFACE_ART) { S.add(...surfaceLighting(field.style)); surfaceHorizon(S, field.style, surf.sky, surf.fog); }
+if (SURFACE_ART) { S.add(...surfaceLighting(field.style)); surfaceHorizon(S, field.style, surf.sky, fogHex); }
 else { S.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a2a20, 1.6)); const sun = new THREE.DirectionalLight(0xfff0dc, 1.8); sun.position.set(60, 120, 40); S.add(sun); }
 addEventListener('resize', () => { R.setSize(innerWidth, innerHeight, false); C.aspect = innerWidth / innerHeight; C.updateProjectionMatrix(); });
 
-const st = K.createBattle({ sector, terrain, me, foe, defend, bonus, cap: lowTier ? 12 : 20, humans: 1, aim: Q.get('groundaim') !== '0', halo: HALO_ON });   // ?groundaim=0 = classic AI hit roll
+const st = K.createBattle({ sector, terrain, me, foe, defend, bonus, cap: lowTier ? 12 : 20, humans: 1, aim: Q.get('groundaim') !== '0', halo: HALO_ON, dress: MAPDRESS });   // ?groundaim=0 = classic AI hit roll
 if (roverLab) st.units.length = 0;
 const map = st.map;
 const CMD = Q.get('commander') === '0' ? null : createCommander(st, { power: { p: me, e: foe } });
 // Same height field and single mesh, with mipmapped terrain grain and blended work pads.
-const gy = (x, z) => K.heightAt(map, x, z);
+const gy = (x, z) => K.heightAt(map, x, z), GROUND_SEGS = map.dress ? 104 : 72;   // dressed maps: a finer grid so shell craters read
 {
-  const g = new THREE.PlaneGeometry(K.FIELD * 2.6, K.FIELD * 2.6, 72, 72); g.rotateX(-Math.PI / 2);
+  const g = new THREE.PlaneGeometry(K.FIELD * 2.6, K.FIELD * 2.6, GROUND_SEGS, GROUND_SEGS); g.rotateX(-Math.PI / 2);
   let mat;
   if (SURFACE_ART) mat = dressTerrain(g, field.style, surf.ground, style.groundAccent, st.posts, gy);
   else {   // flat vertex-coloured height field (1 draw)
@@ -120,12 +126,16 @@ const gy = (x, z) => K.heightAt(map, x, z);
 }
 // rocks (1 draw)
 {
-  const im = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .95, flatShading: true }), map.rocks.length);
+  const rocks = map.rocks.filter(o => !o.kind || o.rock);   // dressed maps: walls/sandbags/wrecks are drawn by map-dress.mjs
+  const im = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .95, flatShading: true }), rocks.length);
   const M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
-  map.rocks.forEach((o, i) => { e.set(i, i * 2.1, 0); q.setFromEuler(e); M.compose(new THREE.Vector3(o.x, gy(o.x, o.z) + o.h * .35, o.z), q, new THREE.Vector3(o.r * 1.05, o.h, o.r)); im.setMatrixAt(i, M); });
-  shadeRocks(im, style.rock, map.rocks);
+  rocks.forEach((o, i) => { e.set(i, i * 2.1, 0); q.setFromEuler(e); M.compose(new THREE.Vector3(o.x, gy(o.x, o.z) + o.h * .35, o.z), q, new THREE.Vector3(o.r * 1.05, o.h, o.r)); im.setMatrixAt(i, M); });
+  shadeRocks(im, style.rock, rocks);
   im.name = 'cq_rocks'; S.add(im);
 }
+// map dressing art (3 draws: props, ground decals, smoke billboards); built before the warm-up compile below
+const DRESSART = map.dress ? buildMapDress(S, map, gy, { meshY: gridSampler(gy, K.FIELD * 2.6, GROUND_SEGS), rockHex: style.rock }) : null;
+if (TEST) canvas.dataset.mapdress = DRESSART ? JSON.stringify(DRESSART.stats()) : 'off';
 // command posts: ground rings (1 draw) + pole/flag (1 draw), coloured by owner
 const SIDE_CSS = { p: POWER[me].css, e: POWER[foe].css, null: '#d8d0c0' };
 const ringIM = new THREE.InstancedMesh(new THREE.RingGeometry(K.RING - .6, K.RING, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ transparent: true, opacity: .75, depthWrite: false, side: THREE.DoubleSide }), 3);
@@ -393,7 +403,8 @@ function drawMap() {
   x.clearRect(0, 0, W, H); x.fillStyle = '#16100bcc'; x.fillRect(0, 0, W, H);
   x.strokeStyle = '#ff9a4a33'; x.lineWidth = 1 * dpr; x.strokeRect(ox - K.FIELD * sc, oz - K.FIELD * sc, K.FIELD * 2 * sc, K.FIELD * 2 * sc);
   for (let gx = -K.FIELD; gx <= K.FIELD; gx += 40) { x.beginPath(); x.moveTo(...P2(gx, -K.FIELD)); x.lineTo(...P2(gx, K.FIELD)); x.moveTo(...P2(-K.FIELD, gx)); x.lineTo(...P2(K.FIELD, gx)); x.stroke(); }
-  x.fillStyle = '#5a4a3a'; for (const o of map.rocks) { const [a, b] = P2(o.x, o.z); x.beginPath(); x.arc(a, b, Math.max(1.5 * dpr, o.r * sc), 0, 7); x.fill(); }
+  x.fillStyle = '#5a4a3a'; for (const o of map.rocks) { if (o.x2 !== undefined) continue; const [a, b] = P2(o.x, o.z); x.beginPath(); x.arc(a, b, Math.max(1.5 * dpr, o.r * sc), 0, 7); x.fill(); }
+  x.lineCap = 'round'; for (const o of map.rocks) { if (o.x2 === undefined) continue; x.strokeStyle = o.low ? '#8a7a56' : '#6e5a46'; x.lineWidth = Math.max(1.2 * dpr, o.r * 2 * sc); x.beginPath(); x.moveTo(...P2(o.x, o.z)); x.lineTo(...P2(o.x2, o.z2)); x.stroke(); }
   x.fillStyle = POWER[me].css; for (const u of st.units) if (u.side === 'p' && u.alive && u !== P) { const [a, b] = P2(u.x, u.z); x.beginPath(); x.arc(a, b, 2.6 * dpr, 0, 7); x.fill(); }
   for (const p of st.posts) { const [a, b] = P2(p.x, p.z), rr = Math.max(11 * dpr, K.RING * sc);
     x.beginPath(); x.arc(a, b, rr, 0, 7); x.fillStyle = p.own === 'p' ? POWER[me].css : p.own === 'e' ? POWER[foe].css : '#8a8070'; x.globalAlpha = p.own === 'p' ? .9 : .55; x.fill(); x.globalAlpha = 1;
@@ -898,6 +909,7 @@ if (HALO_ON && !peacefulVisit) HALO = mountHalo({ S, st, P, C, gy, touch, gearLa
 // ---------- loop
 let last = performance.now(), ended = false, frames = 0;
 const stats = { draws: [], fps: [] };
+let camOv = null;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(.05, (now - last) / 1000); last = now; frames++;
@@ -907,7 +919,7 @@ function frame(now) {
     return;
   }
   net.step(dt);
-  playerStep(dt); HALO?.step(dt);
+  playerStep(dt); HALO?.step(dt); DRESSART?.update(now / 1000);
   if (cloak && (!P.alive || cloakAtPost())) revealCloak();
   cloakHud?.paint();
   if (!net.guest) { CMD?.update(dt); K.step(st, dt); net.ghostHits(); }
@@ -923,6 +935,7 @@ function frame(now) {
   drawUnits(now / 1000); if (!CIN?.step(dt)) cameraStep(dt);
   drawViewWeapon(dt, now / 1000);
   drawShieldLooks(now / 1000);
+  if (camOv) { C.position.fromArray(camOv.p); C.lookAt(...camOv.t); }   // test hook only (?conquesttest=1 view())
   R.render(S, C);
   if (frames % 4 === 0) renderHud();
   if (frames % 30 === 0) { stats.draws.push(R.info.render.calls); stats.fps.push(Math.round(1 / Math.max(dt, 1e-3))); if (stats.draws.length > 40) { stats.draws.shift(); stats.fps.shift(); } }
@@ -976,7 +989,8 @@ $('cqAgain').onclick = () => { const u = new URL(location.href); u.searchParams.
   }
   spawnAt = K.spawnPosts(st, 'p')[0]?.id || null; openSpawn(); requestAnimationFrame(frame); loadMeta();
 })();
-if (TEST) window.__conquest = { st, P, net, stats, incursion: () => ({ on: INC, name: incName, terrain, br: brScale, swaps: swapsLeft, squad: P.squad, lead: !!P.lead, party: I.party(st, P).map(u => ({ name: u.name, alive: u.alive, cls: u.cls })), crit: critMsg, msg: incMsg }), K, aimZoom: () => ({ zoom, auto: prefs.autoFire, yaw: camYaw, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, cine: () => CIN && { active: CIN.active, kind: CIN.kind, ship: !!CIN.ship, shipVisible: !!CIN.ship?.visible, fov: C.fov, cam: C.position.toArray().map(v => +v.toFixed(1)), shipAt: CIN.ship ? CIN.ship.position.toArray().map(v => +v.toFixed(1)) : null, shipSize: CIN.ship ? new THREE.Box3().setFromObject(CIN.ship).getSize(new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) : null }, skipCine: () => CIN?.skip(), halo: () => HALO && { ...HALO.state(), melee: HALO.melee, nade: HALO.nade, pick: HALO.pick }, vatBroken: () => vatBroken, modelSockets: () => Object.fromEntries(gunSockets), crowdDetail: () => [...infantry.values()].map(a => ({ count: a.mesh.count, still: a.mesh.material.customProgramCacheKey() !== 'vat-shared' })), weaponPose: () => {
+if (TEST) window.__conquest = { st, P, net, stats, dress: () => DRESSART ? { ...DRESSART.stats(), fog: [S.fog.near, S.fog.far] } : null, view: (p, t) => { camOv = p ? { p, t } : null; }, gy,
+    perf: n => new Promise(res => { R.info.autoReset = false; R.info.reset(); const f0 = frames; const chk = () => { if (frames - f0 >= n) { const k = frames - f0, o = { calls: +(R.info.render.calls / k).toFixed(1), tris: Math.round(R.info.render.triangles / k), programs: R.info.programs.length, frames: k }; R.info.autoReset = true; res(o); } else setTimeout(chk, 50); }; chk(); }), incursion: () => ({ on: INC, name: incName, terrain, br: brScale, swaps: swapsLeft, squad: P.squad, lead: !!P.lead, party: I.party(st, P).map(u => ({ name: u.name, alive: u.alive, cls: u.cls })), crit: critMsg, msg: incMsg }), K, aimZoom: () => ({ zoom, auto: prefs.autoFire, yaw: camYaw, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, cine: () => CIN && { active: CIN.active, kind: CIN.kind, ship: !!CIN.ship, shipVisible: !!CIN.ship?.visible, fov: C.fov, cam: C.position.toArray().map(v => +v.toFixed(1)), shipAt: CIN.ship ? CIN.ship.position.toArray().map(v => +v.toFixed(1)) : null, shipSize: CIN.ship ? new THREE.Box3().setFromObject(CIN.ship).getSize(new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) : null }, skipCine: () => CIN?.skip(), halo: () => HALO && { ...HALO.state(), melee: HALO.melee, nade: HALO.nade, pick: HALO.pick }, vatBroken: () => vatBroken, modelSockets: () => Object.fromEntries(gunSockets), crowdDetail: () => [...infantry.values()].map(a => ({ count: a.mesh.count, still: a.mesh.material.customProgramCacheKey() !== 'vat-shared' })), weaponPose: () => {
   const matrix = weaponMatrix(P, P.yaw, lastDraw, new THREE.Matrix4()).toArray();
   return { holding: playerHolding, ...visuals.get(P), ...action, matrix, first: !!viewWeapon?.visible };
 }, models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };

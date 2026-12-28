@@ -160,7 +160,7 @@ function applyWantedSnapshot(m){
     const me=m.p.find(r=>r[0]===myId);
     if(me)window.__traffic?.loaners?.cancelWantedHandoff?.({x:me[3],y:me[4],z:me[5]});
   }
-  cityWanted.snapshot(m.wanted);
+  cityWanted.snapshot(m.wanted,m.wch);
 }
 // Clear the row on connectivity loss, not the last confirmed resident capability.
 const clearAionEconomy=()=>{delete window.__cityAionEconomy;delete window.__cityAionMartStock;delete window.__cityAionMartLocker;delete window.__cityAionMartLockerRequired;};

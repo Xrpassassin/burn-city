@@ -67,7 +67,7 @@ function build() {
   barEl.firstChild.onclick = () => B.active ? leave() : board(); window.__boatWorld = { docks, base, privateDock: B.privateDock, deepZone: B.deepZone };
 }
 let near = null;
-function board() { if (!near) return; B.cur = near; B.active = true; B.pos.copy(near.m.position) }
+function board() { if (!near) return; if (window.__skate?.active) window.__skate.toggle(false); B.cur = near; B.active = true; B.pos.copy(near.m.position) }
 function leave() { const d = nearDock(); if (!d) return; const c = W(), b = B.cur; B.active = false; b.v = 0; c.P.pos.copy(d.base).addScaledVector(window.__fishWorld.dock.dir, 3).setY(1.2); c.P.vel.set(0, 0, 0); B.cur = null }
 const nearDock = () => docks.find(d => { const p = B.pos; for (let k = 0; k <= 4; k++) { const q = d.base.clone().lerp(d.tip, k / 4); if (Math.hypot(q.x - p.x, q.z - p.z) < 9) return true } return false });
 const inside = (x, z) => window.__estate.inLake(x, z) && !window.__cityProps?.partyBarge?.blocksBoat(x, z) && !window.__cityProps?.chickenWaterfront?.blocksBoat(x, z);

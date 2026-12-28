@@ -15,7 +15,7 @@ const PIVOT = .05;   // the board group spins about a point 5 cm up (the middle 
 const G = 22, PUSH_MAX = 9.5, MAX_V = 17, STEP_UP = .28, SUB = .2;
 const C = () => window.__city;
 const SK = window.__skate = { active: false, pieces: [], rails: [], addPiece, drive, toggle, state: null, test: {} };
-let built = false, root, board, hud, btns, tut, gearBtn;
+let built = false, root, board, hud, btns, gearBtn;
 const CELL = 16, PG = new Map(), RG = new Map(), EMPTY = [];
 const ck = (x, z) => Math.floor(x / CELL) * 73856 + Math.floor(z / CELL);
 function gridAdd(G, o, x0, z0, x1, z1) { for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++) for (let j = Math.floor(z0 / CELL); j <= Math.floor(z1 / CELL); j++) { const k = i * 73856 + j; let a = G.get(k); if (!a) G.set(k, a = []); a.push(o); } }
@@ -99,18 +99,22 @@ let prevJ = 0, prevK = 0, prevPop = 0, prevB = 0;
 function toggle(on) {
   const c = C(); if (!c) return;
   if (on === undefined) on = !SK.active;
+  if (on === SK.active) return;
   if (on && (c.getMode && c.getMode() !== 'explore')) return;
   if (on && window.__wildsTravelLocked && window.__wildsTravelLocked()) return;   // The Wilds: on foot only
   if (on && window.__burnTowerOpen) return;
   if (on && window.__boat && window.__boat.active) return;
+  if (on && (window.__citySpace?.state?.()?.stage || 'parked') !== 'parked') return;
   if (!built) build();
   SK.active = on;
   if (on) {
     st.pos.copy(c.P.pos); st.vel.set(0, 0, 0); st.h = c.input.yp.yaw; st.air = false; st.grind = null; st.flip = null; st.bail = 0; st.base = 0; st.mult = 0; st.combo = [];
     board.visible = true; hud.style.display = 'block'; if (gearBtn) gearBtn.style.display = 'block'; if (btns) btns.style.display = c.MOBILE ? 'grid' : 'none';
-    tutorial(true);
   } else {
-    c.P.pos.copy(st.pos); c.P.vel.set(0, 0, 0); board.visible = false; hud.style.display = 'none'; if (gearBtn) gearBtn.style.display = 'none'; GEAR.close(); if (btns) btns.style.display = 'none'; if (tut) tut.el.style.display = 'none';
+    c.P.pos.copy(st.pos); c.P.vel.set(0, 0, 0); board.visible = false; hud.style.display = 'none'; if (gearBtn) gearBtn.style.display = 'none'; GEAR.close(); if (btns) btns.style.display = 'none';
+    for (const key of Object.keys(touchSK)) touchSK[key] = 0;
+    btns?.querySelectorAll('button.on').forEach(b => b.classList.remove('on'));
+    prevPop = prevJ = prevK = 0;
     c.avatar.rotation.x = c.avatar.rotation.z = 0;
   }
   const sb = document.getElementById('tSkate'); if (sb) sb.classList.toggle('on', on);
@@ -129,7 +133,6 @@ function bank() {
   if (st.total > st.best) { st.best = st.total; localStorage.setItem('bc_skate_best', st.best); }
   flash(`+${got}${st.mult > 1 ? `  (${st.base} × ${st.mult})` : ''}`, 1.6, true);
   st.combo = []; st.base = 0; st.mult = 0;
-  tutStep('combo', got > 0 && SK.test.lastBank.combo.length >= 2);
 }
 function bail(why) {
   st.bail = 1.1; st.combo = []; st.base = 0; st.mult = 0; st.flip = null; st.grab = 0; st.grind = null; st.manual = 0;
@@ -180,7 +183,7 @@ function step(dt, f, s, ev, pop, grabK, grindK) {
     // balance: steering too hard throws you off (assist widens the window)
     if (ev.popDown || g.t < -.02 || g.t > 1.02) {
       const pv = ev.popDown ? 5.6 : 2.4; st.lastRail = r; st.railCD = .45; st.grind = null; st.air = true; st.airT = 0; v.y = Math.max(v.y, pv); p.y += .05;
-      SK.test.grinds = (SK.test.grinds || 0) + 1; tutStep('grind', true);
+      SK.test.grinds = (SK.test.grinds || 0) + 1;
     }
     return;
   }
@@ -220,7 +223,7 @@ function step(dt, f, s, ev, pop, grabK, grindK) {
     // ollie (press = crouch, release = pop; quick tap still pops)
     if (ev.popUp && st.bail <= 0) { ollie(); return; }
     // manual: Shift on open ground, no rail in reach
-    if (grindK && !nearRail(p, 1.1)) { if (st.manual <= 0) { st.manual = .0001; } st.manual += dt; if (Math.floor((st.manual) * 10) > Math.floor((st.manual - dt) * 10)) st.base += 5; if (st.manual > .4 && !st.combo.includes('Manual')) { addTrick('Manual', 40); tutStep('manual', true); } st.rollT = 0; }
+    if (grindK && !nearRail(p, 1.1)) { if (st.manual <= 0) { st.manual = .0001; } st.manual += dt; if (Math.floor((st.manual) * 10) > Math.floor((st.manual - dt) * 10)) st.base += 5; if (st.manual > .4 && !st.combo.includes('Manual')) { addTrick('Manual', 40); } st.rollT = 0; }
     else { if (st.manual > 0) st.manual = 0; }
     // ledge/rail grind from the ground with Shift (curbs, low ledges)
     if (grindK && tryGrind(true)) return;
@@ -238,7 +241,6 @@ function step(dt, f, s, ev, pop, grabK, grindK) {
     } else p.y = g2;
     // combo ends after rolling normally for a moment
     if (st.combo.length && st.manual <= 0) { st.rollT += dt; if (st.rollT > .75) bank(); }
-    if (Math.abs(fwd) > 1.5) tutStep('push', true);
     return;
   }
 
@@ -250,7 +252,7 @@ function step(dt, f, s, ev, pop, grabK, grindK) {
   if (!st.vert) { const sp = Math.hypot(v.x, v.z); if (sp > .1) { const a = Math.atan2(v.x, v.z) - s * .6 * dt; v.x = Math.sin(a) * sp; v.z = Math.cos(a) * sp; } }
   if (ev.jDown && !st.flip) st.flip = { kind: 'kick', t: 0, dir: 1 };
   if (ev.kDown && !st.flip) st.flip = { kind: 'heel', t: 0, dir: -1 };
-  if (st.flip) { st.flip.t += dt / .42; if (st.flip.t >= 1) { addTrick(NAMES[st.flip.kind], 100); tutStep('flip', true); st.flip = null; } }
+  if (st.flip) { st.flip.t += dt / .42; if (st.flip.t >= 1) { addTrick(NAMES[st.flip.kind], 100); st.flip = null; } }
   if (grabK && !st.flip) { st.grab += dt; if (st.grab > .35 && !st.grabbed) { st.grabbed = 1; addTrick(NAMES.grab, 60); } } else st.grab = 0;
   if (grindK || st.assist) { if (tryGrind(false)) return; }
   const ox = p.x, oz = p.z; moveXZ(dt); p.y += v.y * dt;
@@ -264,7 +266,7 @@ function step(dt, f, s, ev, pop, grabK, grindK) {
 function ollie() {
   const p = st.pos, v = st.vel; const charge = Math.min(1, st.pushT * 0 + st.crouch);
   v.y = 5.2 + 1.4 * charge; st.air = true; st.airT = 0; st.spin = 0; st.grabbed = 0; p.y += .05;
-  addTrick('Ollie', 25); tutStep('ollie', true); st.rollT = 0; st.manual = 0; SK.test.ollies = (SK.test.ollies || 0) + 1;
+  addTrick('Ollie', 25); st.rollT = 0; st.manual = 0; SK.test.ollies = (SK.test.ollies || 0) + 1;
 }
 
 function land(g) {
@@ -356,41 +358,19 @@ function pose(dt) {
   board.children[0].rotation.x = st.manual > 0 ? -.22 : 0;
 }
 
-// ---------------------------------------------------------------- HUD, tutorial, touch buttons
+// ---------------------------------------------------------------- HUD and touch buttons
 function updHud(dt) {
   if (st.msgT > 0) st.msgT -= dt;
   const combo = st.combo.length ? `${st.combo.slice(-4).join(' + ')}<b>${Math.round(st.base)} × ${st.mult}</b>` : '';
   hud.innerHTML = `<div class="sk-score">${st.total.toLocaleString()}<small>best ${st.best.toLocaleString()}</small></div>` +
-    `<div class="sk-combo">${combo}</div>` + (st.msgT > 0 ? `<div class="sk-msg${st.msgBig ? ' big' : ''}">${st.msg}</div>` : '') +
-    (tut && tut.el ? '' : '');
+    `<div class="sk-combo">${combo}</div>` + (st.msgT > 0 ? `<div class="sk-msg${st.msgBig ? ' big' : ''}">${st.msg}</div>` : '');
 }
-const TUT = [
-  ['push', 'Push off', 'W · or joystick up'], ['ollie', 'Ollie', 'Hold & release Space · OLLIE'],
-  ['flip', 'Kickflip in the air', 'Ollie, then J (K = heelflip) · FLIP'], ['grind', 'Grind the ember rail', 'Ollie onto a rail · Shift / GRIND helps'],
-  ['combo', 'Land a combo', 'Chain two tricks, roll away clean'],
-];
-function tutorial(show) {
-  if (!tut) { const el = document.createElement('div'); el.id = 'skTut'; document.body.appendChild(el); tut = { el, i: 0, done: localStorage.getItem('bc_skate_tut') === '1' }; }
-  if (tut.done) { tut.el.style.display = 'none'; return; }
-  tut.el.style.display = show ? 'block' : 'none'; renderTut();
-}
-function renderTut() {
-  if (!tut) return; const C2 = C(); const m = C2 && C2.MOBILE;
-  if (tut.i >= TUT.length) { tut.done = true; localStorage.setItem('bc_skate_tut', '1'); tut.el.innerHTML = '<b>You\'re skating.</b> Every ledge, stair and rail in the plaza is yours.'; setTimeout(() => tut.el.style.display = 'none', 3200); return; }
-  const [, title, hint] = TUT[tut.i]; const parts = hint.split(' · ');
-  tut.el.innerHTML = `<small>SKATE ${tut.i + 1}/${TUT.length}</small><b>${title}</b><span>${m ? (parts[1] || parts[0]) : parts[0]}</span><button id="skTutSkip">skip</button>`;
-  const b = document.getElementById('skTutSkip'); if (b) b.onclick = () => { tut.i = TUT.length; renderTut(); };
-}
-function tutStep(key, ok) { if (!ok || !tut || tut.done) return; if (TUT[tut.i] && TUT[tut.i][0] === key) { tut.i++; renderTut(); } }
-
 function css() {
   const s = document.createElement('style'); s.textContent = `
 #skHud{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 64px);transform:translateX(-50%);z-index:7;text-align:center;pointer-events:none;color:#ffe2c0;font:600 13px/1.3 system-ui,sans-serif;text-shadow:0 0 12px #ff5a1a99,0 1px 2px #000}
 #skHud .sk-score{font-size:24px;font-weight:800;letter-spacing:.04em}#skHud .sk-score small{display:block;font-size:10px;opacity:.65;font-weight:600}
 #skHud .sk-combo{margin-top:4px;font-size:13px;color:#ffd08a}#skHud .sk-combo b{display:block;font-size:18px;color:#ff8a2a}
 #skHud .sk-msg{margin-top:6px;font-size:16px;color:#fff}#skHud .sk-msg.big{font-size:22px;color:#ffb347}
-#skTut{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 26px);transform:translateX(-50%);z-index:8;background:rgba(14,8,6,.86);border:1px solid #ff7a1877;border-radius:12px;padding:8px 14px 8px;color:#ffe9d2;font:13px/1.35 system-ui,sans-serif;text-align:center;box-shadow:0 0 24px #ff4a1a44;min-width:220px}
-#skTut small{display:block;font-size:10px;color:#ffb36baa;letter-spacing:.08em}#skTut b{display:block;font-size:15px;color:#ffb36b}#skTut button{margin-top:4px;background:none;border:0;color:#ffffff77;font:11px system-ui;pointer-events:auto}
 #skBtns{position:fixed;right:calc(env(safe-area-inset-right) + 12px);bottom:calc(env(safe-area-inset-bottom) + 300px);display:none;grid-template-columns:repeat(2,minmax(48px,56px));gap:8px;z-index:7}
 #skBtns button{width:clamp(48px,13vw,56px);height:clamp(48px,13vw,56px);padding:0;border-radius:50%;border:1px solid #ff7a1888;background:radial-gradient(circle at 40% 35%,#3a1a0ccc,#120806dd);color:#ffd2a8;font:700 11px/1 system-ui,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none}
 #skBtns button.on,#skBtns button:active{background:radial-gradient(circle,#ff7a18,#7a2a08);color:#140600}

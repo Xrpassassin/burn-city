@@ -9,6 +9,18 @@ import {sharedHelpPresentation} from './shared-help-presentation.mjs';
 // Disable with ?citizens=0 (capsules come back). Credits: city-credits.html.
 import { fleeTarget } from './infamous-crowd-core.mjs';
 const THREATS_ON = new URLSearchParams(location.search).get('infamous') !== 'classic';
+// NPC takedowns (npc-takedown.mjs owns a.ko / a.koHit): a knocked-out person lies where they fell (pitch about the
+// feet, same VAT program / near rig, no new programs), then is loaded and SENT TO HOSPITAL. ?npctakedown=0 = off.
+import { KO, koPhase, koPitch, staggerPitch } from './npc-takedown-core.mjs';
+const KO_ON = new URLSearchParams(location.search).get('npctakedown') !== '0';
+const koQ = new THREE.Quaternion(), koX = new THREE.Vector3(1, 0, 0);
+const koView = (a, now) => {
+  const k = a.ko;
+  if (!k) return a.koHit && now - a.koHit < KO.staggerMs ? { stagger: staggerPitch(now - a.koHit) } : null;
+  if (k.gone) return { gone: true };
+  const pitch = koPitch(koPhase(now - k.at, k.quick));
+  return { x: k.x, z: k.z, y: (k.y || 0) + (k.lift || 0) + KO.bodyLift * Math.min(1, -pitch / (Math.PI / 2)), yaw: k.yaw, pitch };
+};
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -332,9 +344,12 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
     for (const a of agents) if (!a.hidden && (lives || (Math.abs(a.x - cx) < 70 && Math.abs(a.z - cz) < 70))) {
       a.crowdSample.x=a.x;a.crowdSample.z=a.z;grid.add(a.crowdSample);
     }
+    const t0 = window.__cityThreats, t1 = KO_ON ? window.__npcThreats : null, threats = t1?.length ? (t0?.length ? t0.concat(t1) : t1) : t0?.length ? t0 : null;
     const socialEnabled=window.__citySharedSocialEnabled===true,socialPair=socialEnabled?sharedSocialPair(window.__citySharedResidents):null;
     for (const a of agents) {
       let tx, tz, tyaw;
+      if (KO_ON && a.koHit && now - a.koHit < KO.stunMs && !a.ko) { a.v = 0; a.walkWeight *= .85; continue; }   // dazed by a hit
+      if (KO_ON && a.ko) { const k = a.ko; a.x = k.x; a.z = k.z; a.y = k.y || 0; a.yaw = k.yaw; a.v = 0; a.walkWeight = 0; a.hidden = !!k.gone; a.init = false; a.ptx = undefined; continue; }
       const social=!!a.sharedSocialId&&socialEnabled;
       const sharedId=social?a.sharedSocialId:a.named?.id;
       // Server-shared preview replaces the existing actor's route, not their identity/model.
@@ -471,7 +486,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
       // INFAMOUS (infamous-crowd-core.mjs): anywhere in the city, people back off wanted players and scatter from
       // shots, blasts and cruisers. window.__cityThreats is kept by city-wanted.mjs from shared room events.
       let fleeing = null;
-      if (THREATS_ON && window.__cityThreats?.length && !a.named && !a.beach && a !== activeNpcChatAgent()) fleeing = fleeTarget(a.x, a.z, window.__cityThreats, now, a.flee || (a.flee = {}));
+      if (THREATS_ON && threats && !a.named && !a.beach && a !== activeNpcChatAgent()) fleeing = fleeTarget(a.x, a.z, threats, now, a.flee || (a.flee = {}));
       if (fleeing) { tx = fleeing.x; tz = fleeing.z; tyaw = fleeing.yaw; }
       const close = Math.abs(a.x - cx) < 45 && Math.abs(a.z - cz) < 45;
       const push = (close || lives) ? avoidPush(a, grid, P && Math.hypot(P.x - a.x, P.z - a.z) < 4 ? P : null, a.push || (a.push = { x: 0, z: 0 })) : null;
@@ -507,11 +522,15 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
     }
     const affectNow=AFFECT_ON&&window.__cityScene==='xrpl'?acceptedNpcMemoryTime():null;
     for (const s of slots) if (s.agent?.extra) {
-      const a = s.agent; s.root.position.set(a.x, a.y, a.z); idleSway(a, now, _sw); s.root.rotation.set(_sw.x, a.yaw, _sw.z); s.root.visible = !a.hidden;
+      const a = s.agent, kv = KO_ON ? koView(a, now) : null;
+      if (kv && !kv.stagger) { s.root.visible = !kv.gone && !a.hidden; if (!kv.gone) { s.root.position.set(kv.x, kv.y, kv.z); s.root.rotation.set(kv.pitch, kv.yaw, 0); s.walk.setEffectiveWeight(0); s.idle.setEffectiveWeight(1); } continue; }
+      s.root.position.set(a.x, a.y, a.z); idleSway(a, now, _sw); s.root.rotation.set(_sw.x, a.yaw, _sw.z); s.root.visible = !a.hidden; if (kv?.stagger) s.root.rotation.x += kv.stagger;
       s.walk.time = a.ph * s.walk.getClip().duration; s.walk.setEffectiveWeight(a.walkWeight); s.idle.setEffectiveWeight(1 - a.walkWeight); s.mixer.update(dt);
     }
     for (const s of slots) if (s.agent && !s.agent.extra) {
-      const a = s.agent; s.root.position.set(a.x, a.y, a.z); idleSway(a, now, _sw); s.root.rotation.set((a.scuffling ? Math.sin(now * .009) * .13 : 0) + _sw.x - .18*(a.sharedReactionW||0), citizenRenderYaw(a), a.lean + _sw.z);
+      const a = s.agent, kv = KO_ON ? koView(a, now) : null;
+      if (kv && !kv.stagger) { s.root.visible = !kv.gone; if (!kv.gone) { s.root.position.set(kv.x, kv.y, kv.z); s.root.rotation.set(kv.pitch, kv.yaw, 0); lifeLayer.restore(s); s.walk.setEffectiveWeight(0); s.idle.setEffectiveWeight(1); } continue; }
+      s.root.position.set(a.x, a.y, a.z); idleSway(a, now, _sw); s.root.rotation.set((a.scuffling ? Math.sin(now * .009) * .13 : 0) + _sw.x - .18*(a.sharedReactionW||0), citizenRenderYaw(a), a.lean + _sw.z); if (kv?.stagger) s.root.rotation.x += kv.stagger;
       s.root.visible = !a.hidden;
       if (a.hidden) { resetNpcAffect(a); continue; }
       s.walk.time = ((a.ph + (a.chatPhase || 0)) % 1) * s.walk.getClip().duration;
@@ -525,15 +544,18 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
     const eu = new THREE.Euler(0, 0, 0, 'YXZ');
     let drawn = 0;
     for (const a of extras) {   // distance-driven cycle, like the crowd: no foot slide whatever speed the owner moves them at
+      if (a.ko) { a.walkWeight = 0; a.px = a.x; a.pz = a.z; continue; }
       const F = FAR[a.model] || farFor(a.model); let step = Math.hypot(a.x - a.px, a.z - a.pz); if (step > 3) step = 0; a.px = a.x; a.pz = a.z;
       a.v += (step / dt - a.v) * (1 - Math.exp(-8 * dt)); if (F) a.ph = (a.ph + step / F.stride) % 1;
       const ww = Math.min(1, a.v / .75); a.walkWeight += (ww * ww * (3 - 2 * ww) - a.walkWeight) * (1 - Math.exp(-12 * dt));
     }
     for (const a of extras.size ? agents.concat([...extras]) : agents) {
       if (a.hidden || a.slot || !FAR[a.model]) continue;
+      const kv = KO_ON && (a.ko || a.koHit) ? koView(a, now) : null; if (kv?.gone) continue;
       const dx = a.x - cx, dz = a.z - cz; if (dx * dx + dz * dz > B.farR * B.farR || !vis(a)) continue;
       const F = FAR[a.model], n = F.mesh.count++;
-      idleSway(a, now, _sw); q.setFromEuler(eu.set(_sw.x - .18*(a.sharedReactionW||0), citizenRenderYaw(a), a.lean + _sw.z)); m4.compose(pv.set(a.x, a.y, a.z), q, one); F.mesh.setMatrixAt(n, m4); F.mesh.setColorAt(n, a.tint);
+      if (kv && !kv.stagger) { q.setFromEuler(eu.set(kv.pitch, kv.yaw, 0)); m4.compose(pv.set(kv.x, kv.y, kv.z), q, one); F.mesh.setMatrixAt(n, m4); F.mesh.setColorAt(n, a.tint); F.anim.array[n * 2] = a.ph % 1; F.anim.array[n * 2 + 1] = 0; drawn++; continue; }
+      idleSway(a, now, _sw); q.setFromEuler(eu.set(_sw.x - .18*(a.sharedReactionW||0), citizenRenderYaw(a), a.lean + _sw.z)); if (kv?.stagger) q.multiply(koQ.setFromAxisAngle(koX, kv.stagger)); m4.compose(pv.set(a.x, a.y, a.z), q, one); F.mesh.setMatrixAt(n, m4); F.mesh.setColorAt(n, a.tint);
       F.anim.array[n * 2] = (a.ph + (a.chatPhase || 0)) % 1; F.anim.array[n * 2 + 1] = Math.max(a.walkWeight, a.chatPivotWeight || 0); drawn++;
     }
     for (const id in FAR) { const M = FAR[id].mesh; M.visible = M.count > 0; M.instanceMatrix.needsUpdate = true; if (M.instanceColor) M.instanceColor.needsUpdate = true; FAR[id].anim.needsUpdate = true; }

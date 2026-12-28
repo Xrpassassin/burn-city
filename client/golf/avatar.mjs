@@ -19,8 +19,9 @@ export function makeGolfer(scene){
   const groundShadow=mesh(new THREE.CircleGeometry(.63,24),new THREE.MeshBasicMaterial({color:0x263d2c,transparent:true,opacity:.24,depthWrite:false}));
   groundShadow.rotation.x=-Math.PI/2;groundShadow.position.y=.035;groundShadow.scale.set(1,.68,1);holder.add(groundShadow);
   const look=freeHumanLook(getWardrobeModel())||freeHumanLook('human');
-  let hero=null,rest=null,status='loading';
+  let hero=null,rest=null,status='loading',disposed=false;
   loadFolk([look.sex]).then(F=>{
+    if(disposed)return;
     hero=new Hero(F,{race:'human',sex:look.sex,skin:look.skin,armor:'leather_cuirass',hair:0});
     hero.root.name='golf-folk';hero.blob.visible=false;holder.add(hero.root);
     // Use the bind pose as a stable golfer's base. Real arm constraints are solved each frame.
@@ -36,5 +37,17 @@ export function makeGolfer(scene){
     clubhead.scale.set(kind==='putter'?1.12:1,kind==='putter'?.86:1,kind==='putter'?1.12:1);
     if(hero)lastGrip={left:actualPalm(hero,'l').distanceTo(top),right:actualPalm(hero,'r').distanceTo(bottom)};
   }
-  return {holder,club,pose,get status(){return status},get rig(){return hero},get gripError(){return lastGrip}};
+  function dispose(){
+    disposed=true;
+    if(!hero)return;
+    // Hero borrows cached folk geometry and textures. Detach it before the
+    // environment disposer walks owned meshes; free only this rig's resources.
+    hero.root.removeFromParent();
+    const skeletons=new Set();
+    hero.root.traverse(o=>{if(o.skeleton)skeletons.add(o.skeleton)});
+    for(const skeleton of skeletons)skeleton.dispose();
+    hero.dispose();
+    hero=rest=null;
+  }
+  return {holder,club,pose,dispose,get status(){return status},get rig(){return hero},get gripError(){return lastGrip}};
 }

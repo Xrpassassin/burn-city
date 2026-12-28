@@ -82,7 +82,7 @@ function draw(canvas,course,ball,estimate){
   dot(ball,4,'white');
 }
 
-export function mountMap(button,read){
+export function mountMap(button,read,signal){
   const canvas=button.querySelector('canvas'),title=button.querySelector('strong');
   const carry=button.querySelector('.carry'),total=button.querySelector('.total');
   let timer,last,estimate,open=!matchMedia('(max-height:600px), (max-width:350px)').matches;
@@ -121,7 +121,8 @@ export function mountMap(button,read){
     }
     update();
   }
-  button.addEventListener('click',()=>{open=!open;toggle()});
+  signal?.addEventListener('abort',()=>clearTimeout(timer),{once:true});
+  button.addEventListener('click',()=>{open=!open;toggle()},{signal});
   toggle();
   return update;
 }

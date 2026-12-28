@@ -1,6 +1,7 @@
 import {fixture} from './golf-vip-local.mjs';
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
+import {CLUBS} from '../client/golf/physics.mjs';
 import {ROUND6_PLAN} from './golf-round-test-plan.mjs';
 import {ROUND7_PLAN,ROUND7_TOTAL} from './golf-slatewater-plan.mjs';
 const seven=process.env.GOLF_ROUND_SIZE==='7',plan=seven?ROUND7_PLAN:ROUND6_PLAN,format=seven?'7':'6',expected=seven?ROUND7_TOTAL:15;
@@ -155,7 +156,12 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
    for(const [id,n] of [['#fineAim',angle],['#finePower',power]]){
     await el(id).fill(String(n));await el(id).press('Tab');
    }
-   await p.waitForTimeout(200);
+   const lie=(await el('#lie').innerText()).toLowerCase(),name=CLUBS.find(c=>c.id===club).label;
+   const expectedGuide=[' '+power+'% power.','Club: '+name+'.','Lie: '+lie+'.','Aim: '+angle+'°.','Spin: '+(club==='putter'?'neutral':spin)+'.'];
+   await p.waitForFunction(({expectedGuide,putter})=>{
+    const map=document.querySelector('#towerGolf div').shadowRoot.querySelector('#holeMap'),label=map.getAttribute('aria-label')||'';
+    return map.getAttribute('aria-busy')==='false'&&expectedGuide.every(x=>label.includes(x))&&label.includes('Roll only')===putter;
+   },{expectedGuide,putter:club==='putter'},{timeout:5000});
    const guide=await el('#holeMap').getAttribute('aria-label');
    assert.ok(guide.includes(power+'% power'),guide);
    assert.equal(await el('#holeMap').isVisible(),true);

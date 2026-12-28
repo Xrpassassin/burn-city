@@ -100,7 +100,7 @@ const {chromium}=require('playwright');
      const r=id=>document.querySelector(id).getBoundingClientRect(), map=r('#holeMap'),field=r('#field'),control=r('#controls'),head=r('header'),ret=r('#return'),res=r('#result');
      const overlap=(a,b)=>Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));
      const box=a=>({x:a.x,y:a.y,w:a.width,h:a.height});
-     return {map:box(map),field:box(field),control:box(control),header:box(head),return:box(ret),result:box(res),mapControls:overlap(map,control),mapHeader:overlap(map,head),resultControls:overlap(res,control),resultOutside:res.width>0&&(res.x<-.1||res.right>innerWidth+.1||res.bottom>field.bottom+.1),scroll:document.documentElement.scrollWidth>innerWidth||document.documentElement.scrollHeight>innerHeight};
+     return {map:box(map),field:box(field),control:box(control),header:box(head),return:box(ret),result:box(res),mapControls:overlap(map,control),mapHeader:overlap(map,head),resultControls:overlap(res,control),viewport:[innerWidth,innerHeight],documentSize:[document.documentElement.scrollWidth,document.documentElement.scrollHeight],resultOutside:res.width>0&&(res.x<-.1||res.right>innerWidth+.1||res.bottom>field.bottom+.1),scroll:document.documentElement.scrollWidth>innerWidth||document.documentElement.scrollHeight>innerHeight};
     });
    }
    for(let i=0;i<7;i++){
@@ -117,15 +117,15 @@ const {chromium}=require('playwright');
      // The real map previews the two routes and a real water landing.
      assert.equal(tee.course.id,h.id);assert.equal(tee.round.holes.length,6);
      if(await page.locator('#holeMap').getAttribute('aria-expanded')!=='true')await tap('#holeMap');
-     layoutsSeventh.push(await boxes());assert.equal(layoutsSeventh[0].mapControls,0);assert.equal(layoutsSeventh[0].mapHeader,0);assert.equal(layoutsSeventh[0].scroll,false);
+     layoutsSeventh.push(await boxes());assert.equal(layoutsSeventh[0].mapControls,0);assert.equal(layoutsSeventh[0].mapHeader,0);assert.equal(layoutsSeventh[0].scroll,false,JSON.stringify(layoutsSeventh[0]));
      async function forecast(p){
       const [id,a,power,spin]=p;await page.locator('#club').selectOption(id);await page.locator('#spinMode').selectOption(spin);
       await page.locator('#fineAim').fill(String(a));await page.locator('#fineAim').press('Tab');
       await page.locator('#finePower').fill(String(power));await page.locator('#finePower').press('Tab');
       const start=(await get()).state;
       const preview=predict(h,start,{club:id,aim:a,power,spin}),meters=p=>Number(distance(start.ball,p).toFixed(1))+' m';
-      const expected=['Carry '+meters(preview.bounce),preview.water?'Water hazard':'Total '+meters(preview.end)];
-      await wait(e=>{const text=document.querySelector('#holeMap').getAttribute('aria-label')||'';return e.every(x=>text.includes(x))},expected);
+      const expected=['Carry '+meters(preview.bounce),preview.water?'Water hazard':'Total '+meters(preview.end),' '+power+'% power.','Club: '+CLUBS.find(c=>c.id===id).label+'.','Lie: '+mm.surfaceAt(start.ball.x,start.ball.z)+'.','Aim: '+a+'°.','Spin: '+spin+'.'];
+      await wait(e=>{const map=document.querySelector('#holeMap'),text=map.getAttribute('aria-label')||'';return map.getAttribute('aria-busy')==='false'&&e.every(x=>text.includes(x))},expected);
       const text=await page.locator('#holeMap').getAttribute('aria-label');
       assert.match(text,new RegExp(power+'% power'));return text;
      }

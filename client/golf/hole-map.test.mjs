@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {FIVE_HOLES,RIVER_REACH,SIX_HOLES,bearing,modelFor,BALL_RADIUS} from './course.mjs';
 import {createPractice,WINDS,shotFeedback} from './physics.mjs';
-import {predict,projection} from './hole-map.mjs';
+import {predict,projection,mountMap} from './hole-map.mjs';
 
 test('map axes match the forward camera and preserve metres on every course',()=>{
   for(const course of FIVE_HOLES){
@@ -77,4 +77,40 @@ test('River Reach predicts true first contact and hazard separately from returne
  const {world,project}=projection(h.bounds);for(const p of [h.tee,h.pin,{x:0,z:76}]){
   const [x,z]=world(...project(p));assert.ok(Math.hypot(x-p.x,z-p.z)<1e-9);
  }
+});
+
+
+// Real predictor and forecast state; a canvas/DOM stub keeps the timer test
+// deterministic and independent of any renderer/host sleep budget.
+test('map exposes the current coalesced forecast, never a stale one as ready',t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const ctx=new Proxy({}, {get:(o,k)=>o[k]??(()=>{}),set:(o,k,v)=>(o[k]=v,true)});
+ const canvas={getContext:()=>ctx},parts={canvas,strong:{},'.carry':{},'.total':{}};
+ const attrs=new Map();let toggle;
+ const button={hidden:false,querySelector:k=>parts[k],setAttribute:(k,v)=>attrs.set(k,v),
+  addEventListener:(type,fn)=>{if(type==='click')toggle=fn}};
+ const oldDoc=globalThis.document,oldMedia=globalThis.matchMedia;
+ globalThis.document={createElement:()=>({getContext:()=>ctx})};globalThis.matchMedia=()=>({matches:false});
+ try{
+  const course=FIVE_HOLES[0],game=createPractice({course,wind:WINDS[0]}),life=new AbortController();
+  let shot={club:'putter',aim:0,power:20,spin:'neutral'};
+  const update=mountMap(button,()=>({course,state:game.state,shot,gesture:false}),life.signal);
+  const label=()=>attrs.get('aria-label'),busy=()=>attrs.get('aria-busy');
+  assert.equal(busy(),'true');t.mock.timers.tick(80);assert.equal(busy(),'false');
+  assert.match(label(),/20% power.*Roll only.*Club: Putter.*Lie: tee/);
+  // Multiple changes retain the original coalesced deadline; no stale ready signal.
+  shot={club:'driver',aim:8,power:90,spin:'roll'};update();assert.equal(busy(),'true');
+  t.mock.timers.tick(40);shot={club:'5i',aim:-6,power:91,spin:'check'};update();
+  assert.equal(busy(),'true');assert.match(label(),/20% power/);
+  t.mock.timers.tick(40);assert.equal(busy(),'false');
+  assert.match(label(),/91% power.*Club: 5 Iron.*Lie: tee.*Aim: -6°.*Spin: check/);
+  assert.doesNotMatch(label(),/Roll only/);
+  shot={club:'driver',aim:0,power:80,spin:'neutral'};update();toggle();
+  assert.equal(busy(),'false');assert.equal(label(),'Show hole map');
+  t.mock.timers.tick(80);assert.equal(label(),'Show hole map');
+  toggle();assert.equal(busy(),'true');assert.ok(game.start('driver',0,80));update();
+  assert.equal(button.hidden,true);assert.equal(busy(),'false');t.mock.timers.tick(80);
+  assert.ok(game.cancel());update();assert.equal(busy(),'true');life.abort();
+  const prior=label();t.mock.timers.tick(80);assert.equal(label(),prior);
+ }finally{globalThis.document=oldDoc;globalThis.matchMedia=oldMedia;}
 });

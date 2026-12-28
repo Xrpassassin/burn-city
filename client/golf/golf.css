@@ -110,6 +110,9 @@ body.golf-compact{min-height:0;grid-template-columns:minmax(0,1fr);grid-template
  .golf-compact header{padding:2px 8px}
  .golf-compact header h1{font-size:18px}
  .golf-compact #stats{padding:3px 6px}
+ /* One status row recovers space for longer shot messages on wider system
+    fonts without shrinking the course or any 44px touch target. */
+ .golf-compact #stats b{display:inline;margin-inline-start:4px}
  .golf-compact #field{grid-area:3/1}
  .golf-compact form.compact-controls{grid-area:3/2;align-self:stretch;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto auto auto auto;gap:3px 4px;padding:3px 4px;border-radius:0;border-top:0;overflow:visible}
  .compact-controls .club{grid-template-columns:25px minmax(0,1fr);font-size:10px;line-height:10px}

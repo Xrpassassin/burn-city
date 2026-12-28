@@ -171,7 +171,14 @@ async function confront(player,observer){
   }
   await p.waitForFunction(()=>window.__city.P.near?.label==='Confront '+window.__residentTestTarget.name,null,{timeout:60000});
   const prev=(await read(p)).row[6], sentBefore=requests.filter(m=>m.op==='resident-confront').length;
-  const startled=(page,expectChat=false)=>page.waitForFunction(({prev,expectChat,draft})=>{
+  // Start CDP on the phone's rendered proof, before either JSHandle is
+  // serialized. The independent actor render can arrive after recovery.
+  let reconnect;
+  if(reactionReconnect)await other.exposeBinding('__residentReconnectFromRender',(_,before)=>{
+    reconnect=reconnectResident(observer,player,{prepared:reactionReconnect,before,start:bystander});
+    reconnect.catch(()=>{}); // Joined below after both pose assertions.
+  });
+  const startled=(page,expectChat=false)=>page.waitForFunction(({prev,expectChat,draft,trigger})=>{
     const a=window.__cityCitizens.agents.find(a=>a.named?.id===window.__residentTestTarget.id),r=window.__citySharedResidents?.find(r=>r[0]===window.__residentTestTarget.id);
     if(a?.slot?.root.visible&&a.sharedResidentState==='startled'&&a.sharedReactionW>.25&&r?.[6]>prev&&r?.[7]==='startled'){
       const s=a.slot,armDelta=Math.max(0,...[s.bones?.upperarmR,s.bones?.upperarmL].filter(arm=>arm&&s.saved?.has(arm)).map(arm=>arm.quaternion.angleTo(s.saved.get(arm))));
@@ -179,9 +186,11 @@ async function confront(player,observer){
       const chat={open:window.__npcChatOpen===true,paused:q?.dataset.sharedPaused==='true',inputDisabled:input?.disabled,sendDisabled:q?.querySelector('button[type=submit]')?.disabled,draft:input?.value,notice:notice?.textContent,noticeVisible:!!notice&&!notice.hidden,provokeHidden:q?.querySelector('.npcc-confront')?.hidden};
       if(armDelta<.15||a.bub?.classList.contains('on')||label==='Talk to '+window.__residentTestTarget.name||!a.tag.classList.contains('czSharedStartled'))return false;
       if(expectChat&&(!chat.open||!chat.paused||!chat.inputDisabled||!chat.sendDisabled||chat.draft!==draft||!chat.noticeVisible||!chat.provokeHidden||getComputedStyle(a.tag).visibility==='hidden'))return false;
-      return {revision:r[6],row:r,pitch:s.root.rotation.x,armDelta,weight:a.sharedReactionW,active:window.__cityWanted.active,label,chat};
+      const proof={revision:r[6],row:r,pitch:s.root.rotation.x,armDelta,weight:a.sharedReactionW,active:window.__cityWanted.active,label,chat};
+      if(trigger)return window.__residentReconnectFromRender({revision:proof.revision,row:proof.row}).then(()=>proof);
+      return proof;
     }return false;
-  },{prev,expectChat,draft},{timeout:25000}).then(h=>h.jsonValue());
+  },{prev,expectChat,draft,trigger:page===other&&!!reactionReconnect},{timeout:25000}).then(h=>h.jsonValue());
   const renders=Promise.all([startled(p),startled(other,pauseChat)]);
   // Issue the actual native input. Both observers independently sample their rendered pose.
   if(touch)await p.locator('#tUse').tap();else await p.keyboard.press('KeyE');
@@ -198,7 +207,7 @@ async function confront(player,observer){
   assert.equal(requests.filter(m=>m.op==='resident-confront').length,sentBefore+1);
   assert.equal(requests.findLast(m=>m.op==='resident-confront')?.npc,id,'native contextual action selected exact resident');
   const ack=events.findLast(m=>m.why==='resident-confront'&&m.id===self);assert.equal(ack?.heat,2);
-  if(reactionReconnect)await reconnectResident(observer,player,{prepared:reactionReconnect,before:{revision:b.revision,row:b.row},start:bystander});
+  if(reactionReconnect){assert.ok(reconnect);await reconnect;}
   if(process.env.RESIDENT_SHOTS&&!reactionReconnect)await Promise.all([p.screenshot({path:process.env.RESIDENT_SHOTS+'/reaction-'+(touch?'touch':'desktop')+'-actor.png'}),other.screenshot({path:process.env.RESIDENT_SHOTS+'/reaction-'+(touch?'touch':'desktop')+'-observer.png'})]);
   await Promise.all([p,other].map(page=>page.waitForFunction(prev=>{const a=window.__cityCitizens.agents.find(a=>a.named?.id===window.__residentTestTarget.id),r=window.__citySharedResidents?.find(r=>r[0]===window.__residentTestTarget.id);return r?.[6]>prev&&r?.[7]==='normal'&&a?.sharedResidentState==='normal'&&a.sharedReactionW<.1;},a.revision,{timeout:30000})));
   if(pauseChat){
@@ -251,6 +260,14 @@ async function prepareReconnect(player){
     if(ws?.readyState!==WebSocket.OPEN)throw new Error('expected current open native city socket');
     window.__residentTestSocket=ws;
     window.__residentTestClose=null;
+    // Audit the actual socket through the offline event, including frames
+    // delivered between the CDP command and the browser's network change.
+    let latest;
+    ws.addEventListener('message',e=>{
+      const row=JSON.parse(e.data).residents?.find(r=>r[0]===window.__residentTestTarget.id);
+      if(row)latest=row;
+    });
+    addEventListener('offline',()=>{window.__residentOfflineRow=latest;},{once:true});
     ws.addEventListener('close',e=>{window.__residentTestClose={at:performance.now(),row:window.__citySharedResidents,enabled:window.__citySharedResidentEnabled,code:e.code,reason:e.reason};},{once:true});
     window.__residentTestOfflineAt=null;window.__residentTestOfflineReaction=null;window.__residentTestOfflineSocket=null;addEventListener('offline',()=>{window.__residentTestOfflineAt=performance.now();window.__residentTestOfflineReaction=window.__residentTestOriginal?.sharedResidentState??null;window.__residentTestOfflineSocket={same:ws===window.__cityNet?.ws,state:ws.readyState};},{once:true});
   });
@@ -265,7 +282,11 @@ async function reconnectResident(player,observer,during=null){
   const {dev}=during?.prepared??await prepareReconnect(player);
   let offline=false;
   try{
-    if(during)assert.equal(Array.from(player.frames.values()).at(-1)?.[7],'startled','native offline begins while latest received shared row is startled');
+    if(during){
+      const latest=Array.from(player.frames.values()).at(-1);
+      assert.equal(latest?.[7],'startled','native offline begins while latest received shared row is startled');
+      assert.deepEqual(latest,before.row);
+    }
     await dev.send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0,connectionType:'none'});offline=true;
     const absent=()=>p.waitForFunction(()=>{
       const a=window.__residentTestOriginal;
@@ -275,7 +296,12 @@ async function reconnectResident(player,observer,during=null){
     // close the socket (Chromium can leave it OPEN despite network loss).
     const offlineSocket=await p.waitForFunction(()=>window.__residentTestOfflineAt!==null&&!navigator.onLine?window.__residentTestOfflineSocket:false,null,{timeout:10000}).then(h=>h.jsonValue());
     assert.ok(offlineSocket.same||offlineSocket.state===3,'exact previously captured native city socket at offline, or already closed');
-    if(during){const state=await p.evaluate(()=>window.__residentTestOfflineReaction);assert.equal(state,'startled','native offline event during visible shared reaction');console.log('native offline began during rendered shared reaction',JSON.stringify({target:id,revision:before.revision,state}));}
+    if(during){
+      const {state,row}=await p.evaluate(()=>({state:window.__residentTestOfflineReaction,row:window.__residentOfflineRow}));
+      assert.equal(state,'startled','native offline event during visible shared reaction');
+      assert.deepEqual(row,before.row,'no newer shared row before native offline');
+      console.log('native offline began during rendered shared reaction',JSON.stringify({target:id,revision:before.revision,received:row[6],state}));
+    }
     await absent();
     await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
     const beforeClose=await p.evaluate(()=>{const a=window.__residentTestOriginal;return {at:performance.now(),offlineAt:window.__residentTestOfflineAt,online:navigator.onLine,socketState:window.__cityNet?.ws?.readyState??null,row:window.__citySharedResidents,hidden:a.hidden,visible:!!a.slot?.root.visible,authority:a.authorityBound,revision:a.sharedResidentRevision??null,label:window.__city.P.near?.label??null}});

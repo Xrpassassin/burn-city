@@ -40,3 +40,6 @@ const c = { x: 0, z: 0, yaw: 0, state: 'perch' }; pigeonStep(c, .1, 30, true); a
 // ducks stay on their circle
 const dk = { x: 3, z: 4, r: 2.5, w: .2, ph: 1 }; for (const t of [0, 5, 33]) { const p = duckPos(dk, t); near(Math.hypot(p.x - 3, p.z - 4), 2.5); assert.ok(Math.abs(p.bob) <= .025); }
 console.log('cityprops-core: ok');
+
+// Actual arcade cartridge and proximity regression.
+await import("./arcade-cabinet-core.test.mjs");

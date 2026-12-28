@@ -1,0 +1,159 @@
+// Run against an isolated local BURN City server: node scripts/arcade/cabinet-native.cjs http://127.0.0.1:PORT /tmp/proof
+// Uses ordinary city input, real prop interaction, actual NES canvas, and never teleports an active player.
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+const {mkdirSync}=require('node:fs');
+(async()=>{
+ const base=new URL(process.argv[2]).origin,shots=process.argv[3];assert.equal(new URL(base).hostname,'127.0.0.1');assert.ok(shots);mkdirSync(shots,{recursive:true});
+ const browser=await chromium.launch({...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{}),args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});
+ const params={mode:'explore',q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:base,weather:'clear'};
+ const ready=p=>p.waitForFunction(()=>window.__ready&&window.__cityLife?.ready&&window.__cityProps?.ready&&window.__cityWanted?.canLeaveForPractice===true&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:150000});
+ async function mount(ctx){await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());await ctx.routeWebSocket(url=>url.origin!==base.replace(/^http/,'ws'),ws=>ws.close());}
+ async function site(p){return p.evaluate(async()=>{
+  const {layoutShops}=await import('/js/cityprops-core.mjs'),{arcadeApproach}=await import('/js/arcade-cabinet-core.mjs');
+  const cabinet=layoutShops(window.__cityLife.shops).arcade.at(-1),at=arcadeApproach(cabinet);return {cabinet,at};
+ });}
+ async function getPose(p){return p.evaluate(()=>({xyz:window.__city.P.pos.toArray(),pitch:window.__city.input.yp.pitch,yaw:window.__city.input.yp.yaw,mode:window.__city.getMode(),lock:!!window.__exploreLock?.()}));}
+ async function touchAt(ctx,p,selector,hold=0,delta=0,wait=null){
+  const box=await p.locator(selector).boundingBox();assert.ok(box,'touch target exists '+selector);
+  const x=box.x+box.width/2,y=box.y+box.height/2,cdp=await ctx.newCDPSession(p);
+  try{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+   if(delta)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y+delta}]});
+   if(wait)await wait();else if(hold)await p.waitForTimeout(hold);
+  }finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();}
+ }
+ try{
+  for(const [name,w,h,touch] of [['desktop',960,640,false],['portrait',390,844,true],['landscape',568,320,true]]){
+   if(process.env.PROFILE&&name!==process.env.PROFILE)continue;
+   const ctx=await browser.newContext({viewport:{width:w,height:h},deviceScaleFactor:1,isMobile:touch,hasTouch:touch,serviceWorkers:'block'});
+   await mount(ctx);
+   await ctx.addInitScript(()=>{const put=CanvasRenderingContext2D.prototype.putImageData;window.__arcadeDraws=0;CanvasRenderingContext2D.prototype.putImageData=function(...a){if(this.canvas.closest('#bcArcadeCabinet'))window.__arcadeDraws++;return put.apply(this,a);};});
+   const p=await ctx.newPage(),faults=[],loads=[];p.on('pageerror',e=>faults.push(e.message));p.on('request',r=>{if(/\/arcade\/|\/vendor\/jsnes-3\.1\.0\//.test(new URL(r.url()).pathname))loads.push(new URL(r.url()).pathname);});
+   await p.goto(base+'/?'+new URLSearchParams(params),{waitUntil:'commit'});await ready(p);
+   const {cabinet,at}=await site(p),initial=await getPose(p);
+   console.log(name,initial,at);
+   assert.equal(initial.mode,'explore');assert.equal(initial.lock,false);assert.deepEqual(loads,[]);
+   await p.screenshot({path:shots+'/'+name+'-spawn.png'});
+   // Follow the boulevard, passing the central tower on its east side.
+   async function walk(axis,target,fast=true){
+    const current=async()=> (await getPose(p)).xyz[axis==='x'?0:2];
+    for(let n=0;n<6;n++){
+     const dist=target-await current(),dir=Math.sign(dist);
+     if(Math.abs(dist)<(fast?1.25:.19))return;
+     const run=fast&&Math.abs(dist)>5;
+     const wait=()=>p.waitForFunction(({axis,target,dir,margin})=>(target-__city.P.pos[axis])*dir<=margin,{axis,target,dir,margin:run?.75:.14},{timeout:110000});
+     const key=axis==='x'?(dir>0?'d':'a'):(dir>0?'s':'w');
+     if(!touch){
+      if(run)await p.keyboard.down('Shift');
+      await p.keyboard.down(key);
+      try{await wait()}finally{await p.keyboard.up(key);await p.keyboard.up('Shift')}
+     }else{
+      const center=async(sel,id)=>{const b=await p.locator(sel).boundingBox();return {x:b.x+b.width/2,y:b.y+b.height/2,id}};
+      const joy=await center('#joy',1),points=[joy],session=await ctx.newCDPSession(p);
+      const send=type=>session.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:points});
+      try{
+       await send('touchStart');
+       if(run){points.push(await center('#tRun',2));await send('touchStart')}
+       joy[axis==='x'?'x':'y']+=dir*(run?54:24);
+       await send('touchMove');await wait();
+      }finally{await send('touchEnd');await session.detach()}
+     }
+     console.log(axis,target,await current());
+    }
+    assert.fail('missed waypoint '+target);
+   }
+   await walk('z',-18);await walk('x',15);await walk('z',19);await walk('x',1.5,false);
+   await walk('z',at.z);await walk('z',at.z,false);await walk('x',at.x,false);
+   // Face the cabinet with a normal camera drag.
+   if(touch){
+    const cdp=await ctx.newCDPSession(p);
+    for(let i=0;i<2;i++){
+     for(const [type,dx] of [['touchStart',0],['touchMove',157],['touchEnd',0]])
+      await cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x:w*.39+dx,y:h*.42}]});
+    }
+    await cdp.detach();
+   }else{
+    await p.mouse.move(190,300);await p.mouse.down({button:'right'});await p.mouse.move(751,300);await p.mouse.up({button:'right'});
+   }
+   console.log('at cabinet',await getPose(p),await p.locator('#prompt').innerText());
+   await p.waitForTimeout(900);
+   await p.waitForFunction(()=>document.querySelector('#prompt')?.textContent.includes('Play Ember Catcher')&&getComputedStyle(document.querySelector('#prompt')).display!=='none',null,{timeout:35000});
+   const approach=await getPose(p);assert.ok(Math.abs(approach.yaw+Math.PI/2)<.05);assert.ok(Math.hypot(approach.xyz[0]-initial.xyz[0],approach.xyz[2]-initial.xyz[2])>.6);
+   assert.ok(Math.hypot(approach.xyz[0]-at.x,approach.xyz[2]-at.z)<=.4);assert.ok(Math.abs(approach.xyz[1])<.15);
+   await p.screenshot({path:shots+'/'+name+'-approach.png'});
+   const press=()=>touch?touchAt(ctx,p,'#tUse'):p.keyboard.press('e');
+   const back=()=>touch?touchAt(ctx,p,'#bcArcadeCabinet header button'):p.keyboard.press('Escape');
+   const restore=async()=>{
+    await p.locator('#bcArcadeCabinet').waitFor({state:'detached'});
+    assert.deepEqual(await getPose(p),approach);
+    assert.ok(await p.evaluate(()=>{
+     const {keys,tb,joy}=__city.input;
+     return !Object.values(keys).some(Boolean)&&!Object.values(tb).some(Boolean)&&!joy.x&&!joy.y&&joy.id===null;
+    }));
+    await p.waitForFunction(()=>document.querySelector('#prompt')?.textContent.includes('Play Ember Catcher')&&document.querySelector('#prompt').offsetWidth);
+   };
+   if(!touch)for(const file of ['jsnes.min.js','ember-catcher.nes']){
+    let release,hit;
+    const delayed=new Promise(r=>release=r),seen=new Promise(r=>hit=r);
+    await p.route('**/'+file,async r=>{hit();await delayed;await r.continue().catch(()=>{});},{times:1});
+    await press();await p.locator('#bcArcadeCabinet[open]').waitFor();
+    await seen;await back();await restore();release();
+    await p.waitForTimeout(600);assert.equal(await p.evaluate(()=>window.__arcadeDraws),0);
+    console.log('cancelled',file);
+   }
+   const use=async()=>{const prev=await p.evaluate(()=>window.__arcadeDraws);await press();await p.locator('#bcArcadeCabinet[open]').waitFor();await p.waitForFunction(n=>!document.querySelector('#bcArcadeCabinet .arcade-direction')?.disabled&&window.__arcadeDraws>=n+15,prev,{timeout:30000});};
+   await use();
+   const opened=await getPose(p);assert.equal(opened.lock,true);assert.deepEqual(opened.xyz,approach.xyz);assert.equal(opened.yaw,approach.yaw);
+   const canvas=p.locator('#bcArcadeCabinet canvas');
+   const score=()=>p.evaluate(()=>{const c=document.querySelector('#bcArcadeCabinet canvas');return Array.from(c.getContext('2d').getImageData(80,40,16,8).data).join(',');});
+   const zero=await score();
+   await p.waitForFunction(z=>{const c=document.querySelector('#bcArcadeCabinet canvas');return Array.from(c.getContext('2d').getImageData(80,40,16,8).data).join(',')!==z;},zero,{timeout:35000});
+   const pixelX=()=>p.evaluate(()=>{const a=document.querySelector('#bcArcadeCabinet canvas').getContext('2d').getImageData(0,193,256,1).data;for(let i=0;i<256;i++)if(a[i*4]||a[i*4+1]||a[i*4+2])return i;return -1;});
+   const one=await score();
+   const before=await pixelX();assert.ok(before>=0);
+   const move=()=>p.waitForFunction(x=>{const a=document.querySelector('#bcArcadeCabinet canvas').getContext('2d').getImageData(0,193,256,1).data;for(let i=0;i<256;i++)if(a[i*4]||a[i*4+1]||a[i*4+2])return i>=x+30;return false;},before,{timeout:20000});
+   if(touch)await touchAt(ctx,p,'#bcArcadeCabinet .arcade-direction:nth-child(2)',0,0,move);
+   else{await p.keyboard.down('ArrowRight');try{await move();}finally{await p.keyboard.up('ArrowRight');}}
+   const after=await pixelX();assert.ok(after>=before+30&&after<=178);
+   await p.waitForFunction(one=>{
+    const c=document.querySelector('#bcArcadeCabinet canvas');
+    return Array.from(c.getContext('2d').getImageData(80,40,16,8).data).join(',')!==one;
+   },one,{timeout:35000});
+   assert.notEqual(await score(),zero);console.log('second catch',before,after,await p.evaluate(()=>__arcadeDraws));
+   const bounds=await p.evaluate(()=>{const d=document.querySelector('#bcArcadeCabinet');return [...d.querySelectorAll('button,canvas')].map(n=>{const b=n.getBoundingClientRect();return {tag:n.tagName,w:b.width,h:b.height,inside:b.left>=0&&b.top>=0&&b.right<=innerWidth+.5&&b.bottom<=innerHeight+.5};});});
+   assert.ok(bounds.every(x=>x.inside&&x.w>=44&&x.h>=44),'screen/buttons must fit and touch targets >=44 '+JSON.stringify(bounds));
+   await p.screenshot({path:shots+'/'+name+'-playing.png'});
+   if(!touch){
+    const session=await ctx.newCDPSession(p);
+    await session.send('Emulation.setFocusEmulationEnabled',{enabled:false});
+    await p.evaluate(()=>{
+     window.transitions=[];
+     for(const type of ['blur','focus','visibilitychange'])
+      (type==='visibilitychange'?document:window).addEventListener(type,()=>transitions.push([type,document.hidden,__arcadeDraws]));
+    });
+    const other=await ctx.newPage();await other.bringToFront();
+    await p.waitForFunction(()=>!document.hasFocus(),null,{polling:100});
+    const paused=await p.evaluate(()=>__arcadeDraws);
+    await p.waitForTimeout(500);assert.equal(await p.evaluate(()=>__arcadeDraws),paused);
+    await session.send('Page.setWebLifecycleState',{state:'frozen'});
+    await p.waitForTimeout(400);
+    await session.send('Page.setWebLifecycleState',{state:'active'});
+    await p.bringToFront();await other.close();
+    await p.waitForFunction(n=>__arcadeDraws>n,paused);
+    console.log('native transitions',await p.evaluate(()=>transitions));
+    await session.detach();
+   }
+   await back();
+   await p.locator('#bcArcadeCabinet').waitFor({state:'detached'});
+   const returned=await getPose(p);assert.equal(returned.lock,false);assert.deepEqual(returned.xyz,approach.xyz);assert.equal(returned.yaw,approach.yaw);
+   const idle=await p.evaluate(()=>window.__arcadeDraws);await p.waitForTimeout(500);assert.equal(await p.evaluate(()=>window.__arcadeDraws),idle);
+   await p.waitForFunction(()=>document.querySelector('#prompt')?.textContent.includes('Play Ember Catcher'),null,{timeout:20000});
+   await use();if(touch)await touchAt(ctx,p,'#bcArcadeCabinet header button');else await p.keyboard.press('Escape');
+   await p.locator('#bcArcadeCabinet').waitFor({state:'detached'});assert.deepEqual((await getPose(p)).xyz,approach.xyz);
+   assert.equal(loads.filter(x=>x.endsWith('jsnes.min.js')).length,1);
+   assert.equal(loads.filter(x=>x.endsWith('ember-catcher.nes')).length,touch?2:4);
+   await restore();console.log("draws",idle);assert.deepEqual(faults,[]);console.log(name,JSON.stringify({initial,approach,opened,returned,before,after,bounds,loads}));
+   await ctx.close();
+  }
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

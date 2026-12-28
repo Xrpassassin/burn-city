@@ -4,6 +4,7 @@
 // Phone-first: every prop is an InstancedMesh (one draw call per material, untextured materials are baked into
 // one vertex-colour material), small textures, distance culling, fewer birds on phones. Disable with ?props=0.
 import * as THREE from 'three';
+import { arcadeApproach, arcadeDistance, arcadeCanOffer, ARCADE_USE_RADIUS } from './arcade-cabinet-core.mjs';
 import { placeYardEntrance } from './roost-yard.mjs';
 import { createPiratePartyBarge } from './pirate-party-barge.mjs';
 import { createChickenWaterfront } from './chicken-run-waterfront.mjs';
@@ -81,6 +82,27 @@ async function init() {
   const VM = kit(part(vend, 'body'), lay.vending.length, 'vending', grp); lay.vending.forEach((p, i) => VM.set(i, place(p.x, 0, p.z, p.yaw))); VM.commit(lay.vending.length);
   const AM = kit(part(arc, 'body'), lay.arcade.length, 'arcade', grp); lay.arcade.forEach((p, i) => AM.set(i, place(p.x, 0, p.z, p.yaw))); AM.commit(lay.arcade.length);
   for (const p of shopPropFootprints(lay)) c.colliders.push(p);
+  // Only the existing rightmost Pixel Arcade cabinet, from its ordinary street-facing approach.
+  // Dynamic import defers emulator UI and vendor until the player deliberately uses it.
+  const cabinet=lay.arcade.at(-1),arcadeAt=arcadeApproach(cabinet);
+  if(arcadeAt&&window.__cityScene==='xrpl'&&Q.get('arcade')!=='0'){
+    const allowed=()=>arcadeCanOffer({ready:window.__ready===true,scene:window.__cityScene,mode:c.getMode(),grounded:c.P.onGround,
+      passive:window.__cityWanted?.canLeaveForPractice===true&&!window.__cityWanted?.active,
+      blocked:!!(c.privateLayer?.active||window.__wildsTravelLocked?.()||window.__exploreLock?.()||
+        window.__estatesIslandLive?.active||window.__estateInteriorId||window.__burnTowerOpen||window.__boat?.active||
+        window.__skate?.active||window.__traffic?.loaners?.active||window.__fleetShip?.()||window.__jet?.on||
+        window.__jet?.fly||window.__web?.WEB?.on||window.__npcChatOpen||document.querySelector('dialog[open]')||
+        (window.__citySpace?.state?.()?.stage||'parked')!=='parked')});
+    let loading=false;
+    const use=async()=>{if(loading||!allowed()||arcadeDistance(arcadeAt,c.P.pos)>ARCADE_USE_RADIUS)return;
+      loading=true;try{const mod=await import('../arcade/cabinet.mjs');
+        if(allowed()&&arcadeDistance(arcadeAt,c.P.pos)<=ARCADE_USE_RADIUS)mod.openArcadeCabinet(c);
+      }catch{window.__bcToast?.('Arcade unavailable. Please try again.');}finally{loading=false;}
+    };
+    const interact=p=>{const d=arcadeDistance(arcadeAt,p);return !loading&&d<=ARCADE_USE_RADIUS&&allowed()?{d,label:'Play Ember Catcher',act:use}:null;};
+    (window.__interactors||=[]).push(interact);
+  }
+
 
   // --- pigeons: perched copies + two wing poses for the ones flying off
   const spawn = L.spawn || { x: 0, z: 52 };

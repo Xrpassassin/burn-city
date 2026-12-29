@@ -1,7 +1,7 @@
 import {mountMap} from './hole-map.mjs';
 import * as THREE from 'three';
 import {COURSE,CLUBS,createPractice,WINDS,readBest,saveBest,recommend,bearing,distance,clamp,SWING_DURATION,shotFeedback,greenRead,greenReadText} from './physics.mjs';
-import {HOLES,FOUR_HOLES,FIVE_HOLES,SIX_HOLES,SEVEN_HOLES,modelFor} from './course.mjs';
+import {HOLES,FOUR_HOLES,FIVE_HOLES,SIX_HOLES,SEVEN_HOLES,EIGHT_HOLES,modelFor} from './course.mjs';
 import {createRound,readRoundBest,saveRoundBest} from './round.mjs';
 import {makeScene} from './scene.mjs';
 import {makeGolfer} from './avatar.mjs';
@@ -54,17 +54,17 @@ try{
   $('message').textContent='Golf needs WebGL. Your city position is saved; use City to return.';$('controls').querySelectorAll('input,button,select').forEach(e=>e.disabled=true);$('roundFormat').disabled=true;throw new Error('Golf WebGL unavailable');
 }
 const params=new URLSearchParams(leave?'swing=1&compact=1&courseart=1':location.search),debug=params.has('debug');
-let round4=params.get('round')==='4',round5=params.get('round')==='5',round6=params.get('round')==='6',round7=params.get('round')==='7',roundPreview=params.get('round')==='1'||round4||round5||round6||round7;
+let round4=params.get('round')==='4',round5=params.get('round')==='5',round6=params.get('round')==='6',round7=params.get('round')==='7',round8=params.get('round')==='8',roundPreview=params.get('round')==='1'||round4||round5||round6||round7||round8;
 const gesturePreview=params.get('swing')==='1'||roundPreview,greenReadEnabled=params.get('greenread')!=='0';
 const compactPreview=gesturePreview&&(params.get('compact')==='1'||roundPreview&&params.get('compact')!=='0');
 const artPreview=params.get('courseart')==='1'||roundPreview&&params.get('courseart')!=='0';
 const cypressGrove=!params.has('cypressgrove')||params.get('cypressgrove')==='1';
-let roundHoles=round7?SEVEN_HOLES:round6?SIX_HOLES:round5?FIVE_HOLES:round4?FOUR_HOLES:HOLES,roundOpts={extended:round4,five:round5,six:round6,seven:round7};
+let roundHoles=round8?EIGHT_HOLES:round7?SEVEN_HOLES:round6?SIX_HOLES:round5?FIVE_HOLES:round4?FOUR_HOLES:HOLES,roundOpts={extended:round4,five:round5,six:round6,seven:round7,eight:round8};
 let round=0,activeRound=roundPreview?createRound(roundOpts):null;
 const newPractice=()=>createPractice(gesturePreview?{wind:WINDS[round%WINDS.length]}:{});
 let course=activeRound?.course??COURSE,model=modelFor(course),game=activeRound?.game??newPractice();
 const format=$('roundFormat');
-let currentFormat=round7?'7':round6?'6':round5?'5':round4?'4':roundPreview?'1':'0';
+let currentFormat=round8?'8':round7?'7':round6?'6':round5?'5':round4?'4':roundPreview?'1':'0';
 format.value=currentFormat;
 function canChangeFormat(){
  const state=game.state,score=activeRound?.snapshot();
@@ -72,14 +72,14 @@ function canChangeFormat(){
 }
 on(format,'change',()=>{
  const choice=format.value;
- if(!canChangeFormat()||!['0','1','4','5','6','7'].includes(choice)||choice===currentFormat){format.value=currentFormat;return}
+ if(!canChangeFormat()||!['0','1','4','5','6','7','8'].includes(choice)||choice===currentFormat){format.value=currentFormat;return}
  if(leave){
    // Reset in place. Keep the canvas, rig, map and input bindings across formats.
    releaseGesture();
    currentFormat=choice;
-   round4=choice==='4';round5=choice==='5';round6=choice==='6';round7=choice==='7';roundPreview=choice!=='0';
-   roundHoles=round7?SEVEN_HOLES:round6?SIX_HOLES:round5?FIVE_HOLES:round4?FOUR_HOLES:HOLES;
-   roundOpts={extended:round4,five:round5,six:round6,seven:round7};
+   round4=choice==='4';round5=choice==='5';round6=choice==='6';round7=choice==='7';round8=choice==='8';roundPreview=choice!=='0';
+   roundHoles=round8?EIGHT_HOLES:round7?SEVEN_HOLES:round6?SIX_HOLES:round5?FIVE_HOLES:round4?FOUR_HOLES:HOLES;
+   roundOpts={extended:round4,five:round5,six:round6,seven:round7,eight:round8};
    round=0;lastRoundAction=-Infinity;
    activeRound=roundPreview?createRound(roundOpts):null;
    setFormatLabels();
@@ -104,6 +104,7 @@ function setFormatLabels(){
   classes.toggle('golf-round-five',round5);
   classes.toggle('golf-round-six',round6);
   classes.toggle('golf-round-seven',round7);
+  classes.toggle('golf-round-eight',round8);
   $('best').parentElement.firstChild.textContent=roundPreview?'Round best':'Best';
   $('result').replaceChildren();
   $('result').setAttribute('role','status');
@@ -194,6 +195,8 @@ if(gesturePreview){
   on(ballControl,'pointercancel',e=>{if(e.pointerId===pointer)releaseGesture()});
   on(ballControl,'lostpointercapture',e=>{if(e.pointerId===pointer)releaseGesture()});
   window.addEventListener('blur',releaseGesture,{signal});
+  // A captured point from the old viewport cannot be compared with the new pad.
+  on(window,'resize',()=>{if(pointer!==null)releaseGesture()});
   cleanup(releaseGesture);
 }
 
@@ -270,7 +273,7 @@ function roundHUD(s){
   $('course-label').textContent='EMBER LINKS · '+(course===COURSE?'CINDER GREEN':course.name.toUpperCase());
   $('best').textContent=readRoundBest(getStorage(),roundOpts)??'—';
   $('restart').textContent=s.phase==='holed'?(score.complete?'New round':'Next hole'):'Restart';
-  $('restart').setAttribute('aria-label',s.phase==='holed'?(score.complete?'Start new '+(round7?'seven':round6?'six':round5?'five':round4?'four':'three')+'-hole round':'Continue to hole '+(course.hole+1)):'Restart '+(round7?'seven':round6?'six':round5?'five':round4?'four':'three')+'-hole round');
+  $('restart').setAttribute('aria-label',s.phase==='holed'?(score.complete?'Start new '+(round8?'eight':round7?'seven':round6?'six':round5?'five':round4?'four':'three')+'-hole round':'Continue to hole '+(course.hole+1)):'Restart '+(round8?'eight':round7?'seven':round6?'six':round5?'five':round4?'four':'three')+'-hole round');
   if(s.phase!=='holed')return;
   const result=$('result'),title=document.createElement('strong'),summary=document.createElement('small'),card=document.createElement('div');
   title.textContent=score.complete?'Round complete · '+score.total+' strokes':'Hole '+course.hole+' · '+s.strokes+' strokes · '+scoreName(s.strokes-course.par);

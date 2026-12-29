@@ -47,7 +47,7 @@ export function courseGroundArt(course=COURSE){
   // Copper Ridge's narrower second mowing pattern catches slightly more
   // sun; mapped sand has a shallow darker lip at the real lie boundary.
   // The entire effect lives in the existing single terrain texture.
-  if(course.split||course.drop||course.valley){
+  if(course.split||course.drop||course.valley||course.dunes){
    if(lie==='fairway'&&fairwayRoute?.(x,z)==='right')light+=.045;
    if(lie==='sand'){
     let edge=0;for(const [di,dj] of [[-1,0],[1,0],[0,-1],[0,1],[-2,0],[2,0],[0,-2],[0,2]]){
@@ -61,7 +61,11 @@ export function courseGroundArt(course=COURSE){
    // grass masquerading as a water hazard. No extra shader or draw calls.
    light+=Math.exp(-22*Math.sin(z*.48+x*.15)**2)*.13;
   }
-  const c=colors[lie]||colors.rough;
+  // Duneland rough fades to dry straw on exposed sand ridges, keeping
+  // the actual playable rough/first-cut/fairway mask entirely intact.
+  const c=course.dunes&&lie==='rough'?
+    colors.rough.map((v,k)=>mix(v,[146,137,81][k],.48+.16*coarse+.10*Math.sin(z*.11+x*.21))):
+    colors[lie]||colors.rough;
   for(let k0=0;k0<3;k0++)pixels[k*4+k0]=Math.round(Math.max(0,Math.min(255,mix(c[k0],colors.firstCut[k0],cut)*light)));
   pixels[k*4+3]=255;
  }
@@ -120,4 +124,19 @@ export function valleyTerrainAxes(course){
   return coords;
  };
  return {x:axis(b.minX,b.maxX,l.x,l.rx),z:axis(b.minZ,b.maxZ,l.z,l.rz)};
+}
+
+// Deterministic windblown marram clumps. Every blade root is on the same
+// surface sampler as physics; keep the sparse decorative tufts in rough
+// and clear of the fairway apron, not fake hazards.
+export function duneTussocks(course){
+ if(!course.dunes)return [];
+ const {surfaceAt,heightAt}=modelFor(course),b=course.bounds,out=[];
+ for(let j=0;j<28;j++)for(let i=0;i<14;i++){
+  const x=b.minX+3+(i+hash(i,j))*((b.maxX-b.minX-6)/14);
+  const z=b.minZ+3+(j+hash(j,i+80))*((b.maxZ-b.minZ-6)/28);
+  if(hash(i+55,j)<.20||![-1,0,1].every(dx=>[-1,0,1].every(dz=>surfaceAt(x+dx*1.5,z+dz*1.5)==='rough')))continue;
+  out.push({x,y:heightAt(x,z),z,scale:.65+hash(i,j+90)*.9,yaw:(hash(i+17,j)-.5)*.9});
+ }
+ return out.slice(0,250);
 }

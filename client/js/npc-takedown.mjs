@@ -254,6 +254,8 @@ export function makeNpcTakedown({ world = () => window.__city, send = o => windo
     attack,
     near: () => !!nearTarget(world()),
     poseBody() { const w = world(); if (w && !wantedLocal()) combat.poseBody(w); },
+    // carjack fight-back (carjack.mjs): play my punch pose without hitting anyone (the server owns the knock-out)
+    melee(hit = true) { combat.melee(performance.now(), !!hit); },
     // presence channel (city.js)
     welcome(list) {
       server = Array.isArray(list);

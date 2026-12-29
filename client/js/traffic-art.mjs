@@ -48,6 +48,7 @@ export function loadStreetFleetData(){
 }
 // Quiet electric trims on a few ambient sedans and vans, never a different physics type.
 export function streetFleetStyle(car){
+ if(Number.isInteger(car.artStyle))return car.artStyle;   // a jacked car keeps the body it had in traffic
  if(car.spec||!Number.isInteger(car.i))return car.type;
  if(car.type===0&&car.i%7===1)return 8;
  if(car.type===4&&car.i%3===1)return 9;
@@ -114,3 +115,54 @@ export function courierWindowOpening(x,y,z){
  return x>a.minX&&x<a.maxX&&z>a.minZ&&z<a.maxZ&&y>a.minY&&y<a.maxY-Math.max(0,z-a.slopeStart)*a.slope;
 }
 export const courierWindowGLSL=(() => {const a=APERTURE;return `vCourierLocal.x>${a.minX}&&vCourierLocal.x<${a.maxX}&&vCourierLocal.z>${a.minZ}&&vCourierLocal.z<${a.maxZ}&&vCourierLocal.y>${a.minY}&&vCourierLocal.y<${a.maxY}-max(0.0,vCourierLocal.z-${a.slopeStart})*${a.slope}`;})();
+
+// Seated drivers (traffic-occupants.mjs, Dec 28, 2026): every street-fleet body gets tinted, see-through glass.
+// Glass vertices (the fleet's 3,5,9 glass colour) and, on the closed-cabin bodies (sedan, pickup, taxi, whose
+// greenhouse is a solid painted block just behind the panes), the block's upright faces inside the glass envelope
+// get a per-vertex cabin band (y0, y1, z0, z1) in the car's local space. The fragment shader screen-door discards
+// part of any fragment inside its band (tinted glass you can see the driver through) and darkens the rest. Band
+// triangles get their own vertices, so no body triangle ever interpolates a band. Returns the same part shape plus
+// `band` (Float32Array, 4 per vertex) and `tinted` (band triangle count), or the part unchanged when it has no glass.
+export const GLASS_RGB=Object.freeze([3,5,9]);
+const isGlass=(part,i)=>part.paint[i]===0&&part.color[i*3]===3&&part.color[i*3+1]===5&&part.color[i*3+2]===9;
+export function cabinGlass(part){
+ if(!part?.indices?.length)return part;
+ const n=part.paint.length,idx=part.indices,P=part.positions;
+ let y0=9,y1=-9,z0=9,z1=-9,gx=0,g=0;
+ for(let i=0;i<n;i++)if(isGlass(part,i)){g++;const x=Math.abs(P[i*3]),y=P[i*3+1],z=P[i*3+2];gx=Math.max(gx,x);y0=Math.min(y0,y);y1=Math.max(y1,y);z0=Math.min(z0,z);z1=Math.max(z1,z);}
+ if(!g)return {...part,band:null,tinted:0};
+ const band=[y0-.005,y1+.005,z0-.005,z1+.005];
+ // a triangle is "cabin glass" when it is glass, or an upright face lying inside the glass envelope
+ const tri=[];
+ for(let t=0;t<idx.length;t+=3){
+  const a=idx[t],b=idx[t+1],c=idx[t+2];
+  if(isGlass(part,a)&&isGlass(part,b)&&isGlass(part,c)){tri.push(1);continue;}
+  let inside=true;for(const v of [a,b,c]){const x=Math.abs(P[v*3]),y=P[v*3+1],z=P[v*3+2];if(x>gx+.02||y<y0-.03||y>y1+.06||z<z0-.06||z>z1+.06){inside=false;break;}}
+  if(inside){
+   const ux=P[b*3]-P[a*3],uy=P[b*3+1]-P[a*3+1],uz=P[b*3+2]-P[a*3+2],vx=P[c*3]-P[a*3],vy=P[c*3+1]-P[a*3+1],vz=P[c*3+2]-P[a*3+2];
+   const nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx,l=Math.hypot(nx,ny,nz)||1;
+   inside=Math.abs(ny/l)<.55;   // never the roof or the sill tops
+  }
+  tri.push(inside?2:0);
+ }
+ // rebuild: band triangles get private vertex copies
+ const pos=[...P],nrm=[...part.normals],col=[...part.color],paint=[...part.paint],bnd=new Array(n*4).fill(0),out=[];let tinted=0;
+ const used=new Uint8Array(n);for(let t=0;t<idx.length;t+=3)if(!tri[t/3])for(let j=0;j<3;j++)used[idx[t+j]]=1;
+ for(let t=0;t<idx.length;t+=3){
+  if(!tri[t/3]){out.push(idx[t],idx[t+1],idx[t+2]);continue;}
+  tinted++;
+  for(let j=0;j<3;j++){
+   let v=idx[t+j];
+   if(used[v]===1){const k=pos.length/3;pos.push(P[v*3],P[v*3+1],P[v*3+2]);nrm.push(part.normals[v*3],part.normals[v*3+1],part.normals[v*3+2]);col.push(part.color[v*3],part.color[v*3+1],part.color[v*3+2]);paint.push(part.paint[v]);bnd.push(0,0,0,0);v=k;}
+   else used[v]=2;
+   bnd[v*4]=band[0];bnd[v*4+1]=band[1];bnd[v*4+2]=band[2];bnd[v*4+3]=band[3];out.push(v);
+  }
+ }
+ if(pos.length/3>65535)return {...part,band:null,tinted:0};
+ return {...part,positions:pos,normals:nrm,color:col,paint,indices:out,band:new Float32Array(bnd),tinted,glassBand:band};
+}
+// Screen-door tint: keep ~45% of the band's fragments as dark glass, drop the rest (one opaque draw, no sorting).
+export const cabinGlassGLSL=`if(vCabinBand.y>0.0&&vCabinLocal.y>vCabinBand.x&&vCabinLocal.y<vCabinBand.y&&vCabinLocal.z>vCabinBand.z&&vCabinLocal.z<vCabinBand.w){
+ vec2 cg=floor(gl_FragCoord.xy);if(mod(cg.x+cg.y,2.0)>.5||mod(cg.y,4.0)<.5)discard;
+ diffuseColor.rgb=vec3(.035,.05,.065);
+}`;

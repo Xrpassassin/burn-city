@@ -14,7 +14,8 @@ import {MART_CURB,MART_FAR,martVisitRow,martCrosswalk} from './city-officer-mart
 import {NW_LAYOUT_V,NW_CURB,NW_FAR,nwCrossingRow,nwCrosswalk,nwRenderedGeometry} from './city-officer-nw-crossing-core.mjs';
 import {CITY_CURB_FLEET} from './city-curb-fleet.mjs';
 import {CARJACK,carjackOn} from './carjack-core.mjs';
-import {loadStreetFleetData,streetFleetStyle,streetFleetEnabled,writeConditionVapour,courierWindowMask,courierWindowGLSL} from './traffic-art.mjs';
+import {loadStreetFleetData,streetFleetStyle,streetFleetEnabled,writeConditionVapour,courierWindowMask,courierWindowGLSL,cabinGlass,cabinGlassGLSL} from './traffic-art.mjs';
+import {occupantsOn} from './traffic-occupants-core.mjs';
 import {fleetWearSurface} from './city-vehicle-wear.mjs';
 import { planLink as TC_planLink, BLVD } from './market-boulevard-core.mjs';
 
@@ -23,6 +24,7 @@ const CLASSIC = Q.get('traffic') === 'classic';
 const LOANER_PREVIEW = Q.get('garage') === 'preview';
 const WEAR_PREVIEW=LOANER_PREVIEW&&Q.get('vehicle-wear')==='1';
 const TEST = Q.has('traffictest') || Q.get('debug') === '1';
+const TINT = occupantsOn(location.search);   // seated drivers + see-through glass (?occupants=0 / ?caranim=0 = off)
 const TR = window.__traffic = { on: false, ready: false, classic: CLASSIC, error: null, update: null, ped: null, stats: () => ({ on: false, classic: CLASSIC }) };
 
 // ------------------------------------------------------------ vehicle models (local: +z forward, x right-hand = -x)
@@ -67,6 +69,11 @@ function vehicleMaterial(preview, streetFleet=false,courierWindow=false) {
     if(streetFleet){
       const color=THREE.ShaderChunk.color_vertex.replace('vColor.xyz *= instanceColor.xyz;','vColor.xyz *= mix(vec3(1.0), instanceColor.xyz, paintMask);');
       sh.vertexShader='attribute float paintMask;\n'+sh.vertexShader.replace('#include <color_vertex>',color);
+      // Tinted see-through cabins (seated drivers, traffic-occupants.mjs); ?occupants=0 keeps the opaque glass.
+      if(TINT){
+        sh.vertexShader='attribute vec4 cabinBand;\nvarying vec4 vCabinBand;\nvarying vec3 vCabinLocal;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvCabinBand=cabinBand;vCabinLocal=position;');
+        sh.fragmentShader='varying vec4 vCabinBand;\nvarying vec3 vCabinLocal;\n'+sh.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\n'+cabinGlassGLSL);
+      }
       if(courierWindow){
         sh.vertexShader='attribute float courierGlass;\nattribute float iCourierWindow;\nvarying float vCourierOpen;\nvarying vec3 vCourierLocal;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvCourierOpen=max(courierGlass,paintMask)*iCourierWindow;vCourierLocal=position;');
         sh.fragmentShader='varying float vCourierOpen;\nvarying vec3 vCourierLocal;\n'+sh.fragmentShader.replace('#include <clipping_planes_fragment>',`#include <clipping_planes_fragment>\nif(vCourierOpen>.5&&${courierWindowGLSL})discard;`);
@@ -127,7 +134,7 @@ if(vGlassDamage>.5){
 }`);
     };
   }
-  m.customProgramCacheKey = () => (WEAR_PREVIEW?'wear-':'')+(streetFleet?'street-':'classic-')+(courierWindow?'courier-window-':'')+(preview?'bc-traffic-veh-impact':'bc-traffic-veh-1'); return m;
+  m.customProgramCacheKey = () => (WEAR_PREVIEW?'wear-':'')+(streetFleet?(TINT?'street-tint-':'street-'):'classic-')+(courierWindow?'courier-window-':'')+(preview?'bc-traffic-veh-impact':'bc-traffic-veh-1'); return m;
 }
 function spriteTex() { const cv = document.createElement('canvas'); cv.width = cv.height = 64; const g = cv.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.25, 'rgba(255,255,255,.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(cv); return t; }
 
@@ -200,25 +207,26 @@ function build() {
   const legacyWear=wearBuffers(geo);
   const veh = new THREE.InstancedMesh(geo, vehicleMaterial(VEHICLE_DAMAGE), N); veh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); veh.frustumCulled = false; veh.count = 0; veh.name = 'traffic-vehicles'; veh.userData.traffic = true;
   veh.setColorAt(0, new THREE.Color(1, 1, 1)); grp.add(veh);
-  let fleet=null, fleetFailed=false;
+  let fleet=null, fleetFailed=false, seated=null;
   if(STREET_FLEET)void loadStreetFleetData()
     .then(decoded=>{
       const shared=vehicleMaterial(VEHICLE_DAMAGE,true),glassMask=courierWindowMask(decoded[0]);
       const courierMaterial=glassMask?vehicleMaterial(VEHICLE_DAMAGE,true,true):null;
-      fleet=decoded.map((part,type)=>{
-        const g=new THREE.BufferGeometry();
+      fleet=decoded.map((raw,type)=>{
+        const part=TINT?cabinGlass(raw):raw,g=new THREE.BufferGeometry();
         g.setAttribute('position',new THREE.Float32BufferAttribute(part.positions,3));
         g.setAttribute('normal',new THREE.Int8BufferAttribute(part.normals,3,true));
         g.setAttribute('color',new THREE.Uint8BufferAttribute(part.color,3,true));
         g.setAttribute('paintMask',new THREE.Uint8BufferAttribute(part.paint,1,true));
         g.setIndex(new THREE.Uint16BufferAttribute(part.indices,1));
+        if(TINT)g.setAttribute('cabinBand',new THREE.Float32BufferAttribute(part.band??new Float32Array(part.paint.length*4),4));
         if(WEAR_PREVIEW)g.setAttribute('wearSurface',new THREE.Uint8BufferAttribute(part.paint.map((v,i)=>fleetWearSurface(...part.color.slice(i*3,i*3+3),v)),1));
         const wear=wearBuffers(g);
         const dents=VEHICLE_DAMAGE?new THREE.InstancedBufferAttribute(new Float32Array(N*4),4).setUsage(THREE.DynamicDrawUsage):null;
         const size=VEHICLE_DAMAGE?new THREE.InstancedBufferAttribute(new Float32Array(N*2),2).setUsage(THREE.DynamicDrawUsage):null;
         if(dents){g.setAttribute('iCrash',dents);g.setAttribute('iFootprint',size);}
         const window=type===0&&glassMask?new THREE.InstancedBufferAttribute(new Float32Array(N),1).setUsage(THREE.DynamicDrawUsage):null;
-        if(window){g.setAttribute('courierGlass',new THREE.Uint8BufferAttribute(glassMask,1,true));g.setAttribute('iCourierWindow',window);}
+        if(window){const mask=new Uint8Array(part.paint.length);mask.set(glassMask);g.setAttribute('courierGlass',new THREE.Uint8BufferAttribute(mask,1,true));g.setAttribute('iCourierWindow',window);}
         const mesh=new THREE.InstancedMesh(g,window?courierMaterial:shared,N);
         mesh.setColorAt(0,new THREE.Color(1,1,1));
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -226,6 +234,8 @@ function build() {
         return {mesh,dents,size,wear,window,lamps:part.lamps,count:0};
       });
       veh.visible=false;veh.count=0;
+      // Seated drivers / passengers behind the tinted glass (traffic-occupants.mjs); loaded after the fleet.
+      if(TINT)void import('./traffic-occupants.mjs').then(({createTrafficOccupants})=>{seated=TR.occupants=window.__trafficOccupants=createTrafficOccupants(c,{group:grp,tier});}).catch(e=>console.warn('occupants',e));
     }).catch(()=>{fleetFailed=true;});
   // lights: 6 points per car (2 head, 2 tail/brake, 2 indicators), additive sprites, one draw
   const lp = new Float32Array((N * 6 + (LOANER_PREVIEW ? 8 : 0)) * 3), lc = new Float32Array((N * 6 + (LOANER_PREVIEW ? 8 : 0)) * 3), lg = new THREE.BufferGeometry();
@@ -588,6 +598,7 @@ function build() {
       qq.setFromAxisAngle(UP,yaw); m4.compose(vv.set(car.x, .02, car.z), qq, ONE); col.setHex(car.col);
       const art=fleet?.[streetFleetStyle(car)], mesh=art?.mesh??veh, slot=art?art.count++:k;
       mesh.setMatrixAt(slot,m4);
+      if(seated&&art)seated.add(car,m4,streetFleetStyle(car),dx*dx+dz*dz);
       if(car.sharedTraffic){
         sharedDraw={mesh,slot};
         driverMounted=mountSharedDriver(car,yaw,dx*dx+dz*dz<driverLOD*driverLOD,art);
@@ -627,6 +638,7 @@ function build() {
       k++;
     }
     if(!driverMounted)driverScene?.approach(null,false);
+    seated?.commit();
     visN=k;
     if(vapourMesh){
       vapourMesh.visible=vapourCount>0;vapour.setDrawRange(0,vapourCount);

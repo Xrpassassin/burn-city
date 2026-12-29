@@ -7,10 +7,17 @@
 // traffic and the jacker drive it; late joiners get the cars from the welcome. Rules: carjack-core.mjs.
 // Ground traffic is per client: every client removes its own traffic car at the jack spot (no ghost duplicate).
 // Police cruisers (infamous-police.mjs) are NOT jackable: they are not traffic cars and never stop for you.
+// Animations (Dec 28, 2026 follow-up): the traffic car's seated driver (traffic-occupants.mjs) IS the body that gets
+// pulled out (same model, same seat, same pose: carjack-anim.mjs rigs), passengers who bail are the ones that sat
+// there, a fight-back driver gets out, squares up and swings before you drop them, you step out of a jacked car with
+// the door opening and shutting, and several jacks / exits can play at once. All beats come from carjack-core.mjs
+// jackChoreo / exitChoreo off the server grant, so every viewer sees the same sequence.
 // Kill switches: ?carjack=0 (whole feature), ?caranim=0 (no door / driver / passenger animation, instant swap).
-// Debug (?debug=1 or ?carjacktest=1): window.__carjack.{state(), nearest(), jackNearest(), cars}.
+// Debug (?debug=1 or ?carjacktest=1): window.__carjack.{state(), nearest(), jackNearest(), cars, freeze(t)}.
 import * as K from './carjack-core.mjs';
 import { LOANERS } from './city-loaner-core.mjs';
+import { OCCUPANT_MODELS, OCCUPANT_SEATS, occupantPlan, occupantsWire, cleanOccupants } from './traffic-occupants-core.mjs';
+import { streetFleetStyle } from './traffic-art.mjs';
 
 const Q = new URLSearchParams(location.search);
 export const CARJACK_ON = K.carjackOn(location.search);
@@ -18,14 +25,18 @@ const ANIM_ON = K.carAnimOn(location.search);
 const DEBUG = Q.get('debug') === '1' || Q.get('carjacktest') === '1';
 // ?cjslow=<k> (debug only): play the jack k times slower so software-GL screenshots can catch each beat.
 const SLOW = DEBUG ? Math.max(1, Math.min(20, +Q.get('cjslow') || 1)) : 1;
-const PAX_MODELS = ['casual-w', 'trekker', 'blonde-black', 'athletic-black', 'exec-navy'];
 
 export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
   const cars = new Map();          // id -> car object drawn by traffic.mjs through loaners.cars
   const scenes = [];               // running jack sequences
   const runners = [];              // fleeing driver / passengers (citizen extras)
-  let warmed = false, freezeAt = null;   // freezeAt: debug freeze-frame of a running jack (screenshots on software GL)
-  let pending = null, rq = 0, btn = null, btnShown = false, btnHideAt = 0, seat = null, seatLoading = null, honkAC = 0, lastHonk = 0;
+  const exits = [];                // running exit / door scenes (mine and other players')
+  let freezeAt = null;             // debug freeze-frame of running jacks (screenshots on software GL)
+  // The jacker's body during a jack / exit: app.js resets avatar.visible every frame in its own player update, so
+  // our choice is applied from a __preRender hook (right before the draw), only on frames a scene asked for it.
+  let avShow = null;
+  (window.__preRender ||= []).push(() => { if (avShow != null) { c.avatar.visible = avShow; avShow = null; } });
+  let pending = null, rq = 0, btn = null, btnShown = false, btnHideAt = 0, rigs = null, rigsLoading = null, honkAC = 0, lastHonk = 0;
   const stats = { requests: 0, granted: 0, denied: 0, jacks: 0, removedLocal: 0, removedMissing: 0, honks: 0, why: {} };
   const self = () => window.__cityCurbCars?.self ?? null;
   const send = o => window.__citySend?.(o);
@@ -33,31 +44,29 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
   const specOf = ty => LOANERS.find(s => s.type === ty) || LOANERS[1];
   const enabled = () => CARJACK_ON && window.__cityCarjack?.enabled === true;
 
-  function ensureSeat() {
-    if (!ANIM_ON || seat || seatLoading) return;
-    seatLoading = import('./city-seat-scene.mjs').then(({ citySeatScene }) => {
-      seat = citySeatScene(c, { groupName: 'Carjack driver' });
-      // Load + link its program now (hidden, far below the city) so the first jack never compiles mid-play.
-      const dummy = { publicId: 'warm', type: 0, x: 0, z: 0, yaw: 0, spec: { ...specOf(0), color: 0x7a7a7a } };
-      const warm = () => { if (!seat.ready) { if (!seat.failed) setTimeout(warm, 500); return; }
-        seat.approach(dummy, true); const g = seat.group; g.position.y = -400; g.visible = true; for (const o of g.children) o.visible = true;
-        const done = () => { seat.approach(null, false); seat.hideActor(false); g.position.y = .02; warmed = true; };
-        // Same target as app.js's boot warm-up (the composer's read buffer), so the programs match the real frame.
-        const R = c.R, rt0 = R?.getRenderTarget?.();
-        try { if (c.comp?.readBuffer) R.setRenderTarget(c.comp.readBuffer); const p = R?.compileAsync ? R.compileAsync(g, c.C, c.S) : (R?.compile?.(g, c.C), null); R?.setRenderTarget?.(rt0); if (p?.then) p.then(done, done); else done(); } catch { R?.setRenderTarget?.(rt0); done(); } };
-      seat.approach(dummy, true); warm();
-    }).catch(() => { seatLoading = null; });
+  // Rigged bodies + doors for the jack / exit animations (carjack-anim.mjs), loaded with the City, warmed while hidden.
+  function ensureRigs() {
+    if (!ANIM_ON || rigs || rigsLoading) return;
+    rigsLoading = import('./carjack-anim.mjs').then(({ createJackRigs }) => {
+      rigs = createJackRigs(c, { max: c.TIER === 'low' ? 2 : 3 });
+      // all occupant bodies (4 models) load + warm one after another while hidden, so a jack anywhere (another
+      // player's too) finds its driver ready; a scene whose body is still loading attaches it when it lands.
+      OCCUPANT_MODELS.reduce((p, id) => p.then(() => rigs.prepare(id)).then(() => new Promise(r => setTimeout(r, 400))), Promise.resolve());
+    }).catch(() => { rigsLoading = null; });
   }
+  const styleOf = car => Number.isInteger(car.artStyle) ? car.artStyle : streetFleetStyle(car);
+  const planOf = car => car.occupants || occupantPlan(car, styleOf(car), window.__trafficOccupants?.models || OCCUPANT_MODELS.length);
 
   // ---------- server cars
   function carObj(id, ty, col, x, z, yaw) {
     const spec = { ...specOf(ty), color: col };
-    return { publicId: id, jack: true, spec, body: spec.body, type: spec.type, col, x, z, yaw, tx: x, tz: z, tyaw: yaw, speed: 0, on: true, brake: true, blink: 0, driver: 0, parked: false, wear: null };
+    return { publicId: id, jack: true, spec, body: spec.body, type: spec.type, col, x, z, yaw, tx: x, tz: z, tyaw: yaw, speed: 0, on: true, brake: true, blink: 0, driver: 0, parked: false, wear: null, artStyle: null };
   }
   function upsert(r) {
     let car = cars.get(r.id);
     if (!car) { car = carObj(r.id, r.type, r.col, r.x, r.z, r.yaw); cars.set(r.id, car); loaners()?.addCar(car); removeLocalTraffic(r.x, r.z, r.yaw, 4.5); }
     car.driver = r.driver; car.parked = r.parked; car.tx = r.x; car.tz = r.z; car.tyaw = r.yaw;
+    if (r.st != null) car.artStyle = r.st;
     return car;
   }
   function rows(list) {
@@ -113,7 +122,7 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
     }
     return best;
   }
-  function press() {
+  function press(dbg) {
     const n = nearest(); if (!n) return false;
     const sock = window.__cityNet?.ws; if (!sock || sock.readyState !== 1) { notify('Offline · can’t jack right now'); return true; }
     stats.requests++;
@@ -121,7 +130,8 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
     const S = sim(), car = n.car, plan = S.hold(car);
     if (!plan) { notify('Wait till it’s out of the turn'); return true; }
     pending = { car, plan, at: performance.now(), rq: ++rq };
-    send({ t: 'cj', op: 'jack', x: +plan.x.toFixed(2), z: +plan.z.toFixed(2), yaw: +plan.yaw.toFixed(2), ty: car.type, col: car.col, v: +car.v.toFixed(2), rq });
+    // who sits in it (the bodies on screen) + its art style ride along, so every viewer pulls out the same people
+    send({ t: 'cj', op: 'jack', x: +plan.x.toFixed(2), z: +plan.z.toFixed(2), yaw: +plan.yaw.toFixed(2), ty: car.type, col: car.col, v: +car.v.toFixed(2), rq, oc: occupantsWire(planOf(car)), st: styleOf(car), ...(DEBUG && typeof dbg === 'string' ? { dbg } : {}) });
     return true;
   }
   function cancelPending(why) {
@@ -139,6 +149,7 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
       if (pending && m.rq === pending.rq) cancelPending({ rate: 'Too soon · lay off the cars for a few seconds', wanted: 'Not now · the patrol just let you go', taken: 'Someone else got there first', reach: 'Get closer to the driver’s door', full: 'Too many stolen cars around · try again soon', road: 'That car isn’t on the street', driving: 'You’re already in a car' }[m.why] || 'Can’t jack that one');
       return;
     }
+    if (m.op === 'exit') { const car = cars.get(m.id); if (car && m.by !== self()) startExit(car, false, null); return; }
     if (m.op !== 'jack' || typeof m.id !== 'string') return;
     const mine = m.by === self();
     const r = K.decodeRow([m.id, m.by, m.x, m.z, m.yaw, m.ty, m.col, 0]); if (!r) return;
@@ -155,46 +166,107 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
       (window.__npcThreats || []).push({ kind: 'carjack', x: m.x, z: m.z, r: 16, until: performance.now() + 7000 });   // witnesses scatter
       if (mine) notify(m.mode === 'yank' ? 'Dragged the driver out · Wanted' : m.mode === 'fight' ? 'The driver swung at you · knocked out' : 'Carjacked · Wanted', 'carjack');
     }
-    scenes.push({ id: m.id, car, mine, mode: m.mode, pa: Math.max(0, Math.min(2, m.pa | 0)), ko: m.ko || null, t0: performance.now(), started: true, seated: false, done: false, from: mine ? c.P.pos.clone() : null, pax: false, runner: false });
-    if (ANIM_ON) ensureSeat();
+    const st = Number.isInteger(m.st) && m.st >= 0 && m.st <= 9 ? m.st : car.type;
+    car.artStyle = st;
+    const occ = cleanOccupants(m.oc, st) || { driver: 0, pax: Array.from({ length: Math.max(0, Math.min(2, m.pa | 0)) }, (_, k) => (k + 1) % OCCUPANT_MODELS.length) };
+    if (ANIM_ON && !empty) { ensureRigs(); rigsLoading?.then(() => rigs?.prepare(OCCUPANT_MODELS[occ.driver])); }
+    const actor = ANIM_ON && !empty && rigs?.ready(OCCUPANT_MODELS[occ.driver]) ? rigs.acquire(OCCUPANT_MODELS[occ.driver]) : null;
+    scenes.push({ id: m.id, car, mine, mode: m.mode, occ, style: st, actor, ko: m.ko || null, t0: performance.now(), done: false, from: mine ? c.P.pos.clone() : null, pax: false, punched: false, koShown: false });
+    if (ANIM_ON) ensureRigs();
   }
   // nko 'down' for a jacked driver (id 'jd<n>'): the shared stand-in lies at the door; hide our animated driver body.
-  function koDown(id) { const s = scenes.find(x => x.ko === id && !x.done); if (s) { s.koShown = true; if (seat && s.seatOwner) seat.hideActor(true); } }
+  // The swap waits until our own animation reaches the fall beat (a late / slow client would otherwise lose the driver
+  // before they ever swing); stepScene hides the body from then on.
+  function koDown(id) { const s = scenes.find(x => x.ko === id && !x.done); if (s) s.koShown = true; }
 
   // ---------- frame
+  const carInfo = car => ({ x: car.x, z: car.z, yaw: car.yaw, width: car.spec.width, len: car.spec.len, color: car.col });
+  const toWorld = (car, lx, lz) => { const cy = Math.cos(car.yaw), sy = Math.sin(car.yaw); return { x: car.x + lx * cy + lz * sy, z: car.z - lx * sy + lz * cy }; };
   function stepScene(s, now) {
     if (freezeAt != null) s.t0 = now - freezeAt * 1000 * SLOW;
     const t = (now - s.t0) / 1000 / SLOW, car = s.car, L = loaners();
-    const anim = ANIM_ON && s.mode !== 'empty' && car.type < 6;
-    // passengers bail out on the far side and run
-    if (ANIM_ON && !s.pax && t >= K.JACK_ANIM.passengerDelay) { s.pax = true; for (let k = 0; k < s.pa; k++) spawnRunner(K.passengerPoint(car, k), car.yaw - Math.PI / 2 + (k ? .5 : -.3), PAX_MODELS[(hashId(s.id) + k) % PAX_MODELS.length]); }
-    if (anim && seat?.ready && !seat.failed && (!seat.busy || seat.busy === s)) {
-      seat.busy = s; s.seatOwner = true;
+    const anim = ANIM_ON && s.mode !== 'empty';
+    const len = anim ? K.jackLength(s.mode) : .45;
+    // passengers (the ones that sat there) bail out on the far side and run
+    if (ANIM_ON && !s.pax && t >= K.JACK_ANIM.passengerDelay) { s.pax = true; s.occ.pax.forEach((mi, k) => spawnRunner(K.passengerPoint(car, k), car.yaw - Math.PI / 2 + (k ? .5 : -.3), OCCUPANT_MODELS[mi])); }
+    if (anim) {
+      const b = K.jackChoreo(s.mode, t), seat = OCCUPANT_SEATS[s.style] || OCCUPANT_SEATS[0], r = K.driverRoot(seat, car.spec.width, b, s.mode);
+      s.root = r;
+      if (s.actor) {
+        // square up to the jacker (fight): yaw toward them from the driver's root, in car space
+        let face = 0;
+        if (s.mode === 'fight') {
+          const me = s.mine ? c.P.pos : K.doorPoint({ x: car.x, z: car.z, yaw: car.yaw, w: car.spec.width + 1.2 });
+          const cy = Math.cos(car.yaw), sy = Math.sin(car.yaw), dx = me.x - car.x, dz = me.z - car.z;
+          const lx = dx * cy - dz * sy, lz = dx * sy + dz * cy;
+          face = K.wrapAngle(Math.atan2(lx - r.x, lz - r.z) - .56);
+        }
+        rigs.pose(s.actor, carInfo(car), r, b, face);
+        if (s.koShown && t >= K.jackFallMs(s.mode) / 1000) rigs.hideBody(s.actor, true);
+      } else if (rigs && !(s.koShown && t >= K.jackFallMs(s.mode) / 1000)) {
+        // body not ready when the jack started (model still loading / pool busy): attach it the frame it is ready,
+        // posed at the current beat, instead of playing the whole scene bodiless
+        const id = OCCUPANT_MODELS[s.occ.driver];
+        if (rigs.ready(id)) { s.actor = rigs.acquire(id); if (s.actor) s.lateBody = +t.toFixed(2); }
+        else if (!s.actorAsked) { s.actorAsked = true; void rigs.prepare(id); }
+      }
       if (s.mine) {
-        if (!s.begun) { s.begun = seat.begin(car, 1); if (!s.begun) { s.seatOwner = false; seat.busy = null; } }
-        if (s.begun) { const done = seat.step(1 / SLOW, freezeAt); if (s.koShown) seat.hideActor(true); if (done) finishSeat(s, L); return; }
-      } else {
-        const tt = Math.min(K.JACK_ANIM.seat, t);
-        seat.observe(car, tt, 1, s.t0); if (s.koShown) seat.hideActor(true);
-        if (t >= K.JACK_ANIM.seat) finishSeat(s, L);
-        return;
+        const from = s.from, P = c.P.pos;
+        if (s.mode === 'fight') {
+          // rocked by the driver's punch, then my counter-punch (the INFAMOUS melee pose), facing the driver
+          const dw = toWorld(car, r.x, r.z), away = Math.atan2(from.x - dw.x, from.z - dw.z);
+          const push = .32 * b.recoil;
+          if (b.seat <= 0) { P.set(from.x + Math.sin(away) * push, from.y, from.z + Math.cos(away) * push); c.P.vel.set(0, 0, 0); c.avatar.position.copy(P); c.avatar.rotation.y = away; }
+          if (!s.punched && t >= b.myPunch) { s.punched = true; const cw = window.__cityWanted; if (cw?.active && cw.combat?.melee) cw.combat.melee(performance.now(), true); else window.__npcTakedown?.melee?.(true); }
+        }
+        if (b.seat > 0) {
+          P.set(from.x + (car.x - from.x) * b.seat, from.y * (1 - b.seat), from.z + (car.z - from.z) * b.seat);
+          c.P.vel.set(0, 0, 0); c.avatar.position.copy(P); c.avatar.rotation.y = car.yaw; avShow = b.seat < .4 && !c.P.fp;
+        }
       }
     }
-    // no animation (?caranim=0, bus / truck cabins, model still loading): a short beat, then the swap
-    if (t >= (anim ? K.JACK_ANIM.seat : .45)) finishSeat(s, L);
+    if (t >= len) finishSeat(s, L);
   }
   function finishSeat(s, L) {
     if (s.done) return;
     s.done = true;
-    if (seat && seat.busy === s) { seat.reset(); seat.busy = null; }
     const car = s.car;
+    // a driver who got away keeps running as the same body from where the animation left them
     if (ANIM_ON && s.mode === 'flee') {
-      const w = car.spec.width / 2 + 1.55, lx = Math.cos(car.yaw), lz = -Math.sin(car.yaw);
-      spawnRunner({ x: car.x + lx * w, z: car.z + lz * w }, Math.atan2(lx, lz) + .45, 'casual-m-b');
+      const r = s.root || { x: car.spec.width / 2 + 1.55, z: 0 }, p = toWorld(car, r.x, r.z), lx = Math.cos(car.yaw), lz = -Math.sin(car.yaw);
+      spawnRunner(p, Math.atan2(lx, lz) + .45, OCCUPANT_MODELS[s.occ.driver]);
     }
+    if (s.actor) { rigs.release(s.actor); s.actor = null; }
     if (s.mine) {
       if (car.driver === self() && cars.has(car.publicId)) { L?.takeJacked(car); c.avatar.visible = false; }
       else if (s.from) { c.P.pos.copy(s.from); c.avatar.visible = !c.P.fp; }
+    }
+  }
+  // ---------- exit (Dec 28 follow-up): the jacker steps out of a jacked car through the opening door, door shuts.
+  // Mine: city-loaners.mjs use() calls exited(car, exit) after it picked the clear exit point; others: the server's
+  // {t:'cj', op:'exit'} when a jacked car is released.
+  function startExit(car, mine, to) {
+    if (!ANIM_ON || !car?.spec || exits.some(e => e.car === car && !e.done)) return false;
+    ensureRigs();
+    const seat = OCCUPANT_SEATS[styleOf(car)] || OCCUPANT_SEATS[0];
+    exits.push({ car, mine, to: to ? { x: to.x, y: to.y ?? 0, z: to.z } : null, seat, t0: performance.now(), door: null, done: false, info: carInfo(car) });
+    return true;
+  }
+  function stepExits(now) {
+    for (let i = exits.length - 1; i >= 0; i--) {
+      const e = exits[i];
+      if (freezeAt != null) e.t0 = now - freezeAt * 1000 * SLOW;
+      const t = (now - e.t0) / 1000 / SLOW, b = K.exitChoreo(t);
+      if (!e.door && rigs) e.door = rigs.acquireDoor();
+      if (e.door) rigs.door(e.door, e.info, b.door);
+      if (e.mine && e.to) {
+        // from the seat (crouched, inside) out through the door to the exit point, rising
+        const s = toWorld(e.info, e.seat[0], e.seat[2]), P = c.P.pos, k = b.out;
+        P.set(s.x + (e.to.x - s.x) * k, (e.to.y) * k - .35 * (1 - b.rise) * (1 - k), s.z + (e.to.z - s.z) * k);
+        c.P.vel.set(0, 0, 0); c.avatar.position.copy(P); avShow = b.out > .45 && !c.P.fp;   // inside the cabin (behind the tinted glass) until halfway out: a standing body there pokes through the roof
+        c.avatar.rotation.y = e.info.yaw - Math.PI / 2 + .9 * b.rise;
+      }
+      if (b.done) { if (e.mine && e.to) { c.P.pos.set(e.to.x, e.to.y, e.to.z); c.avatar.visible = !c.P.fp; } if (e.door) rigs.release(e.door); exits.splice(i, 1); }
     }
   }
   const hashId = id => { let h = 0; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) | 0; return Math.abs(h); };
@@ -244,24 +316,28 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
       car.yaw += K.wrapAngle(car.tyaw - car.yaw) * (jump ? 1 : k);
       car.speed = dt > 0 ? Math.hypot(dx, dz) * k / dt : 0; car.brake = car.parked || car.speed < .5;
     }
-    for (let i = scenes.length - 1; i >= 0; i--) { const s = scenes[i]; if (!s.done) stepScene(s, now); if (s.done && now - s.t0 > (K.JACK_ANIM.seat + 2) * 1000 * SLOW) scenes.splice(i, 1); }
+    for (let i = scenes.length - 1; i >= 0; i--) { const s = scenes[i]; if (!s.done) stepScene(s, now); if (s.done && now - s.t0 > (K.jackLength(s.mode) + 2) * 1000 * SLOW) scenes.splice(i, 1); }
+    stepExits(now);
     stepRunners(now);
     honks(now);
-    const show = !!nearest();
+    const near = nearest(), show = !!near;
     if (show) btnHideAt = now + 400;
+    // the body in that car loads + warms now (never at jack time)
+    if (near?.kind === 'traffic' && ANIM_ON) { ensureRigs(); rigs?.prepare(OCCUPANT_MODELS[planOf(near.car).driver]); }
     const want = show || (btnShown && now < btnHideAt);
     if (want !== btnShown) { btnShown = want; mountButton().hidden = !want; }
-    if (show && ANIM_ON) ensureSeat();
   }
   function welcome(list) { rows(list); }
   function close() { cancelPending(); for (const car of cars.values()) loaners()?.dropCar(car); cars.clear(); }
 
   const api = {
     on: CARJACK_ON, anim: ANIM_ON, frame, event, rows, welcome, close, koDown, cars,
+    // city-loaners.mjs: I just left jacked car `car` for the clear exit point `to` (animation; false = instant)
+    exited: (car, to) => startExit(car, true, to),
     // traffic sees jacked / abandoned cars as obstacles (brake behind, honk) except the one I am driving
     units: () => { const out = [], mine = loaners()?.activeCar; for (const car of cars.values()) if (car !== mine) out.push({ x: car.x, z: car.z, len: car.spec.len, jack: true }); return out; },
     get buttonShown() { return btnShown; },
-    state: () => ({ on: CARJACK_ON, anim: ANIM_ON, enabled: enabled(), pending: pending ? { granted: pending.granted || null, at: pending.at } : null, cars: [...cars.values()].map(q => ({ id: q.publicId, driver: q.driver, parked: q.parked, x: +q.x.toFixed(2), z: +q.z.toFixed(2), yaw: +q.yaw.toFixed(2), type: q.type })), scenes: scenes.map(s => ({ id: s.id, mine: s.mine, mode: s.mode, done: s.done, ko: s.ko })), runners: runners.length, button: btnShown, seat: seat ? { ready: seat.ready, failed: seat.failed, warmed } : null, stats: { ...stats, why: { ...stats.why } } }),
+    state: () => ({ on: CARJACK_ON, anim: ANIM_ON, enabled: enabled(), pending: pending ? { granted: pending.granted || null, at: pending.at } : null, cars: [...cars.values()].map(q => ({ id: q.publicId, driver: q.driver, parked: q.parked, x: +q.x.toFixed(2), z: +q.z.toFixed(2), yaw: +q.yaw.toFixed(2), type: q.type })), scenes: scenes.map(s => ({ id: s.id, mine: s.mine, mode: s.mode, done: s.done, ko: s.ko, actor: !!s.actor, late: s.lateBody ?? null, occ: s.occ, style: s.style, t: +((performance.now() - s.t0) / 1000).toFixed(2) })), runners: runners.length, exits: exits.length, button: btnShown, rigs: rigs ? rigs.stats() : null, seat: rigs ? { ready: rigs.ready(OCCUPANT_MODELS[0]), warmed: rigs.ready(OCCUPANT_MODELS[0]) } : null, stats: { ...stats, why: { ...stats.why } } }),
   };
   if (DEBUG) {
     api.nearest = () => { const n = nearest(); return n ? { kind: n.kind, d: +n.d.toFixed(2), v: +(n.car.v ?? 0).toFixed(2), type: n.car.type, id: n.car.publicId || n.car.i } : null; };
@@ -270,7 +346,7 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
   }
   if (window.__cityCarjack?.rows) rows(window.__cityCarjack.rows);
   // Load + warm the jack animation's driver body a few seconds after the City is up (no program links mid-jack).
-  if (CARJACK_ON && ANIM_ON) setTimeout(ensureSeat, 3000);
+  if (CARJACK_ON && ANIM_ON) setTimeout(ensureRigs, 3000);
   void onTraffic;
   return api;
 }

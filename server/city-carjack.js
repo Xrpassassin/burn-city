@@ -8,6 +8,7 @@
 // (`cj` rows) while it is driven, parked (abandoned) and until it despawns. Drive poses go through the same rules as
 // the curb fleet (city-vehicle-claim.js: bounded speed/turn per tick). Never money. Kill switch: CITY_CARJACK=0.
 const K = require('../client/js/carjack-core.mjs');
+const OC = require('../client/js/traffic-occupants-core.mjs');
 const { LOANERS } = require('../client/js/city-loaner-core.mjs');
 const { distToStreet } = require('../client/js/traffic-core.mjs');
 
@@ -67,7 +68,12 @@ function makeCarjack({ clients, wanted, mark = () => {}, broadcast = () => {}, r
     if (!retake) {
       const id = 'j' + (++seq);
       const plan = K.jackPlan(seq, req.v, req.ty);
-      car = { id, type: req.ty, col: req.col, x: req.x, z: req.z, yaw: req.yaw, driver: 0, parkedAt: now, plan, at: now };
+      // the people the jacker saw in the car (cosmetic; the server keeps the mode): driver model + passengers
+      const occ = OC.cleanOccupants(req.oc, req.st ?? req.ty);
+      if (occ) plan.passengers = occ.pax.length;
+      // smoke tests only (CITY_CARJACK_TEST=1): force how the driver reacts
+      if (process.env.CITY_CARJACK_TEST === '1' && ['flee', 'fight', 'yank'].includes(m?.dbg)) { plan.mode = m.dbg; plan.ko = m.dbg !== 'flee'; }
+      car = { id, type: req.ty, col: req.col, x: req.x, z: req.z, yaw: req.yaw, driver: 0, parkedAt: now, plan, at: now, st: req.st, oc: occ ? OC.occupantsWire(occ) : null };
       cars.set(id, car);
       stats.jacks++;
     } else stats.retakes++;
@@ -79,11 +85,12 @@ function makeCarjack({ clients, wanted, mark = () => {}, broadcast = () => {}, r
     if (plan.ko) {
       // The driver ends up on the road: shared down through the NPC takedown authority (ambulance → hospital, never dead).
       const id = 'jd' + car.id.slice(1);
-      const fall = mode === 'yank' ? K.JACK_ANIM.seat * 1000 * .55 : K.JACK_ANIM.seat * 1000 * .8;
-      if (npcKo()?.forceDown?.(c, { id, x: door.x, z: door.z, kind: 'x', weapon: mode === 'yank' ? 'car' : 'fist', model: 'casual-m-b', at: now + fall })) koId = id;
+      // lands when the animation puts them down (fight: after the exchange of punches); same body as in the seat
+      const fall = K.jackFallMs(mode), model = OC.OCCUPANT_MODELS[car.oc?.[0] ?? 0];
+      if (npcKo()?.forceDown?.(c, { id, x: door.x, z: door.z, kind: 'x', weapon: mode === 'yank' ? 'car' : 'fist', model, at: now + fall })) koId = id;
       else mode = 'flee';   // hospital full: the driver just runs
     }
-    broadcast({ t: 'cj', op: 'jack', id: car.id, by: c.id, x: car.x, z: car.z, yaw: car.yaw, ty: car.type, col: car.col, mode, pa: plan.passengers, ...(koId ? { ko: koId } : {}), at: now });
+    broadcast({ t: 'cj', op: 'jack', id: car.id, by: c.id, x: car.x, z: car.z, yaw: car.yaw, ty: car.type, col: car.col, mode, pa: plan.passengers, ...(koId ? { ko: koId } : {}), ...(!retake && car.oc ? { oc: car.oc } : {}), ...(car.st != null ? { st: car.st } : {}), at: now });
     fire('carjack', c, { car: car.id, mode, type: car.type, retake, x: car.x, z: car.z });
     mark();
     return { ok: true, id: car.id };
@@ -103,14 +110,15 @@ function makeCarjack({ clients, wanted, mark = () => {}, broadcast = () => {}, r
     mark();
     return v;
   }
-  function release(sessionId, now = Date.now()) { const v = drivers.get(sessionId); if (!v) return false; park(v, now); return true; }
+  // The driver steps out: everyone plays the door (carjack.mjs exit animation), then the car is parked.
+  function release(sessionId, now = Date.now()) { const v = drivers.get(sessionId); if (!v) return false; broadcast({ t: 'cj', op: 'exit', id: v.id, by: sessionId, at: now }); park(v, now); return true; }
   function tick(now = Date.now()) {
     for (const v of [...cars.values()]) {
       if (v.driver && now - v.last > (v.last === v.claimedAt ? K.CARJACK.initialExpireMs : K.CARJACK.expireMs)) park(v, now);
       if (!v.driver && now - v.parkedAt >= K.CARJACK.parkMs) despawn(v.id);
     }
   }
-  const snapshot = () => [...cars.values()].map(v => [v.id, v.driver || 0, v.x, v.z, v.yaw, v.type, v.col, v.driver ? 0 : 1]);
+  const snapshot = () => [...cars.values()].map(v => v.st != null ? [v.id, v.driver || 0, v.x, v.z, v.yaw, v.type, v.col, v.driver ? 0 : 1, v.st] : [v.id, v.driver || 0, v.x, v.z, v.yaw, v.type, v.col, v.driver ? 0 : 1]);
   return { jack, move, release, tick, snapshot, driver: id => drivers.get(id) || null, cars, stats: () => ({ ...stats, cars: cars.size, driven: drivers.size }) };
 }
 

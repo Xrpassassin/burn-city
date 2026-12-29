@@ -281,3 +281,17 @@ export function sharedResidentChatAvailable(id, actor, rows, enabled, socialEnab
   const row=sharedResidentRow(rows,id);
   return !!(actor?.authorityBound&&!actor.hidden&&sharedResidentInteractable(row)&&actor.sharedResidentState!=='startled');
 }
+
+// Presentation-only: a projected head anchor outside the real frustum has
+// no on-screen label. Keep the caller's wider ambient-observation cadence
+// independent of this paint decision.
+export function ambientCitizenPaintable({x,y,z}) {
+  return Number.isFinite(x)&&Number.isFinite(y)&&Number.isFinite(z)&&
+    Math.abs(x)<1&&Math.abs(y)<1&&z>=-1&&z<1;
+}
+// CSS translate percent is intrinsic to the label box. Clamp horizontal
+// screen position without measuring text, forcing layout or moving the
+// actor. Vertical head anchoring and the original bubble offset stay exact.
+export function ambientCitizenTransform(x,y,width) {
+  return `translate(${x}px,${y}px) translate(clamp(${4-x}px,-50%,calc(${width-4-x}px - 100%)),-100%)`;
+}

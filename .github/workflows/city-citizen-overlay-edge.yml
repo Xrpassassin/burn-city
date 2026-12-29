@@ -1,0 +1,57 @@
+name: City citizen overlay edge native
+on:
+  pull_request:
+    paths:
+      - 'client/js/citizens.mjs'
+      - 'client/js/citizens-core.mjs'
+      - 'client/js/citizens-core.test.mjs'
+      - 'scripts/city-citizen-overlay-edge-native.mjs'
+      - '.github/workflows/city-citizen-overlay-edge.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  citizen-overlay-edge-native:
+    strategy:
+      fail-fast: false
+      matrix:
+        view: [desktop, landscape, portrait]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned browser harness
+        run: |
+          npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+          npx playwright install --with-deps --only-shell chromium
+      - name: Native camera edge, offscreen and return-pan fixture
+        env:
+          DRY_RUN: 'true'
+          EDGE_EXPECT_FIT: '1'
+          VIEW: ${{ matrix.view }}
+        run: |
+          set -euo pipefail
+          export TMPDIR="$RUNNER_TEMP/citizen-overlay-edge"
+          mkdir -p "$TMPDIR"
+          export EDGE_SHOTS="$TMPDIR/shots"
+          python3 -m http.server 8397 --bind 127.0.0.1 --directory client >"$TMPDIR/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8397/ >/dev/null
+          timeout 420s node scripts/city-citizen-overlay-edge-native.mjs http://127.0.0.1:8397 "$VIEW"
+          kill -0 "$pid"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: citizen-overlay-edge-${{ matrix.view }}
+          path: |
+            ${{ runner.temp }}/citizen-overlay-edge/shots
+            ${{ runner.temp }}/citizen-overlay-edge/server.log
+          if-no-files-found: ignore

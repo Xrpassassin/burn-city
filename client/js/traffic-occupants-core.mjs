@@ -35,6 +35,13 @@ export const OCCUPANT_BUDGET = Object.freeze({
 });
 export const occupantBudget = tier => OCCUPANT_BUDGET[tier] || OCCUPANT_BUDGET.medium;
 
+// A local traffic hold is just braking until the server replies, not an
+// occupant handoff. Draw the same seats until the ambient car is actually
+// removed; separately rendered player/shared cars must still be excluded.
+export function ambientOccupantsVisible(car) {
+  return !!car?.on && !car.noOccupants && !car.spec && !car.sharedTraffic;
+}
+
 // Flags: ?occupants=0 (no seated bodies, opaque glass as before), ?caranim=0 also turns them off (no car people).
 export function occupantsOn(search = '') {
   const q = new URLSearchParams(search);

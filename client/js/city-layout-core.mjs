@@ -316,6 +316,13 @@ export function isMapped(layout, p) {
   return !coversPoint(layout.index, p.x, p.z);
 }
 
+// Read-only street subset of buildFightLayout, without building the collision
+// index or adding the extra avenues used by the scenery renderer.
+export function fightStreets(eco) {
+  const inputs = placementInputs(eco.nodes, eco.pools);
+  return streetsFor(frameDistricts(inputs.nodes, inputs.pools).nodes).streets;
+}
+
 export function buildFightLayout(eco) {
   const inputs = placementInputs(eco?.nodes, eco?.pools);
   const { nodes, pools } = frameDistricts(inputs.nodes, inputs.pools);

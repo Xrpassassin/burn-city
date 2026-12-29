@@ -55,7 +55,9 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
   const c=await p.context().newCDPSession(p);
   try{
    await c.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
-   await c.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:key==='a'?x-24:key==='d'?x+32:x,y:key==='w'?y-44:y}]});
+   // The tower wall leaves only ~0.53 m past x=4 for the strict entry check.
+   // Strafe slowly so frames between observing x>4 and touchEnd fit that margin.
+   await c.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:key==='a'?x-24:key==='d'?x+12:x,y:key==='w'?y-44:y}]});
    await wait();
   }finally{await c.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await c.detach()}
  }

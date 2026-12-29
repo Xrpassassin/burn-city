@@ -18,7 +18,7 @@ const keys=[],send=[];
 Object.assign(root,{__cityCarjack:{enabled:true},__cityCurbCars:{self:1},__cityNet:{ws:{readyState:1}},__citySend:m=>send.push(m)});
 let api;
 beforeEach(()=>{doc=new EventTarget(); Object.assign(doc,{hidden:false,body:document.body,head:document.head,querySelector:document.querySelector,createElement:document.createElement});globalThis.document=doc; nodes.clear(); classes.clear(); listeners.clear(); send.length=keys.length=0; doc.hidden=false; pos.set(0,0,0); for(const k of ['__bcMenu','__exploreLock','__wildsTravelLocked','__burnTowerOpen'])delete root[k]; root.__cityCarjack={enabled:true}; root.__preRender=[]; api=createCarjack(c,{sim:()=>S,loaners:()=>L});});
-const on=()=>api.frame(), button=()=>nodes.get('carjackBtn'), inRange=()=>{const d=doorPoint(car);pos.set(d.x,0,d.z);}, key=()=>listeners.get('keydown')({code:'KeyJ',target:null,preventDefault(){keys.push('handled')}});
+const draw=()=>root.__preRender.forEach(fn=>fn()), on=()=>{api.frame();draw()}, button=()=>nodes.get('carjackBtn'), inRange=()=>{const d=doorPoint(car);pos.set(d.x,0,d.z);}, key=()=>listeners.get('keydown')({code:'KeyJ',target:null,preventDefault(){keys.push('handled')}});
 test('button reflects exact current target immediately',()=>{inRange();on();assert.equal(button().hidden,false);pos.set(30,0,30);on();assert.equal(button().hidden,true);key();assert.equal(send.length,0);});
 test('navigation hides mounted prompt even when frames suspended; all modal paths block key input',()=>{inRange();on();assert.equal(button().hidden,false);root.__bcMenu={isOpen:()=>true};listeners.get('bc:navigation-open')?.();assert.equal(button().hidden,true);key();on();assert.equal(send.length,0);assert.equal(button().hidden,true);delete root.__bcMenu;on();assert.equal(button().hidden,false);
  for(const k of ['bcMenuOpen','moreOpen']){classes.add(k);key();on();assert.equal(button().hidden,true);classes.delete(k);on();assert.equal(button().hidden,false);}
@@ -73,4 +73,51 @@ test('observer empty reentry stays at own pose, spawns no fictitious occupants, 
 test('new real grant supersedes stale empty local scene before next frame',()=>{
  startEmpty();api.event({t:'cj',op:'jack',id:'j1',by:2,x:0,z:0,yaw:0,ty:1,col:0,mode:'empty',pa:0});
  assert.equal(api.state().scenes[0].done,true);assert.equal(api.state().scenes[1].mine,false);assert.deepEqual([pos.x,pos.z],[1.9,.2]);api.freeze(null);
+});
+
+test('prompt follows the final road position on both edges of reach',()=>{
+  inRange();
+  try {
+    on();
+    assert.equal(button().hidden,false);
+    api.frame();
+    car.z += 3;
+    draw();
+    assert.equal(button().hidden,true);
+    key();
+    assert.equal(send.length,0);
+    api.frame();
+    car.z = 0;
+    draw();
+    assert.equal(button().hidden,false);
+    assert.equal(send.length,0);
+  } finally { car.z = 0; }
+});
+
+test('version-matched prompt uses the selected stop, rounded like the wire request',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const {buildFightLayout,fightStreets}=await import('./city-layout-core.mjs');
+  const text=readFileSync(new URL('../data.js',import.meta.url),'utf8');
+  const eco=JSON.parse(text.slice(text.indexOf('{'),text.lastIndexOf('}')+1));
+  const full=buildFightLayout(eco);
+  assert.deepEqual(fightStreets(eco),full.streets);
+  root.ECO=eco;root.__cityScene='xrpl';root.__cityWanted={layoutV:full.v};
+  try {
+    inRange();
+    for(const [x,z,shown] of [[-157.30,39.47,false],[45.994,0,true],[45.996,0,false],[46,0,false],[40,0,true]]){
+      S.holdPlan=()=>({x,z});
+      on();assert.equal(button()?.hidden??true,!shown);
+      if(!shown)key();
+      assert.equal(send.length,0);
+    }
+    S.holdPlan=()=>({x:46,z:0});
+    root.__cityWanted.layoutV++;
+    on();assert.equal(button().hidden,false);
+    root.__cityWanted.layoutV=full.v;
+    on();assert.equal(button().hidden,true);
+    pos.x+=.2; api.rows([['j1',0,pos.x,pos.z,0,1,0,1]]);
+    assert.equal(api.nearest()?.kind,'parked');
+  } finally {
+    delete S.holdPlan;delete root.ECO;delete root.__cityScene;delete root.__cityWanted;
+  }
 });

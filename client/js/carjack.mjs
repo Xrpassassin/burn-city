@@ -15,6 +15,8 @@
 // Kill switches: ?carjack=0 (whole feature), ?caranim=0 (no door / driver / passenger animation, instant swap).
 // Debug (?debug=1 or ?carjacktest=1): window.__carjack.{state(), nearest(), jackNearest(), cars, freeze(t)}.
 import * as K from './carjack-core.mjs';
+import { fightStreets, layoutVersion } from './city-layout-core.mjs';
+import { distToStreet } from './traffic-core.mjs';
 import { LOANERS } from './city-loaner-core.mjs';
 import { OCCUPANT_MODELS, OCCUPANT_SEATS, occupantPlan, occupantsWire, cleanOccupants } from './traffic-occupants-core.mjs';
 import { streetFleetStyle } from './traffic-art.mjs';
@@ -122,6 +124,24 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
     || document.querySelector('dialog[open]') || window.__burnTowerOpen || window.__exploreLock?.() || window.__wildsTravelLocked?.();
   const onFoot = () => !!(!modalOwnsInput() && c.getMode?.() === 'explore' && c.P?.pos && c.P.onGround !== false && Math.abs(c.P.pos.y) < .6 && !c.isTour?.() && !window.__fleetShip?.() && !window.__boat?.active
     && !window.__skate?.active && !loaners()?.active && !window.__estatesIslandLive?.active && !window.__jetThrust && !window.__npcChatOpen && !window.__cityPaused && !window.__cityWanted?.handoff);
+  // Only suppress a known road mismatch. An older or absent snapshot
+  // cannot predict the room's decision, so leave existing behavior intact.
+  let roadEco, roadVersion, streets;
+  function outsideRoad(S, car) {
+    const eco = window.ECO, v = window.__cityWanted?.layoutV;
+    if (window.__cityScene !== 'xrpl' || !Number.isInteger(v) || !eco) return false;
+    if (roadEco !== eco || roadVersion !== v) {
+      roadEco = eco; roadVersion = v; streets = null;
+      if (Array.isArray(eco.nodes) && Array.isArray(eco.pools) && layoutVersion(eco.nodes, eco.pools) === v)
+        streets = fightStreets(eco);
+    }
+    if (!streets?.length) return false;
+    // Preview the same braking point and wire rounding as press(), without holding.
+    const plan = S.holdPlan(car);
+    if (!plan) return true;
+    const x = +plan.x.toFixed(2), z = +plan.z.toFixed(2);
+    return !streets.some(s => distToStreet(s, x, z) < 6);
+  }
   function nearest() {
     if (!enabled() || !onFoot() || pending || scenes.some(s => s.mine && !s.done) || exits.some(e => e.mine && !e.done)) return null;
     const p = c.P.pos, S = sim();
@@ -132,6 +152,7 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
       const d = Math.hypot(car.x - p.x, car.z - p.z);
       if (d < car.spec.len / 2 + 2 && (!best || d < best.d)) best = { kind: 'parked', car, d };
     }
+    if (best?.kind === 'traffic' && outsideRoad(S, best.car)) return null;
     return best;
   }
   function press(dbg) {
@@ -362,11 +383,16 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
     stepExits(now);
     stepRunners(now);
     honks(now);
+  }
+  // Traffic steps and the player moves after frame(). Match the prompt to
+  // the positions being drawn, using the same live eligibility as press().
+  function updatePrompt() {
     const near = nearest();
     // the body in that car loads + warms now (never at jack time)
     if (near?.kind === 'traffic' && ANIM_ON) { ensureRigs(); rigs?.prepare(OCCUPANT_MODELS[planOf(near.car).driver]); }
     setButton(!!near);
   }
+  window.__preRender.push(updatePrompt);
   function welcome(list) { rows(list); }
   function close() { setButton(false); cancelPending(); for (const car of cars.values()) loaners()?.dropCar(car); cars.clear(); cancelLostEmptyScenes(); }
 

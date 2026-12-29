@@ -15,6 +15,15 @@ const read = p => readFileSync(here(p), 'utf8');
 const buf = p => { const b = readFileSync(here(p)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
 let n = 0; const test = (name, f) => { f(); n++; console.log('ok -', name); };
 
+test('ambient occupants remain during a pending held car; disappear only when that ambient car leaves render eligibility', () => {
+  const car={on:true,type:0,col:0x112233};
+  assert.equal(O.ambientOccupantsVisible(car),true);
+  assert.equal(O.ambientOccupantsVisible({...car,jackHeld:{s:0,d:0}}),true,'local braking is not a server handoff');
+  for (const hidden of [{on:false},{noOccupants:true},{spec:{type:0}},{sharedTraffic:true}]) {
+    assert.equal(O.ambientOccupantsVisible({...car,...hidden}),false,'do not add duplicate bodies to a removed, separately driven, or canonical vehicle');
+  }
+});
+
 test('occupant plans: deterministic, a driver always, 0–2 passengers within each style\'s seats', () => {
   const counts = [0, 0, 0];
   for (let style = 0; style < 10; style++) for (let i = 0; i < 400; i++) {

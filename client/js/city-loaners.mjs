@@ -303,6 +303,8 @@ export function createCityLoaners(c,sim,{wet,peopleNear,sharedObstacle,wear=fals
     if(!exit){msg='No clear exit. Move away from the obstacle.';hitLabel=1.6;return true;}
     cPos.set(exit.x,c.groundAt(exit.x,exit.z,.3),exit.z);c.P.vel.set(0,0,0);
     c.input.yp.yaw=active.yaw+Math.PI;c.input.yp.pitch=-.13;
+    // INFAMOUS jacked car: step out through the opening door (carjack.mjs exit animation)
+    if(active.jack)window.__carjack?.exited?.(active,cPos);
     if(isPublic(active))send('release',active.publicId);
     active.speed=0;active=null;entry=null;hud.hidden=true;cooldown=.55;
     return true;

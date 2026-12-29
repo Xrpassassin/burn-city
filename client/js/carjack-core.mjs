@@ -23,7 +23,16 @@ export const CARJACK = Object.freeze({
   fightBack: .2,       // share of stopped-car drivers who fight back (and get knocked out)
 });
 // Animation timeline (seconds after the server grant): door open, driver out, player in, door shut.
-export const JACK_ANIM = Object.freeze({ seat: 1.35, flee: 6, passengerDelay: .35, fightBeat: .5 });
+export const JACK_ANIM = Object.freeze({ seat: 1.35, flee: 6, passengerDelay: .35, fightBeat: .5,
+  // fight-back (Dec 28, 2026 follow-up): the driver gets out, squares up and swings, you punch back, they drop, then
+  // you take the seat. The server schedules the shared knock-out at fightFall; yank/fight others at seat × .55 / .8.
+  fight: 3.1, fightFall: 1.9,
+  // exit: open the door, step out, door shuts (the player leaving a jacked car)
+  exit: 1.15 });
+// Length of a jack sequence per mode (seconds after the grant).
+export const jackLength = mode => mode === 'fight' ? JACK_ANIM.fight : mode === 'empty' ? .45 : JACK_ANIM.seat;
+// When the server puts a knocked-out driver down (ms after the grant), for the shared nko stand-in.
+export const jackFallMs = mode => Math.round((mode === 'fight' ? JACK_ANIM.fightFall : mode === 'yank' ? JACK_ANIM.seat * .55 : JACK_ANIM.seat * .8) * 1000);
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const wrapAngle = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -94,16 +103,20 @@ export function cleanJackRequest(m) {
   if (![x, z, yaw, v].every(fin) || Math.abs(x) > 900 || Math.abs(z) > 900 || !Number.isInteger(ty) || ty < 0 || ty > 7) return null;
   if (v < 0 || v > CARJACK.maxSpeed + .5) return null;
   const col = Number.isInteger(m.col) && m.col >= 0 && m.col <= 0xffffff ? m.col : 0x9aa3ad;
-  return { x: r2(x), z: r2(z), yaw: r2(wrapAngle(yaw)), ty, v: r2(v), col };
+  // cosmetic, from the jacker's screen: who sat in it (traffic-occupants-core occupantsWire) and its art style 0..9
+  const oc = Array.isArray(m.oc) && m.oc.length >= 1 && m.oc.length <= 3 && m.oc.every(k => Number.isInteger(k) && k >= 0 && k < 4) ? m.oc.slice() : null;
+  const st = Number.isInteger(m.st) && m.st >= 0 && m.st <= 9 ? m.st : null;
+  return { x: r2(x), z: r2(z), yaw: r2(wrapAngle(yaw)), ty, v: r2(v), col, ...(oc ? { oc } : {}), ...(st != null ? { st } : {}) };
 }
 const r2 = v => Math.round(v * 100) / 100;
 
-// Snapshot row: [id, driver (session id, 0 = parked), x, z, yaw, type, colour, parked 0|1]
+// Snapshot row: [id, driver (session id, 0 = parked), x, z, yaw, type, colour, parked 0|1, art style?]
 export function decodeRow(r) {
   if (!Array.isArray(r) || r.length < 8 || typeof r[0] !== 'string' || !/^j\d{1,7}$/.test(r[0])) return null;
   const [id, driver, x, z, yaw, ty, col, parked] = r;
   if (![x, z, yaw].every(fin) || !Number.isInteger(ty) || ty < 0 || ty > 7 || !Number.isSafeInteger(driver) || driver < 0) return null;
-  return { id, driver, x, z, yaw, type: ty, col: Number.isInteger(col) ? col : 0x9aa3ad, parked: parked === 1 };
+  const st = Number.isInteger(r[8]) && r[8] >= 0 && r[8] <= 9 ? r[8] : null;
+  return { id, driver, x, z, yaw, type: ty, col: Number.isInteger(col) ? col : 0x9aa3ad, parked: parked === 1, ...(st != null ? { st } : {}) };
 }
 
 // Visual phases for a jack sequence at t seconds after the grant (observers and the jacker play the same beats).
@@ -123,3 +136,53 @@ export function fleePos(from, awayYaw, t) {
 // The flag (?carjack=0 on the client, CITY_CARJACK=0 on the server).
 export const carjackOn = (search = '') => new URLSearchParams(search).get('carjack') !== '0';
 export const carAnimOn = (search = '') => new URLSearchParams(search).get('caranim') !== '0';
+
+// ---------- choreography (Dec 28, 2026: "animations for each car jacking"): pure beats for one jack at t seconds.
+// Every client plays the same beats from the same grant (the jacker and every viewer), so they line up in the room.
+// door 0..1 (driver door open), exit 0..1 (driver's root from the seat out past the door), rise 0..1 (legs unfold),
+// stumble, punch / windup (driver's right arm), fall 0..1 (driver goes down backwards), flail (yank struggle),
+// face 0..1 (driver turns to face the jacker), recoil 0..1 (jacker rocked by the driver's punch), myPunch (the jacker's
+// counter-punch starts at this beat), seat 0..1 (jacker from the kerb into the seat), done.
+const U = t => Math.max(0, Math.min(1, t));
+const SS = t => { t = U(t); return t * t * (3 - 2 * t); };
+const pulse = (t, a, b) => Math.sin(Math.PI * U((t - a) / (b - a)));
+export function jackChoreo(mode, t) {
+  const o = { door: 0, exit: 0, rise: 0, stumble: 0, punch: 0, windup: 0, fall: 0, flail: 0, face: 0, recoil: 0, myPunch: null, seat: 0, done: false };
+  if (!(t >= 0)) return o;
+  if (mode === 'fight') {
+    const T = JACK_ANIM.fight;
+    o.door = SS(t / .25) * (1 - SS((t - 2.75) / .3));
+    o.exit = SS((t - .15) / .65); o.rise = SS((t - .45) / .4); o.stumble = pulse(t, .3, .75) * .6;
+    o.face = SS((t - .75) / .25);
+    o.windup = pulse(t, .8, 1.0); o.punch = t < .95 ? 0 : t < 1.12 ? SS((t - .95) / .17) : 1 - SS((t - 1.12) / .3);
+    o.recoil = pulse(t, 1.05, 1.4);
+    o.myPunch = 1.35;
+    o.fall = SS((t - 1.58) / .35);
+    o.seat = SS((t - 2.05) / .75);
+    o.done = t >= T; return o;
+  }
+  if (mode === 'empty') { o.door = SS(t / .12) * (1 - SS((t - .3) / .15)); o.seat = SS(t / .4); o.done = t >= .45; return o; }
+  // flee / yank: the seat-handoff timing (city-seat-handoff.mjs citySeatPose) over JACK_ANIM.seat
+  const k = U(t / JACK_ANIM.seat);
+  o.door = SS(k / .23) * (1 - SS((k - .77) / .23));
+  o.exit = SS((k - .19) / .45); o.stumble = pulse(k, .3, .71); o.seat = SS((k - .52) / .46);
+  if (mode === 'yank') { o.flail = pulse(k, .12, .5); o.fall = SS((k - .34) / .2); o.rise = SS((k - .22) / .15) * (1 - o.fall); }
+  else o.rise = SS((o.exit - .55) / .45);
+  o.done = k >= 1; return o;
+}
+// Exit (the jacker leaving a jacked car): door opens, step out (crouched to standing), door shuts.
+export function exitChoreo(t) {
+  const T = JACK_ANIM.exit;
+  return { door: SS(t / .25) * (1 - SS((t - .82) / .3)), out: SS((t - .15) / .6), rise: SS((t - .35) / .4), done: t >= T };
+}
+// Driver's root in car-local space for a beat (+x = driver side). seat: [x, y, z] from traffic-occupants-core.
+export function driverRoot(seat, width, c, mode) {
+  const side = width / 2, [sx, sy, sz] = seat, fold = 1 - c.rise;
+  const outX = side + (mode === 'yank' ? 1.0 : mode === 'fight' ? .8 : 1.55);
+  return {
+    x: sx + (outX - sx) * c.exit - .25 * c.fall,
+    y: sy * Math.max(fold, 1 - c.exit) * (1 - c.fall) + .1 * c.stumble * c.rise,
+    z: sz + (mode === 'flee' ? -.85 * SS((c.exit - .46) / .4) : 0),
+    fold,
+  };
+}

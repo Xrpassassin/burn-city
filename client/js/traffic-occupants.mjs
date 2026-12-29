@@ -8,7 +8,7 @@
 // Culled by the car's own frustum test in traffic.mjs + distance, capped per tier (traffic-occupants-core.mjs
 // OCCUPANT_BUDGET). Both programs are linked with compileAsync while hidden, so nothing compiles mid-play.
 // A car that receives a jack grant drops its bodies the same frame the carjack rig (carjack-anim.mjs) takes the same model at the
-// same seat. Flags: ?occupants=0 or ?caranim=0 (off, opaque glass). Debug: window.__trafficOccupants.stats().
+// same seat; matching jack passengers stay seated until the existing bail beat. Flags: ?occupants=0 or ?caranim=0 (off, opaque glass). Debug: window.__trafficOccupants.stats().
 import * as THREE from 'three';
 import { OCCUPANT_MODELS, occupantBudget, occupantPlan, occupantSeats, decodeOccupants, ambientOccupantsVisible } from './traffic-occupants-core.mjs';
 
@@ -72,27 +72,27 @@ export function createTrafficOccupants(c, { group, tier = c.TIER || 'medium' } =
 
   const local = new THREE.Matrix4(), out = new THREE.Matrix4();
   // Called by traffic.mjs for every car it draws this frame (already frustum-culled): world matrix + style + d².
-  function add(car, m4, style, d2) {
-    if (!ready || !ambientOccupantsVisible(car) || d2 > B.range * B.range) return;
-    const e = pool[pend.length] ??= { car: null, m: new THREE.Matrix4(), style: 0, d2: 0, plan: null };
-    e.car = car; e.m.copy(m4); e.style = style; e.d2 = d2; pend.push(e);
+  function add(car, m4, style, d2, passengers = null) {
+    if (!ready || d2 > B.range * B.range || (!ambientOccupantsVisible(car) && !passengers?.length)) return;
+    const e = pool[pend.length] ??= { car: null, m: new THREE.Matrix4(), style: 0, d2: 0, seats: null };
+    e.car = car; e.m.copy(m4); e.style = style; e.d2 = d2; e.seats = passengers; pend.push(e);
   }
   function commit() {
     if (!ready) return;
     for (const m of near) m.count = 0;
     far.count = 0;
     const list = pend; pend = [];
-    let need = 0;
     for (const e of list) {
+      if (e.seats) continue; // transient scene passengers already have exact seat transforms
       const key = e.car.type * 16777216 + (e.car.col | 0) + e.style * 1e9;   // a recycled slot gets new people
       if (e.car.occKey !== key) { e.car.occKey = key; e.car.occupants = occupantPlan(e.car, e.style, nModels); }
-      e.plan = e.car.occupants; need += 1 + e.plan.pax.length;
+      e.seats = occupantSeats(e.car.occupants, e.style);
     }
     list.sort((a, b) => a.d2 - b.d2);   // nearest first: they get the near bodies and survive the cap
     let n = 0, nn = 0, cars = 0;
     const near2 = B.near * B.near;
     for (const e of list) {
-      const seats = occupantSeats(e.plan, e.style);
+      const seats = e.seats;
       if (n + seats.length > B.cap) { stats.skipped++; continue; }
       cars++;
       const close = e.d2 < near2 && nn + seats.length <= B.nearCap;
@@ -108,7 +108,6 @@ export function createTrafficOccupants(c, { group, tier = c.TIER || 'medium' } =
     if (far.count) { far.instanceMatrix.needsUpdate = true; iModel.needsUpdate = true; }
     far.visible = far.count > 0;
     stats.drawn = n; stats.near = nn; stats.far = far.count; stats.cars = cars; stats.perModel = near.map(m => m.count);
-    void need;
   }
   return { add, commit, load, get ready() { return ready; }, stats: () => ({ ...stats, perModel: [...stats.perModel] }), get meshes() { return [...near, far].filter(Boolean); }, models: nModels };
 }

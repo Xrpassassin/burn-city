@@ -598,7 +598,7 @@ function build() {
       qq.setFromAxisAngle(UP,yaw); m4.compose(vv.set(car.x, .02, car.z), qq, ONE); col.setHex(car.col);
       const art=fleet?.[streetFleetStyle(car)], mesh=art?.mesh??veh, slot=art?art.count++:k;
       mesh.setMatrixAt(slot,m4);
-      if(seated&&art)seated.add(car,m4,streetFleetStyle(car),dx*dx+dz*dz);
+      if(seated&&art)seated.add(car,m4,streetFleetStyle(car),dx*dx+dz*dz,TR.carjack?.passengerSeats(car));
       if(car.sharedTraffic){
         sharedDraw={mesh,slot};
         driverMounted=mountSharedDriver(car,yaw,dx*dx+dz*dz<driverLOD*driverLOD,art);

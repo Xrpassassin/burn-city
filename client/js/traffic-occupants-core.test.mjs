@@ -24,6 +24,22 @@ test('ambient occupants remain during a pending held car; disappear only when th
   }
 });
 
+test('jack passenger presentation only: exact front/rear until bail, never a driver or stale shared seat', () => {
+  for (let style=0;style<10;style++) {
+    const car={publicId:'j1',on:true,jack:true,spec:{},driver:7,parked:false};
+    const occ=O.cleanOccupants([3,1,2],style),scene={id:'j1',car,by:7,mode:'flee',occ,style,done:false,pax:false};
+    const expected=O.occupantSeats(occ,style).filter(s=>s.role!=='driver');
+    assert.deepEqual(O.jackPassengerSeats(scene,car),expected.length?expected:null);
+    for (const mine of [true,false]) assert.deepEqual(O.jackPassengerSeats({...scene,mine},car),expected.length?expected:null,'observer and local receive the same seat transforms');
+    for (const mode of ['yank','fight']) assert.deepEqual(O.jackPassengerSeats({...scene,mode},car),expected.length?expected:null);
+    for (const end of [{pax:true},{done:true},{mode:'empty'},{id:'j2'},{by:9},{car:{...car}}]) assert.equal(O.jackPassengerSeats({...scene,...end},car),null);
+    for (const end of [{on:false},{driver:0},{parked:true},{noOccupants:true},{sharedTraffic:true},{jack:false},{spec:null}]) {
+      const stale={...car,...end};assert.equal(O.jackPassengerSeats({...scene,car:stale},stale),null);
+    }
+    assert.equal(O.jackPassengerSeats(null,car),null);
+  }
+});
+
 test('occupant plans: deterministic, a driver always, 0–2 passengers within each style\'s seats', () => {
   const counts = [0, 0, 0];
   for (let style = 0; style < 10; style++) for (let i = 0; i < 400; i++) {

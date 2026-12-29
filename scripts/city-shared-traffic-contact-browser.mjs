@@ -6,10 +6,13 @@ import {mkdir,writeFile} from 'node:fs/promises';
 import {SHARED_COURIER_DRIVER} from '../client/js/city-shared-traffic-core.mjs';
 const DRIVER=process.env.COURIER_DRIVER==='1';
 const origin=process.argv[2]||'http://127.0.0.1:8382';
-const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const browsers=[];
 const players=[];
 const dist=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 async function open(touch){
+  // Keep cold shader compilation off the other active city’s software GPU queue.
+  const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  browsers.push(browser);
   const c=await browser.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
   await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),socket=>socket.close());
   await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
@@ -321,4 +324,4 @@ try{
  const [a,b]=players;if(process.env.CONTACT_ACTOR!=='phone')await contact(a,b);if(process.env.CONTACT_ACTOR!=='desktop')await contact(b,a);
  for(const v of players)assert.deepEqual(v.errors,[]);
  console.log('Actual native '+(process.env.CONTACT_ACTOR||'desktop E and phone USE')+' contact accepted, same shared stopped sedan and recovery; no claim, drive, teleport or passive change.');
-}finally{await browser.close();}
+}finally{await Promise.all(browsers.map(b=>b.close()));}

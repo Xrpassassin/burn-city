@@ -76,6 +76,16 @@ export function occupantSeats(plan, style = 0) {
   if (plan.pax[1] != null && rear != null) out.push({ x: x * .92, y: y + .02, z: rear, model: plan.pax[1], role: 'rear' });
   return out;
 }
+// While a real, matching jack scene is still waiting for its passenger-bail
+// beat, retain only those existing seated passenger visuals. The driver is
+// already represented by the separate animation rig. No snapshot-only or
+// parked car invents new occupants; no passenger survives scene completion.
+export function jackPassengerSeats(scene, car) {
+  if (!scene || !car?.on || !car.jack || !car.spec || car.parked || car.noOccupants || car.sharedTraffic ||
+      scene.car !== car || scene.id !== car.publicId || scene.by !== car.driver || !car.driver ||
+      scene.done || scene.pax || !['flee', 'yank', 'fight'].includes(scene.mode) || !scene.occ?.pax?.length) return null;
+  return occupantSeats(scene.occ, scene.style).filter(s => s.role !== 'driver');
+}
 // Wire form inside a jack request / broadcast: [driverModel, pax0?, pax1?] (ints 0..3). Returns a clean plan or null.
 export function cleanOccupants(v, type = 0) {
   if (!Array.isArray(v) || v.length < 1 || v.length > 3 || !v.every(k => Number.isInteger(k) && k >= 0 && k < OCCUPANT_MODELS.length)) return null;

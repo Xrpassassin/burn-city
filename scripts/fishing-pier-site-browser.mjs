@@ -117,8 +117,8 @@ try{
     await page.waitForFunction(()=>window.__ready&&window.__cityScene==='xrpl'&&window.__fishWorld&&window.__boatWorld&&window.__cityProps?.ready&&window.__cityProps.partyBarge&&window.__cityProps.chickenWaterfront&&window.__buildings2?.ready&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:180000});
     const state=await inspect(page,touch);
     assert.equal(state.pier.triangles,enabled?3456:408);assert.equal(state.pier.material.vertexColors,enabled);assert.equal(state.pier.material.color,enabled?0xffffff:0x8a6440);
-    assert.equal(state.pier.material.type,enabled?'MeshStandardMaterial':'MeshLambertMaterial');
-    if(enabled)assert.deepEqual([state.pier.material.roughness,state.pier.material.metalness],[.90,.06]);
+    assert.equal(state.pier.material.type,'MeshLambertMaterial');
+    assert.deepEqual([state.pier.material.roughness,state.pier.material.metalness],[null,null]);
     if(!enabled){old=state.old;oldPier=state.pier;}
     else{assert.deepEqual(state.pier.bounds,oldPier.bounds,'actual original public pier outer envelope exact');assert.deepEqual([state.pier.pos,state.pier.rotation],[oldPier.pos,oldPier.rotation]);}
     const {old:raw,pier,modelDiagnostics,modelFailures,...signature}=state;

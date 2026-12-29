@@ -114,3 +114,28 @@ test('actual Three merged civic pier geometry has exact old outer bounds and a b
  }
  prior.dispose();
 });
+
+
+test('public pier matte material preserves pigment and shared weather uniforms with a scoped diffuse recovery',async()=>{
+  const {fishingPierMatteMaterial}=await import('./dock-timber.mjs');
+  const {POCKET_COURT_DAYLIGHT_GLSL,pocketCourtyardMaterial}=await import('./street-prop-art.mjs');
+  const U={day:{value:.05},storm:{value:.28}}, m=fishingPierMatteMaterial(THREE,U,POCKET_COURT_DAYLIGHT_GLSL);
+  const other=pocketCourtyardMaterial(THREE,U);
+  assert.equal(m.type,'MeshLambertMaterial');assert.equal(m.vertexColors,true);
+  assert.equal(m.color.getHex(),0xffffff);assert.equal(m.emissive.getHex(),0);
+  assert.equal(m.map,null);assert.equal(m.roughness,undefined);assert.equal(m.metalness,undefined);
+  assert.notEqual(m.customProgramCacheKey(),other.customProgramCacheKey());
+  assert.equal(other.type,'MeshStandardMaterial');
+  const shader={uniforms:{},fragmentShader:THREE.ShaderLib.lambert.fragmentShader};
+  m.onBeforeCompile(shader);
+  assert.equal(shader.uniforms.bcCourtDaylight,U.day);
+  assert.equal(shader.uniforms.bcCourtStorm,U.storm);
+  assert.equal(shader.uniforms.bcCourtGrade,m.userData.pocketCourtGrade);
+  assert.equal(shader.uniforms.bcCourtGrade.value,1);
+  assert.ok(shader.fragmentShader.includes(POCKET_COURT_DAYLIGHT_GLSL));
+  assert.ok(shader.fragmentShader.includes('reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(.04,.028,.028) * (1.-smoothstep(.42,.85,bcCourtDaylight));'));
+  assert.equal(shader.fragmentShader.split('reflectedLight.indirectDiffuse +=').length,2);
+  assert.equal(shader.fragmentShader.split('#include <aomap_fragment>').length,2);
+  assert.equal(shader.fragmentShader.split('#include <opaque_fragment>').length,2);
+  m.dispose();other.dispose();
+});

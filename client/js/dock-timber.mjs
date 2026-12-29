@@ -117,3 +117,24 @@ export function buildFishingPierSite(THREE,merge,low=false){
  try{const g=merge(parts);g.computeBoundingBox();g.computeBoundingSphere();return g;}
  finally{parts.forEach(g=>g.dispose());}
 }
+
+// The public timber deck is matte and non-metallic. Lambert avoids costly
+// per-fragment direct-light BRDF work while preserving the same vertex pigment
+// and localized daylight grade. A small diffuse recovery approximates the
+// prior ambient response at dusk/night; it smoothly disappears by day .85.
+// No light, emissive channel, texture, geometry or extra draw is introduced.
+export function fishingPierMatteMaterial(THREE,U,daylightGrade){
+ const material=new THREE.MeshLambertMaterial({vertexColors:true});
+ const grade={value:1};
+ material.userData.pocketCourtGrade=grade;
+ material.customProgramCacheKey=()=> 'bc-public-pier-lambert-diffuse-v1';
+ material.onBeforeCompile=shader=>{
+   shader.uniforms.bcCourtDaylight=U.day;
+   shader.uniforms.bcCourtStorm=U.storm;
+   shader.uniforms.bcCourtGrade=grade;
+   shader.fragmentShader=shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float bcCourtDaylight;\nuniform float bcCourtStorm;\nuniform float bcCourtGrade;')
+     .replace('#include <aomap_fragment>','#include <aomap_fragment>\nreflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(.04,.028,.028) * (1.-smoothstep(.42,.85,bcCourtDaylight));')
+     .replace('#include <opaque_fragment>',daylightGrade+'\n#include <opaque_fragment>');
+ };
+ return material;
+}

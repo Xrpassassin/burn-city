@@ -107,10 +107,45 @@ try{
    const replay=createPractice({wind:initialWind}),{id,angle,power,spin,shape}=s.state.shot;
    assert.ok(replay.start(id,angle,power,{spin,shape}));
    for(let i=0;i<100&&['moving','swing'].includes(replay.state.phase);i++)replay.advance(.25);
-   assert.deepEqual(s.state.ball,replay.state.ball);
-   assert.deepEqual(s.state.shot.firstLanding,replay.state.shot.firstLanding);
+   // Physics uses Math.sin/cos/hypot and finite-difference terrain slopes.
+   // Run an independent practice object using the very same served module
+   // and JS engine as the real native shot. Exact gameplay equality remains
+   // mandatory; differing Node/Chromium Math rounding must not weaken it.
+   const sameEngine=await page.evaluate(async({wind,id,angle,power,spin,shape})=>{
+    const {createPractice}=await import(new URL('./physics.mjs',location.href));
+    const r=createPractice({wind});
+    if(!r.start(id,angle,power,{spin,shape}))throw Error('independent browser replay rejected native shot');
+    for(let i=0;i<100&&['moving','swing'].includes(r.state.phase);i++)r.advance(.25);
+    return {ball:r.state.ball,shot:r.state.shot,strokes:r.state.strokes,phase:r.state.phase,penalties:r.state.penalties,contactCount:r.state.contactCount,shotElapsed:r.state.shotElapsed};
+   },{wind:initialWind,id,angle,power,spin,shape});
+   assert.deepEqual(s.state.ball,sameEngine.ball);
+   assert.deepEqual(s.state.shot.firstLanding,sameEngine.shot.firstLanding);
+   assert.equal(s.state.strokes,sameEngine.strokes);
+   for(const k of ['phase','penalties','contactCount','shotElapsed'])assert.equal(s.state[k],sameEngine[k],k+' exact independent browser replay');
+   assert.deepEqual(s.state.shot,sameEngine.shot);
+   // Also independently replay in Node. Allow only roundoff of coordinates
+   // between engines: 8 scaled machine epsilons (at 100m < 1.78e-13m),
+   // not a gameplay distance tolerance. Match all other fields exactly.
+   // Actual hosted failure was 1-2 representable steps; a 97-shot measured
+   // comparison reproduced 16 roundoff-only differences, max scaled eps 1.005.
+   let maxScaledEps=0;
+   function checkCrossRuntime(a,b,coords,label){
+    assert.deepEqual(Object.keys(a).sort(),Object.keys(b).sort(),label+' keys');
+    for(const k of Object.keys(a)){
+     if(!coords.includes(k)){assert.deepEqual(a[k],b[k],label+'.'+k);continue;}
+     assert.ok(Number.isFinite(a[k])&&Number.isFinite(b[k]),label+'.'+k+' finite');
+     const delta=Math.abs(a[k]-b[k]),unit=Number.EPSILON*Math.max(1,Math.abs(a[k]),Math.abs(b[k]));
+     maxScaledEps=Math.max(maxScaledEps,delta/unit);
+     assert.ok(delta<=8*unit,label+'.'+k+' cross-runtime roundoff: '+a[k]+' vs '+b[k]+' (scaled eps '+delta/unit+')');
+    }
+   }
+   checkCrossRuntime(s.state.ball,replay.state.ball,['x','y','z'],'Node ball');
+   checkCrossRuntime(s.state.shot.firstLanding,replay.state.shot.firstLanding,['x','z'],'Node first landing');
    assert.equal(s.state.strokes,replay.state.strokes);
-   console.log(width,'exact replay',JSON.stringify(s.state.shot),s.state.ball,s.state.strokes);
+   for(const k of ['phase','penalties','contactCount','shotElapsed'])assert.equal(s.state[k],replay.state[k],k+' exact Node replay');
+   const {firstLanding:actualLanding,...actualShot}=s.state.shot,{firstLanding:nodeLanding,...nodeShot}=replay.state.shot;
+   assert.deepEqual(actualShot,nodeShot);
+   console.log(width,'exact same-browser replay; independent Node roundoff verified',JSON.stringify(s.state.shot),s.state.ball,s.state.strokes,'maxScaledEps',maxScaledEps);
    if(shots)await page.screenshot({path:shots+'/gesture-rest-'+width+'.png'});
    await press(page.locator('#restart'));const secondWind=(await read()).state.wind;assert.notDeepEqual(secondWind,initialWind);await page.locator('#spinMode').selectOption('roll');
    await drag([[.5,.34],[.5,.90],[.5,.65],[.5,.36],[.5,.12]]);

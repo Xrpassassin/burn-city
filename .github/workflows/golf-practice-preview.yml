@@ -180,7 +180,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - run: npm ci --ignore-scripts
-      - run: node --test client/js/penthouse-golf.test.mjs server/penthouse.test.mjs client/golf/*.test.mjs
+      - run: node --experimental-loader ./scripts/golf-three-loader.mjs --test client/js/penthouse-golf.test.mjs server/penthouse.test.mjs client/golf/*.test.mjs
       - run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps --only-shell chromium
       - name: Local protected tower, three six-hole rounds and rollback

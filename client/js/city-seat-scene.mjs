@@ -102,11 +102,11 @@ export function citySeatScene(c,{groupName='NPC vehicle handoff'}={}) {
   },
   step(timeScale=1,at=null){
    if(!active)return false;
-   const now=active.began+(performance.now()-active.began)*timeScale;   // timeScale: carjack debug slow motion only (1 = real time)
+   const now=performance.now(),scaled=active.began+(now-active.began)*timeScale;   // timeScale: carjack debug slow motion only (1 = real time)
    // Real elapsed time avoids stretching the visual handoff past the
    // room lease on low frame rates. A mandatory visual beat may cost one
    // frame; the remaining elapsed time is not discarded.
-   active.seconds=Number.isFinite(at)?Math.max(0,Math.min(1.35,at)):advanceCitySeat(active.seconds,(now-active.began)/1000-active.seconds);   // at: carjack debug freeze-frame only
+   active.seconds=Number.isFinite(at)?Math.max(0,Math.min(1.35,at)):advanceCitySeat(active.seconds,(scaled-active.began)/1000-active.seconds);   // at: carjack debug freeze-frame only
    return frame(active.car,active.seconds);
   },
   reset(){active=null;observerFrame=renderedObserver=null;group.visible=false;hinge.visible=false;actor.visible=true;},

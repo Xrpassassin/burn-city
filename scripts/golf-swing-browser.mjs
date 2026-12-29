@@ -1,5 +1,6 @@
 // Native mouse and touch drag, not synthetic DOM events; old city/putt tests run separately.
 import assert from 'node:assert/strict';
+import {createPractice} from '../client/golf/physics.mjs';
 import {chromium} from 'playwright';
 import {mkdir} from 'node:fs/promises';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8382').origin,shots=process.env.GOLF_SHOTS;
@@ -28,7 +29,7 @@ try{
   }
 
   const art=()=>ball.evaluate(el=>el.toDataURL());
-  async function drag(points){
+  async function drag(points,whileHeld){
    const r=await ball.boundingBox();assert.ok(r&&r.width>=74&&Math.abs(r.width-r.height)<1);
    const p=([x,y])=>({x:r.x+x*r.width,y:r.y+y*r.height});
    try{
@@ -37,6 +38,7 @@ try{
      if(touch)await cdp.send('Input.dispatchTouchEvent',{type:i===0?'touchStart':'touchMove',touchPoints:[xy]});
      else if(i===0){await page.mouse.move(xy.x,xy.y);await page.mouse.down();}
      else await page.mouse.move(xy.x,xy.y);
+     if(i===1&&whileHeld)await whileHeld(xy);
      if(i<points.length-1)await pause(i===0?90:35);
     }
    }finally{if(touch)await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});else await page.mouse.up();}
@@ -65,6 +67,35 @@ try{
     await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
     assert.equal((await read()).state.strokes,0);
    }
+   // Rotate during capture, return, then finish the old forward motion.
+   const interrupted=[[.5,.34],[.5,.92],[.5,.06]];
+   const meter=()=>page.locator('#gesturePower').evaluate(el=>el.style.width);
+   await drag(interrupted,async xy=>{
+    assert.equal(await pad.getAttribute('data-loaded'),'true');
+    if(touch){
+     // A secondary finger cannot take over the primary swing.
+     const second={x:xy.x+12,y:xy.y-20,id:1};
+     await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...xy,id:0},second]});
+     await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{...xy,id:0},{...second,y:xy.y-70}]});
+     assert.equal(await meter(),'100%');
+    }
+    await page.setViewportSize({width:height,height:width});
+    await page.waitForFunction(()=>document.querySelector('#swingPad').dataset.loaded==='false',null,{timeout:10000});
+    assert.equal(await meter(),'0%');
+    assert.match(await page.locator('#gestureHint').textContent(),/^Pull back/);
+    await page.setViewportSize({width,height});
+   });
+   assert.equal((await read()).state.phase,'ready');
+   const mode=page.locator('#swingMode');
+   await drag(interrupted,async()=>{
+    assert.equal(await pad.getAttribute('data-loaded'),'true');
+    await mode.press('Enter');
+    assert.equal(await pad.isVisible(),false);
+    assert.equal(await meter(),'0%');
+   });
+   await press(mode);
+   assert.equal((await read()).state.phase,'ready');
+   console.log(width,'interrupted capture reset, mode switch safe',touch?'multi-touch':'mouse');
    // Only a windup: no stroke, no duplicate or accidental release.
    await drag([[.5,.34],[.5,.84],[.5,.69]]);assert.equal((await read()).state.strokes,0);assert.equal((await read()).state.phase,'ready');
    await page.locator('#spinMode').selectOption('backspin');
@@ -72,7 +103,15 @@ try{
    await page.waitForFunction(()=>window.__golfDebug().state.contactCount===1,null,{timeout:30000});
    let s=await read();assert.equal(s.state.shot.spin,'backspin');assert.deepEqual(s.state.shot.wind,initialWind);assert.ok(s.state.shot.shape>0.08&&s.state.shot.power>1&&s.state.shot.power<=100,JSON.stringify(s.state.shot));
    await page.waitForFunction(()=>['ready','holed'].includes(window.__golfDebug().state.phase),null,{timeout:90000});
-   s=await read();assert.equal(s.state.contactCount,1);assert.ok(s.state.shot.firstLanding);await verifyShotFeedback(s);if(shots)await page.screenshot({path:shots+'/gesture-rest-'+width+'.png'});
+   s=await read();assert.equal(s.state.contactCount,1);assert.ok(s.state.shot.firstLanding);await verifyShotFeedback(s);
+   const replay=createPractice({wind:initialWind}),{id,angle,power,spin,shape}=s.state.shot;
+   assert.ok(replay.start(id,angle,power,{spin,shape}));
+   for(let i=0;i<100&&['moving','swing'].includes(replay.state.phase);i++)replay.advance(.25);
+   assert.deepEqual(s.state.ball,replay.state.ball);
+   assert.deepEqual(s.state.shot.firstLanding,replay.state.shot.firstLanding);
+   assert.equal(s.state.strokes,replay.state.strokes);
+   console.log(width,'exact replay',JSON.stringify(s.state.shot),s.state.ball,s.state.strokes);
+   if(shots)await page.screenshot({path:shots+'/gesture-rest-'+width+'.png'});
    await press(page.locator('#restart'));const secondWind=(await read()).state.wind;assert.notDeepEqual(secondWind,initialWind);await page.locator('#spinMode').selectOption('roll');
    await drag([[.5,.34],[.5,.90],[.5,.65],[.5,.36],[.5,.12]]);
    await page.waitForFunction(()=>window.__golfDebug().state.contactCount===1,null,{timeout:30000});s=await read();assert.equal(s.state.shot.spin,'roll');assert.deepEqual(s.state.shot.wind,secondWind);assert.ok(Math.abs(s.state.shot.shape)<.05);

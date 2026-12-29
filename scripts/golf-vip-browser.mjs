@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {CLUBS} from '../client/golf/physics.mjs';
 import {ROUND6_PLAN} from './golf-round-test-plan.mjs';
 import {ROUND7_PLAN,ROUND7_TOTAL} from './golf-slatewater-plan.mjs';
+const selectorOnly=process.env.GOLF_SALTWIND_SELECTOR==='1';
 const seven=process.env.GOLF_ROUND_SIZE==='7',plan=seven?ROUND7_PLAN:ROUND6_PLAN,format=seven?'7':'6',expected=seven?ROUND7_TOTAL:15;
 const base=new URL(process.argv[2]||'http://127.0.0.1:8382').origin,auth=await fixture();
 assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
@@ -59,13 +60,13 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
   }finally{await c.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await c.detach()}
  }
  try{
- await p.goto(base+'/?mode=explore&'+(rollback?'loungegolf=0&':'')+(seven?'pos=4,-164,0&':'')+'towertest=1&penthousetest=1&q=low&noenv=1&noguide=1&live=0&noaegis=1&synccompile=1&citysrv='+base,{waitUntil:'commit'});
+ await p.goto(base+'/?mode=explore&'+(rollback?'loungegolf=0&':'')+(seven||selectorOnly?'pos=4,-164,0&':'')+'towertest=1&penthousetest=1&q=low&noenv=1&noguide=1&live=0&noaegis=1&synccompile=1&citysrv='+base,{waitUntil:'commit'});
  await p.waitForFunction(()=>window.__ready&&window.__towerTest&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:240000});
  console.log('spawn',await p.evaluate(()=>[__city.N.BURN.w,__city.N.BURN.pos.toArray(),__city.P.pos.toArray(),__city.P.near?.label]));
  // Keep the existing six-hole full walk from ordinary spawn; the new
  // seven-hole-specific proof starts at a supported near-tower test pose,
  // then physically walks the final approach through the real entry prompt.
- if(!seven){await walk('w',()=>__city.P.pos.z<-139);await walk('d',()=>__city.P.pos.x>4)}
+ if(!seven&&!selectorOnly){await walk('w',()=>__city.P.pos.z<-139);await walk('d',()=>__city.P.pos.x>4)}
  else assert.ok(await p.evaluate(()=>Math.hypot(__city.P.pos.x-4,__city.P.pos.z+164)<.1));
  await walk('w',towerReady);
  await shot('entrance');await towerEntry();
@@ -141,8 +142,30 @@ for(const [width,height,rollback=false] of [[960,640],[390,844],[568,320],[960,6
  await use();await p.waitForSelector('#towerGolf #trackball');
  const context=await el('#course').evaluateHandle(c=>c.getContext('webgl2'));
  const canvas=await el('#course').elementHandle();
- assert.deepEqual(await el('#roundFormat option').allTextContents(),['1 hole','3 holes','4 holes','5 holes','6 holes','7 holes']);
- for(const c of ['4','1','5','0','6',...(seven?['7']:[])]){
+ assert.deepEqual(await el('#roundFormat option').allTextContents(),['1 hole','3 holes','4 holes','5 holes','6 holes','7 holes','8 holes']);
+ if(selectorOnly){
+  // Real protected room, same in-place canvas and first shot in new format.
+  await el('#roundFormat').selectOption('8');
+  await p.waitForFunction(()=>document.querySelector('#towerGolf div').shadowRoot.querySelector('header h1 span').textContent.includes('Hole 1/8'));
+  assert.equal(await canvas.evaluate(e=>e.isConnected),true);assert.equal(await el('#best').innerText(),'—');
+  await click('#towerGolf #swingMode');
+  if(await el('#holeMap').getAttribute('aria-expanded')==='false')await click('#towerGolf #holeMap');
+  const [club,angle,power,spin]=ROUND7_PLAN[0][0];
+  await el('#club').selectOption(club);await el('#spinMode').selectOption(spin);
+  for(const [id,n] of [['#fineAim',angle],['#finePower',power]]){await el(id).fill(String(n));await el(id).press('Tab');}
+  const guide=[' '+power+'% power.','Club: '+CLUBS.find(c=>c.id===club).label+'.','Lie: tee.','Aim: '+angle+'°.','Spin: '+spin+'.'];
+  await p.waitForFunction(e=>{const m=document.querySelector('#towerGolf div').shadowRoot.querySelector('#holeMap');return m.getAttribute('aria-busy')==='false'&&e.every(x=>m.getAttribute('aria-label').includes(x))},guide);
+  await shot('eight-tee');await click('#towerGolf #swing');await el('#holeMap').waitFor({state:'hidden'});
+  assert.equal(await el('#roundFormat').isDisabled(),true);
+  await p.waitForFunction(()=>{const r=document.querySelector('#towerGolf div').shadowRoot;return !r.querySelector('#swing').disabled&&r.querySelector('#strokes').textContent==='1'},null,{timeout:100000});
+  assert.match(await el('header h1 span').innerText(),/Hole 1\/8.*Total 1$/);assert.notEqual(await el('#lie').innerText(),'Tee');
+  assert.equal(await p.evaluate(()=>localStorage.getItem('bc-golf-round-ember-v6-eight')),null);
+  await shot('eight-actual-shot');await click('#towerGolf #return');await returned();await p.waitForFunction(gl=>gl.isContextLost(),context);await shot('eight-returned');
+  assert.deepEqual(errors,[]);console.log(width,'actual protected Lounge eight selector, real shot, exact pose/context return PASS',before);
+  await ctx.close();continue;
+ }
+
+ for(const c of ['8','4','1','5','0','6',...(seven?['7']:[])]){
   await p.selectOption('#towerGolf #roundFormat',c);
   assert.equal(await el('#roundFormat').inputValue(),c);assert.equal(await canvas.evaluate(e=>e.isConnected),true);
  }

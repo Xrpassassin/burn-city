@@ -98,12 +98,23 @@ export const SLATEWATER_VALE=Object.freeze({
   waterLevel:-1.4,baseY:-1.8,greenSlope:Object.freeze({x:.007,z:-.006})
 });
 export const SEVEN_HOLES=Object.freeze([...SIX_HOLES,SLATEWATER_VALE]);
+// Eighth original Earth hole: short dogleg links through rolling dunes.
+// A broad outside landing zone avoids the central pot bunker; a direct
+// carry crosses a saddle and trades a shorter approach for tighter sand.
+export const SALTWIND_DUNES=Object.freeze({
+  ...authoredHole({id:'ember-links-saltwind',name:'Saltwind Dunes',hole:8,par:4,
+    tee:{x:-19,z:0},pin:{x:22,z:222},bounds:{minX:-53,maxX:57,minZ:-13,maxZ:249},
+    bunkers:[{x:0,z:88,rx:6,rz:10},{x:-9,z:134,rx:8,rz:6},{x:26,z:155,rx:7,rz:9},{x:8,z:211,rx:6,rz:8},{x:36,z:228,rx:7,rz:5}],
+    green:{rx:12,rz:11},apron:{rx:15,rz:14},fairwayWidth:13,bend:-22,relief:1.35,seed:70981}),
+  dunes:true,guide:Object.freeze({x:3,z:104}),baseY:-1.8,greenSlope:Object.freeze({x:.007,z:-.009})
+});
+export const EIGHT_HOLES=Object.freeze([...SEVEN_HOLES,SALTWIND_DUNES]);
 const riverShore=z=>43-47*Math.exp(-sq((z-76)/26))-8*Math.exp(-sq((z-185)/56));
 // Isolated samplers: no mutable active-course global, so independent rounds
 // can be simulated concurrently. Hole 1 keeps its exact original functions.
 export function modelFor(course=COURSE){
   if(course===COURSE)return {course,surfaceAt,heightAt,slopeAt,inside};
-  if(!SEVEN_HOLES.includes(course))throw new TypeError('Unknown authored golf hole');
+  if(!EIGHT_HOLES.includes(course))throw new TypeError('Unknown authored golf hole');
   const {tee,pin,bounds,bunkers}=course, g={...pin,...course.green},a={...pin,...course.apron};
   const teeShape={...tee,rx:5,rz:7},teeSlope={...tee,rx:8,rz:12};
   const progress=z=>clamp((z-tee.z)/(pin.z-tee.z),0,1);
@@ -144,6 +155,16 @@ export function modelFor(course=COURSE){
       y+=2.1*(1-smooth(t/.36))+2.8*smooth((t-.55)/.39);
       y+=(3.7*Math.exp(-sq((z-246)/63))*(.68+.32*Math.cos((x+12)*.028))
         +2.6*Math.exp(-sq((x+64)/23)-sq((z-216)/119)))*greenWeight*teeWeight;
+    }
+    if(course.dunes){
+      // Rounded wind-shaped outer ridges, not invisible vertical obstacles.
+      // The lee-side fairway is sheltered by modest smooth terrain flanks.
+      const d=x-center(z),ridge=(shift,rx,zz,rz)=>Math.exp(-sq((d-shift)/rx)-sq((z-zz)/rz));
+      y+=(3.3*ridge(-27,10,76,51)+4.5*ridge(28,14,115,69)+2.5*ridge(-25,12,180,44)
+        +1.1*Math.sin(z*.064+.9)*Math.exp(-sq(d/20)))*greenWeight*teeWeight;
+      y-=.48*Math.exp(-sq((z-199)/9)-sq((x-14)/12))*greenWeight;
+      // Small readable ridge away from the cup on the front approach.
+      y+=.095*Math.exp(-sq((z-215)/4)-sq((x-18)/13))*(1-greenWeight);
     }
     for(const b of bunkers){const q=ell(x,z,b);if(q<1)y-=.42*Math.pow(1-q,2);}
     if(course.river){

@@ -7,10 +7,10 @@
 //  - near (the textured 2–3k-tri bake): one instanced draw per model in view, only within a few metres.
 // Culled by the car's own frustum test in traffic.mjs + distance, capped per tier (traffic-occupants-core.mjs
 // OCCUPANT_BUDGET). Both programs are linked with compileAsync while hidden, so nothing compiles mid-play.
-// A car being jacked drops its bodies the same frame the carjack rig (carjack-anim.mjs) takes the same model at the
+// A car that receives a jack grant drops its bodies the same frame the carjack rig (carjack-anim.mjs) takes the same model at the
 // same seat. Flags: ?occupants=0 or ?caranim=0 (off, opaque glass). Debug: window.__trafficOccupants.stats().
 import * as THREE from 'three';
-import { OCCUPANT_MODELS, occupantBudget, occupantPlan, occupantSeats, decodeOccupants } from './traffic-occupants-core.mjs';
+import { OCCUPANT_MODELS, occupantBudget, occupantPlan, occupantSeats, decodeOccupants, ambientOccupantsVisible } from './traffic-occupants-core.mjs';
 
 export function createTrafficOccupants(c, { group, tier = c.TIER || 'medium' } = {}) {
   const B = occupantBudget(tier), nModels = Math.min(B.models, OCCUPANT_MODELS.length);
@@ -73,7 +73,7 @@ export function createTrafficOccupants(c, { group, tier = c.TIER || 'medium' } =
   const local = new THREE.Matrix4(), out = new THREE.Matrix4();
   // Called by traffic.mjs for every car it draws this frame (already frustum-culled): world matrix + style + d².
   function add(car, m4, style, d2) {
-    if (!ready || car.noOccupants || car.jackHeld || car.spec || car.sharedTraffic || d2 > B.range * B.range) return;
+    if (!ready || !ambientOccupantsVisible(car) || d2 > B.range * B.range) return;
     const e = pool[pend.length] ??= { car: null, m: new THREE.Matrix4(), style: 0, d2: 0, plan: null };
     e.car = car; e.m.copy(m4); e.style = style; e.d2 = d2; pend.push(e);
   }

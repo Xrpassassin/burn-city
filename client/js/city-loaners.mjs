@@ -1,6 +1,6 @@
 import {instrumentHud} from './city-loaner-hud.mjs';
 import {vehicleWearLabel} from './city-vehicle-wear.mjs';
-import {LOANERS,poseClear,stepLoaner,loanerExit,chooseRecallBay,boxContact,chaseCamBack,fitChaseCam,easeChaseCam,chaseCamHeight,chaseCamReach} from './city-loaner-core.mjs';
+import {LOANERS,poseClear,stepLoaner,loanerExit,loanerNeedsBrake,loanerExitLabel,chooseRecallBay,boxContact,chaseCamBack,fitChaseCam,easeChaseCam,chaseCamHeight,chaseCamReach} from './city-loaner-core.mjs';
 import {distToStreet, lanePoint} from './traffic-core.mjs';
 import {CITY_CURB_FLEET,nearCityVehicle} from './city-curb-fleet.mjs';
 import {citySeatScene} from './city-seat-scene.mjs';
@@ -286,7 +286,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,sharedObstacle,wear=fals
    if(pending)return pending.granted?'Taking the driver’s seat…':'Waiting for the driver’s seat…';
    const q=active||getNear();
    const armed=confirmation.pending&&confirmation.expects(confirmContext(q),performance.now());
-   return q&&(active?'Exit '+q.spec.name:q.body<=0?null:isPublic(q)?(!seatReady(q)?'Driver animation loading…':window.__cityWanted?.active?(window.__cityWanted?.curbClaimReady?'Take '+q.spec.name:'Waiting for patrol…'):armed?CURB_CONFIRM_LABEL:'Take '+q.spec.name):'Drive '+q.spec.name);
+   return q&&(active?loanerExitLabel(q):q.body<=0?null:isPublic(q)?(!seatReady(q)?'Driver animation loading…':window.__cityWanted?.active?(window.__cityWanted?.curbClaimReady?'Take '+q.spec.name:'Waiting for patrol…'):armed?CURB_CONFIRM_LABEL:'Take '+q.spec.name):'Drive '+q.spec.name);
   },
   // Called only after the actual selected city prompt has been committed to
   // the DOM. Reading label (including during a stalled render) is not consent.
@@ -298,7 +298,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,sharedObstacle,wear=fals
   use(){
    if(pending)return true;
    if(active){
-    if(Math.abs(active.speed)>1){msg='Brake before exiting';hitLabel=1.2;return true;}
+    if(loanerNeedsBrake(active.speed)){msg='Brake before exiting';hitLabel=1.2;return true;}
     const exit=loanerExit(active,exitClear);
     if(!exit){msg='No clear exit. Move away from the obstacle.';hitLabel=1.6;return true;}
     cPos.set(exit.x,c.groundAt(exit.x,exit.z,.3),exit.z);c.P.vel.set(0,0,0);
@@ -379,6 +379,9 @@ export function createCityLoaners(c,sim,{wet,peopleNear,sharedObstacle,wear=fals
    hitLabel=Math.max(0,hitLabel-dt);
    const fwd=q.body>0?f:0;
    const impacted=stepLoaner(q,dt,fwd,s,(x,z,r)=>driveContact(x,z,r,q));
+   // Once the same speed gate opens, the previous USE rejection is no longer
+   // relevant. Leave damage, road-limit and blocked-exit feedback untouched.
+   if(msg==='Brake before exiting'&&!loanerNeedsBrake(q.speed)){msg='';hitLabel=0;}
    if(impacted){
     const {kind,damage}=q.lastImpact;
     if(damage&&kind!=='edge')effect={...q.lastImpact,at:performance.now()};

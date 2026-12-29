@@ -44,6 +44,10 @@ assert(app.includes('sky.userData.estatesKeep=true'), 'city sky remains visible 
 assert(app.includes('if(es.inCityIsland?.(x,z))return true'), 'the city-view island blocks physical walking entry');
 assert(app.includes('if(es&&es.inCityIsland?.(x,z))'), 'switching from flight cannot land on the city-view island');
 const live = await readFile(new URL('./estates-island-live.mjs', import.meta.url), 'utf8');
+// showPanel binds action.run directly as a click listener. An event passed
+// as the destination would leave the arrival curtain up indefinitely.
+assert(live.includes("label:'Enter Estates Island',primary:true,run:()=>enterIsland()"), 'gate click enters without a property destination');
+assert(live.includes("label:'Retry entry',primary:true,run:typeof destinationPropertyId==='string'?()=>teleportToProperty(destinationPropertyId):()=>enterIsland()"), 'retry preserves only an explicit property destination');
 assert(live.includes('exitPressed:edge'), 'keyboard interaction edge reaches the exit-gate controller');
 assert(live.includes('Math.hypot(player.pos.x-gate.x,player.pos.z-gate.z)'), 'entry proximity follows the configured sign');
 assert(live.includes("await leaseRequest('enter',{clientId})"), 'island activation requests server admission');

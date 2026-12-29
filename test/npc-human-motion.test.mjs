@@ -123,7 +123,7 @@ console.warn = _warn; console.error = _err;
   let resets = 0; const act = { time: .4, enabled: false, isRunning: () => false, reset() { resets++; this.time = 0; return this; }, fadeIn() { return this; }, play() { return this; } };
   GC.fadeIn(act, .2, false); assert.equal(resets, 0); assert.equal(act.time, .4, 'fadeIn keeps the cycle position'); assert.ok(act.enabled);
   GC.fadeIn(act, .2, true); assert.equal(resets, 1, 'classic: reset as before'); }
-const hf = readFileSync(join(ROOT, 'client/arena/homefront.html'), 'utf8'), ca = readFileSync(join(ROOT, 'client/arena/homefront-community-art.mjs'), 'utf8');
+const hf = readFileSync(join(ROOT, 'client/arena/homefront-classic.html'), 'utf8'), ca = readFileSync(join(ROOT, 'client/arena/homefront-community-art.mjs'), 'utf8');
 assert.ok(hf.includes("animations:GC.pick(gltf.animations||[])"), 'homefront assets go through GC.pick');
 assert.ok(/walkAction\.time=ZG\.startPhase\(zid\)\*walkClip\.duration;walkAction\.timeScale=ZG\.walkRate\(/.test(hf), 'yard zombies: own phase + stride-matched rate');
 assert.ok(hf.includes('GC.fadeIn(actor.walkAction,.18)') && hf.includes('GC.fadeIn(actor.idleAction,.18)'), 'yard zombies: no frame-0 pop');

@@ -189,7 +189,7 @@ const pilot=readFileSync(new URL('./zombie-model-pilot.mjs',import.meta.url),'ut
 assert(pilot.includes('zombieSpecialModelForType')&&pilot.includes('createZombieInstancedLOD'));
 assert(!pilot.includes("from './homefront-community-art.mjs'"),'original Zombies must not import Homefront artwork');
 const world=readFileSync(new URL('./homefront-graveyard-3d.js',import.meta.url),'utf8');
-const refuge=readFileSync(new URL('./homefront.html',import.meta.url),'utf8');
+const refuge=readFileSync(new URL('./homefront-classic.html',import.meta.url),'utf8');
 assert(world.includes('communityArt.decorateExplorer'));
 assert(world.includes('communityArt.animateExplorer'));
 assert(world.includes('communityArt.clearActors'));

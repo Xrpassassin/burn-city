@@ -36,7 +36,7 @@ for(const lite of [true,false]){
 }
 assert.deepEqual(applyHomefrontFieldLook(THREE,new THREE.Group()),{added:0,reused:false});
 const world=readFileSync(new URL('./homefront-graveyard-3d.js',import.meta.url),'utf8');
-const refuge=readFileSync(new URL('./homefront.html',import.meta.url),'utf8');
+const refuge=readFileSync(new URL('./homefront-classic.html',import.meta.url),'utf8');
 assert(world.includes('applyHomefrontFieldLook(THREE,walker,{lite:LITE_AVATARS || !isLocalPlayer})'));
 assert(world.includes('applyHomefrontFieldLook(THREE,npc,{lite:true})'));
 assert(refuge.includes("applyHomefrontFieldLook(THREE,walker,{lite:matchMedia('(pointer: coarse)').matches})"));

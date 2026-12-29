@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const page = await readFile(new URL('../client/arena/homefront.html', import.meta.url), 'utf8');
+const page = await readFile(new URL('../client/arena/homefront-classic.html', import.meta.url), 'utf8');
 
 assert.match(page, /function inspectYardSurvivor\(e,directSurvivor=null\)/, '3D refuge supports direct survivor inspection');
 assert.match(page, /function updateNearbyInteraction\(constructionView\)/, 'survivors, structures, and farm plots create a contextual proximity prompt');

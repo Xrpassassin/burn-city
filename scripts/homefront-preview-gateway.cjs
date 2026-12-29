@@ -114,7 +114,7 @@ const app=http.createServer(async(req,res)=>{
       }
       const token=crypto.randomBytes(32).toString('hex');
       sessions.set(token,Date.now()+SESSION_MS);
-      res.writeHead(303,{...headers,'Location':'/arena/homefront.html',
+      res.writeHead(303,{...headers,'Location':'/arena/homefront-classic.html',
         'Set-Cookie':COOKIE+'='+token+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=14400'});
       return res.end();
     }
@@ -144,13 +144,13 @@ const app=http.createServer(async(req,res)=>{
       return;
     }
     if(req.method!=='GET'&&req.method!=='HEAD')return json(res,405,{error:'read_only_asset'});
-    const pathname=url.pathname==='/'?'/arena/homefront.html':decodeURIComponent(url.pathname);
+    const pathname=url.pathname==='/'?'/arena/homefront-classic.html':decodeURIComponent(url.pathname);
     const target=path.resolve(ROOT,'.'+pathname);
     if(!target.startsWith(ROOT+path.sep)||!mime[path.extname(target)]){
       return json(res,404,{error:'asset_not_available'});
     }
     let data=await fs.readFile(target);
-    if(pathname==='/arena/homefront.html')data=Buffer.from(renderGame(data.toString('utf8')));
+    if(pathname==='/arena/homefront-classic.html')data=Buffer.from(renderGame(data.toString('utf8')));
     if(req.method==='HEAD'){
       res.writeHead(200,{...headers,'Content-Type':mime[path.extname(target)]});
       return res.end();

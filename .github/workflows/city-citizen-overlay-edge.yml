@@ -29,6 +29,7 @@ jobs:
           node-version: '24'
       - name: Install pinned browser harness
         run: |
+          npm ci --ignore-scripts
           npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
           npx playwright install --with-deps --only-shell chromium
       - name: Native camera edge, offscreen and return-pan fixture
@@ -41,10 +42,13 @@ jobs:
           export TMPDIR="$RUNNER_TEMP/citizen-overlay-edge"
           mkdir -p "$TMPDIR"
           export EDGE_SHOTS="$TMPDIR/shots"
-          python3 -m http.server 8397 --bind 127.0.0.1 --directory client >"$TMPDIR/server.log" 2>&1 &
+          data=$(mktemp -d "$TMPDIR/data.XXXXXXXX")
+          clock=$(mktemp /tmp/citizen-edge-clock.XXXXXXXX)
+          printf 1272 > "$clock"
+          DATA_DIR="$data" PORT=8397 BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_RESIDENT_SOCIAL=1 CITY_CIVIC_SIM=0 BURN_UNIVERSE_PILOT=1 SOCIAL_CLOCK_FILE="$clock" node scripts/city-social-preview-server.cjs >"$TMPDIR/server.log" 2>&1 &
           pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8397/ >/dev/null
+          trap 'kill "$pid" 2>/dev/null || true; rm -f "$clock" "$clock.next"' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8397/health >/dev/null
           timeout 420s node scripts/city-citizen-overlay-edge-native.mjs http://127.0.0.1:8397 "$VIEW"
           kill -0 "$pid"
       - if: always()

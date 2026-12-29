@@ -1,7 +1,7 @@
 // Homefront refuge survivors + Graveyard rescue survivor/escorts on the realistic folk body (Derrik, Dec 28, 2026:
 // realistic proportions, not the chibi survivor.glb or the primitive capsule walker). Loads the real folk GLBs through
 // the module, builds one survivor per role and checks: adult height, few draws, role outfit + work clip from the UAL
-// library, the actor contract homefront.html drives (mixer + walk/work/idle actions, measured clip speed), reuse across
+// library, the actor contract homefront-classic.html drives (mixer + walk/work/idle actions, measured clip speed), reuse across
 // renderWorld() calls (same body, no re-dress), disposal of survivors that left, and the wiring + kill switches.
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
@@ -95,9 +95,9 @@ rows.push('LOD ' + lodRows.join(' '));
 assert.ok(FS.MAX_FOLK >= 8, 'at least as many realistic survivors as survivor.glb had');
 console.warn = _w; console.error = _e;
 
-// 4. wiring: homefront.html (importmap addons for hero.js, survivor.glb only as fallback, reuse/dispose hooks, classic),
+// 4. wiring: homefront-classic.html (importmap addons for hero.js, survivor.glb only as fallback, reuse/dispose hooks, classic),
 // graveyard rescue survivor + escorts on buildFolkNpc with adult heights, the rescue survivor breathing through Idle
-const hf = read('./homefront.html'), gy = read('./homefront-graveyard-3d.js'), mod = read('./homefront-folk-survivors.mjs');
+const hf = read('./homefront-classic.html'), gy = read('./homefront-graveyard-3d.js'), mod = read('./homefront-folk-survivors.mjs');
 assert.match(hf, /"three\/addons\/":"\.\.\/vendor\/three\/examples\/jsm\/"/);
 assert.match(hf, /import \* as FS from '\.\/homefront-folk-survivors\.mjs'/);
 assert.match(hf, /list\.filter\(\(\[name\]\)=>!\(FS\.FOLK_SURVIVORS&&name==='survivor'\)\)/);

@@ -1,0 +1,1634 @@
+// Homefront: Zombie War — Live-Action FPS Engine
+// Combines WHOLEHOG live-action FPS (trenches, gunplay, supply truck, hologram builder,
+// field artillery, BF1 HUD) + Fallout 4 (personal defendable Homefront, recruitable &
+// assignable 3D survivors) + DayZ (in-world scavenging, survival, blueprints) + PvP & Vehicles.
+
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import * as GC from './gait-clips.mjs';
+import * as ZG from './zombie-gait.mjs';
+import { WarAudio } from './homefront-war-audio.mjs';
+import { WarWorld, getTerrainHeight, WORLD_BOUNDS } from './homefront-war-world.mjs';
+import { FirstPersonRig, CLASS_CONFIG } from './homefront-war-weapons.mjs';
+import { VehicleManager, VEHICLE_SPECS } from './homefront-war-vehicles.mjs';
+
+const FORT_ORDER = ['sandbag', 'wire', 'trench', 'ammo', 'guardpost', 'artillery'];
+const FORT_COSTS = { sandbag: 25, wire: 20, trench: 35, ammo: 30, guardpost: 40, artillery: 50 };
+const SURVIVOR_ROLES = ['guard', 'scavenger', 'medic', 'artillery'];
+const ZOMBIE_GLBS = [
+  './assets/zombies/quaternius-zombie.glb',
+  './assets/zombies/zombie-aiden.glb',
+  './assets/zombies/zombie-hazmat.glb',
+  './assets/zombies/zombie-ash.glb',
+  './assets/zombies/zombie-rust.glb',
+];
+
+const $ = id => document.getElementById(id);
+
+function getOwnerKey() {
+  try {
+    let k = localStorage.getItem('hf_war_owner');
+    if (!k) {
+      k = 'cmdr-' + Math.random().toString(36).slice(2, 8);
+      localStorage.setItem('hf_war_owner', k);
+    }
+    return k;
+  } catch {
+    return 'cmdr-guest';
+  }
+}
+
+export class HomefrontWarApp {
+  constructor() {
+    this.ownerKey = getOwnerKey();
+    this.audio = new WarAudio();
+    this.keys = {};
+    this.mouseDown = false;
+    this.adsDown = false;
+    this.deployed = false;
+    this.pointerLocked = false;
+    this.dragging = false;
+
+    // Player live-action FPS state
+    this.cls = 'rifleman';
+    this.pos = new THREE.Vector3(-110, getTerrainHeight(-110, 0) + 1.7, 0);
+    this.velY = 0;
+    this.grounded = true;
+    this.yaw = -Math.PI / 2; // facing East (+X) toward Supply Truck, Wheatfield Trenches, Poppy Ridge & Ashchurch!
+    this.pitch = -0.02;
+    this.crouching = false;
+    this.hp = 100;
+    this.maxHp = 100;
+    this.stamina = 100;
+    this.food = 88;
+    this.water = 88;
+    this.downed = false;
+    this.shake = 0;
+
+    // Weapons & tools
+    this.ammo = CLASS_CONFIG.rifleman.magSize;
+    this.reserve = CLASS_CONFIG.rifleman.reserve;
+    this.grenades = 3;
+    this.fireCooldown = 0;
+    this.reloading = false;
+    this.reloadTimer = 0;
+    this.reloadStagePlayed = 0;
+    this.toolActive = false; // Engineer hammer / Medic bandage
+    this.fortIdx = 0;
+    this.carryingCrate = null; // null | 'supply' | 'shell'
+    this.bandaging = false;
+    this.reviveProgress = 0;
+
+    // Vehicles & artillery
+    this.inTruck = false;
+    this.truckSpeed = 0;
+    this.truckSteer = 0;
+    this.activeVehicleId = null;
+    this.fabChoiceIdx = 0;
+    this.onArtillery = false;
+    this.artyCooldown = 0;
+
+    // Synced war state
+    this.war = null;
+    this.myId = null;
+    this.ws = null;
+    this.wsConnected = false;
+    this.lastNetSent = 0;
+    this.scavTimer = 0;
+    this.hintMsg = '';
+    this.hintUntil = 0;
+
+    // 3D entity pools
+    this.zombieTemplates = [];
+    this.zombies = new Map(); // id -> { id, type, group, mixer, walkAction, idleAction, x, z, yaw, hp, maxHp, spotted }
+    this.remotePlayers = new Map();
+    this.survivorActors = new Map(); // id -> { id, name, role, group, x, z, yaw, hp, downed, shootCd }
+    this.strandedMeshes = new Map();
+    this.lootMeshes = new Map();
+    this.tracers = [];
+    this.particles = [];
+    this.grenadeObjs = [];
+    this.shellObjs = [];
+
+    this._initThree();
+    this._initEvents();
+    this._initUI();
+    this._loadZombieModels();
+    this._connect();
+
+    this.clock = new THREE.Clock();
+    this.elapsed = 0;
+    this._loop();
+
+    // Read-only QA inspection handle
+    window.__HF_WAR__ = {
+      ready: () => !!this.war && this.elapsed > 0.1,
+      state: () => ({
+        deployed: this.deployed,
+        cls: this.cls,
+        pos: { x: +this.pos.x.toFixed(1), y: +this.pos.y.toFixed(1), z: +this.pos.z.toFixed(1) },
+        hp: Math.round(this.hp),
+        food: Math.round(this.food),
+        water: Math.round(this.water),
+        ammo: this.ammo,
+        reserve: this.reserve,
+        materials: this.war?.stockpiles?.frontMaterials ?? 0,
+        shells: this.war?.artillery?.shells ?? 0,
+        toolActive: this.toolActive,
+        fortType: FORT_ORDER[this.fortIdx],
+        fortCount: this.war?.fortifications?.length ?? 0,
+        inTruck: this.inTruck,
+        activeVehicleId: this.activeVehicleId,
+        onArtillery: this.onArtillery,
+        carryingCrate: this.carryingCrate,
+        zombies: this.zombies.size,
+        survivors: this.survivorActors.size,
+        lootCount: this.lootMeshes.size,
+        destroyedRoofs: this.war?.destroyedRoofs?.length ?? 0,
+        unlockedBlueprints: this.war?.settlement?.unlockedBlueprints ?? [],
+        vehicles: this.vehicleMgr.vehicles.size,
+        wsConnected: this.wsConnected,
+      }),
+    };
+  }
+
+  _initThree() {
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.08, 520);
+    this.scene.add(this.camera);
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    $('viewport').appendChild(this.renderer.domElement);
+
+    this.world = new WarWorld(this.scene);
+    this.rig = new FirstPersonRig(this.camera);
+    this.vehicleMgr = new VehicleManager(this.scene);
+    this.raycaster = new THREE.Raycaster();
+  }
+
+  _initEvents() {
+    window.addEventListener('resize', () => {
+      this.camera.aspect = window.innerWidth / window.innerHeight;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    document.addEventListener('pointerlockchange', () => {
+      this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
+    });
+
+    window.addEventListener('keydown', e => {
+      this.keys[e.code] = true;
+      if (!this.deployed) {
+        if (e.code === 'Enter' || e.code === 'Space') this.deploy();
+        return;
+      }
+      if (e.code === 'Digit1') this.switchClass('rifleman');
+      else if (e.code === 'Digit2') this.switchClass('engineer');
+      else if (e.code === 'Digit3') this.switchClass('scout');
+      else if (e.code === 'Digit4') this.switchClass('medic');
+      else if (e.code === 'KeyB') this.toggleTool();
+      else if (e.code === 'KeyR') {
+        if (this.toolActive && this.cls === 'engineer') {
+          this.fortIdx = (this.fortIdx + 1) % FORT_ORDER.length;
+          this.toast(`BLUEPRINT: ${FORT_ORDER[this.fortIdx].toUpperCase()} (${FORT_COSTS[FORT_ORDER[this.fortIdx]]} MAT)`);
+        } else {
+          this.startReload();
+        }
+      } else if (e.code === 'KeyE') {
+        this.interact();
+      } else if (e.code === 'KeyG' || e.code === 'KeyQ') {
+        this.useSecondary();
+      } else if (e.code === 'KeyT') {
+        const bps = (this.war?.settlement?.unlockedBlueprints || ['truck', 'bike']).filter(b => b !== 'truck');
+        if (bps.length) {
+          this.fabChoiceIdx = (this.fabChoiceIdx + 1) % bps.length;
+          const v = bps[this.fabChoiceIdx];
+          this.toast(`FABRICATOR SELECTED: ${VEHICLE_SPECS[v]?.label || v.toUpperCase()} (${VEHICLE_SPECS[v]?.cost || 60} MAT)`);
+        }
+      } else if (e.code === 'KeyV') {
+        this.sendAction({ type: 'trigger_siege', owner: this.ownerKey });
+        this.toast('HOMEFRONT RADIO BEACON: INCOMING SIEGE WAVE!');
+      } else if (e.code === 'KeyH') {
+        if (this.inTruck) this.audio.horn();
+        else $('controls-card')?.classList.toggle('hidden');
+      } else if (e.code === 'Tab' || e.code === 'KeyM') {
+        e.preventDefault();
+        this.toggleOverlay();
+      }
+    });
+
+    window.addEventListener('keyup', e => {
+      this.keys[e.code] = false;
+      if (e.code === 'KeyE') this.bandaging = false;
+    });
+
+    const cvs = this.renderer.domElement;
+    cvs.addEventListener('mousedown', e => {
+      if (!this.deployed) { this.deploy(); return; }
+      this.audio.unlock();
+      if (!this.pointerLocked && cvs.requestPointerLock) {
+        try { cvs.requestPointerLock(); } catch {}
+      }
+      if (e.button === 0) {
+        this.mouseDown = true;
+        this.primaryFire();
+      } else if (e.button === 2) {
+        this.adsDown = true;
+        if (this.activeVehicleId) {
+          const av = this.vehicleMgr.vehicles.get(this.activeVehicleId);
+          if (av && av.type === 'aircraft') this.dropAircraftBomb(av);
+        }
+      }
+      this.dragging = true;
+    });
+    window.addEventListener('mouseup', e => {
+      if (e.button === 0) this.mouseDown = false;
+      if (e.button === 2) this.adsDown = false;
+      this.dragging = false;
+    });
+    cvs.addEventListener('contextmenu', e => e.preventDefault());
+
+    window.addEventListener('mousemove', e => {
+      if (!this.deployed) return;
+      if (!this.pointerLocked && !this.dragging) return;
+      const sens = this.adsDown && this.cls === 'scout' ? 0.0009 : 0.0022;
+      this.yaw -= e.movementX * sens;
+      this.pitch = Math.max(-1.25, Math.min(1.25, this.pitch - e.movementY * sens));
+    });
+
+    window.addEventListener('wheel', e => {
+      if (!this.deployed || !this.toolActive || this.cls !== 'engineer') return;
+      this.fortIdx = (this.fortIdx + (e.deltaY > 0 ? 1 : FORT_ORDER.length - 1)) % FORT_ORDER.length;
+    }, { passive: true });
+  }
+
+  _initUI() {
+    const deployBtn = $('deploy-btn');
+    if (deployBtn) deployBtn.onclick = () => this.deploy();
+    document.querySelectorAll('[data-class]').forEach(btn => {
+      btn.onclick = () => {
+        this.switchClass(btn.dataset.class);
+        document.querySelectorAll('[data-class]').forEach(b => b.classList.toggle('active', b === btn));
+      };
+    });
+    const backBtn = $('back');
+    if (backBtn) backBtn.onclick = () => { location.href = '../'; };
+  }
+
+  deploy() {
+    this.deployed = true;
+    this.audio.unlock();
+    $('deploy-overlay')?.classList.add('hidden');
+    if (this.renderer.domElement.requestPointerLock) {
+      try { this.renderer.domElement.requestPointerLock(); } catch {}
+    }
+  }
+
+  toggleOverlay() {
+    const ov = $('deploy-overlay');
+    if (!ov) return;
+    const willShow = ov.classList.contains('hidden');
+    ov.classList.toggle('hidden', !willShow);
+    this.deployed = !willShow;
+    if (willShow && document.pointerLockElement) {
+      try { document.exitPointerLock(); } catch {}
+    }
+  }
+
+  toast(msg, dur = 2600) {
+    this.hintMsg = msg;
+    this.hintUntil = performance.now() + dur;
+    const el = $('toast-banner');
+    if (el) { el.textContent = msg; el.classList.add('show'); }
+  }
+
+  switchClass(nextCls) {
+    if (!CLASS_CONFIG[nextCls]) return;
+    this.cls = nextCls;
+    const cfg = CLASS_CONFIG[nextCls];
+    this.ammo = cfg.magSize;
+    this.reserve = cfg.reserve;
+    this.reloading = false;
+    this.toolActive = false;
+    this.rig.setMode(this.carryingCrate ? 'crate' : nextCls, this.carryingCrate || 'supply');
+    this.toast(`CLASS: ${cfg.label} — ${cfg.weaponName}`);
+  }
+
+  toggleTool() {
+    if (this.carryingCrate || this.inTruck || this.activeVehicleId || this.onArtillery) return;
+    if (this.cls === 'engineer') {
+      this.toolActive = !this.toolActive;
+      this.rig.setMode(this.toolActive ? 'hammer' : 'engineer');
+      if (this.toolActive) {
+        const ft = FORT_ORDER[this.fortIdx];
+        this.toast(`BUILD MODE: ${ft.toUpperCase()} (${FORT_COSTS[ft]} MAT) · [R] CYCLE · [LMB] HAMMER`);
+      }
+    } else if (this.cls === 'medic') {
+      this.toolActive = !this.toolActive;
+      this.rig.setMode(this.toolActive ? 'bandage' : 'medic');
+      if (this.toolActive) this.toast('MEDIC BANDAGE EQUIPPED · [LMB] SELF-HEAL · [HOLD E] REVIVE ALLY');
+    }
+  }
+
+  startReload() {
+    if (this.reloading || this.toolActive || this.carryingCrate) return;
+    const cfg = CLASS_CONFIG[this.cls];
+    if (this.ammo >= cfg.magSize || this.reserve <= 0) return;
+    this.reloading = true;
+    this.reloadTimer = 0;
+    this.reloadStagePlayed = 0;
+    this.audio.reloadStage('mag_out');
+  }
+
+  _loadZombieModels() {
+    const loader = new GLTFLoader();
+    for (const url of ZOMBIE_GLBS) {
+      loader.load(url, gltf => {
+        const animations = GC.pick(gltf.animations || []);
+        this.zombieTemplates.push({ scene: gltf.scene, animations });
+        // Upgrade any already-spawned placeholder zombies
+        for (const z of this.zombies.values()) {
+          if (z.isFallback) this._upgradeZombieVisual(z);
+        }
+      }, undefined, () => {});
+    }
+  }
+
+  _makeFallbackZombie(type) {
+    const g = new THREE.Group();
+    const cols = { shambler: 0x5c6e4c, sprinter: 0x8a5244, brute: 0x454a52, spitter: 0x628c3b, breaker: 0x6e3a32 };
+    const mat = new THREE.MeshStandardMaterial({ color: cols[type] || 0x5c6e4c, roughness: 0.88 });
+    const sc = type === 'brute' ? 1.35 : type === 'breaker' ? 1.5 : type === 'sprinter' ? 0.92 : 1.0;
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.55 * sc, 0.85 * sc, 0.32 * sc), mat);
+    torso.position.y = 1.15 * sc; torso.castShadow = true;
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.34 * sc, 0.34 * sc, 0.34 * sc), mat);
+    head.position.y = 1.76 * sc; head.castShadow = true;
+    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.45 * sc, 0.75 * sc, 0.28 * sc), new THREE.MeshStandardMaterial({ color: 0x3b3530 }));
+    legs.position.y = 0.38 * sc;
+    const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.55 * sc, 10), new THREE.MeshBasicMaterial({ color: 0x1a1510, transparent: true, opacity: 0.35 }));
+    shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.04;
+    g.add(torso, head, legs, shadow);
+    return g;
+  }
+
+  _upgradeZombieVisual(z) {
+    if (!this.zombieTemplates.length) return;
+    const tpl = this.zombieTemplates[Math.abs(z.numId) % this.zombieTemplates.length];
+    const model = SkeletonUtils.clone(tpl.scene);
+    const box = new THREE.Box3().setFromObject(model);
+    const h = Math.max(0.5, box.max.y - box.min.y);
+    const targetH = z.type === 'breaker' ? 2.55 : z.type === 'brute' ? 2.25 : z.type === 'sprinter' ? 1.65 : 1.82;
+    const s = targetH / h;
+    model.scale.setScalar(s);
+    model.position.y = -box.min.y * s;
+    model.traverse(ch => { if (ch.isMesh) { ch.castShadow = true; ch.userData.zombieId = z.id; } });
+
+    const mixer = new THREE.AnimationMixer(model);
+    const walkClip = tpl.animations.find(a => /walk|run/i.test(a.name)) || tpl.animations[0];
+    const idleClip = tpl.animations.find(a => /idle/i.test(a.name)) || walkClip;
+    const walkAction = walkClip ? mixer.clipAction(walkClip) : null;
+    const idleAction = idleClip ? mixer.clipAction(idleClip) : null;
+    const zid = z.id;
+    if (walkAction && walkClip) {
+      walkAction.time = ZG.startPhase(zid) * walkClip.duration;
+      walkAction.timeScale = ZG.walkRate(z.type === 'sprinter' ? 5.2 : 2.8, walkClip);
+      GC.fadeIn(walkAction, .18);
+    }
+
+    z.group.clear();
+    const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.6, 10), new THREE.MeshBasicMaterial({ color: 0x181410, transparent: true, opacity: 0.35 }));
+    shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.04;
+    z.group.add(model, shadow);
+    z.mixer = mixer;
+    z.walkAction = walkAction;
+    z.idleAction = idleAction;
+    z.isFallback = false;
+  }
+
+  _connect() {
+    // Load initial state via HTTP right away so solo/offline/instant play works on frame 1!
+    fetch('/api/homefront/war/state?owner=' + encodeURIComponent(this.ownerKey), { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => { if (data) this._applyWarSnapshot(data); })
+      .catch(() => {});
+
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${proto}//${location.host}/?mode=homefront-war&owner=${encodeURIComponent(this.ownerKey)}`;
+    try {
+      const ws = new WebSocket(wsUrl);
+      this.ws = ws;
+      ws.onopen = () => { this.wsConnected = true; };
+      ws.onclose = () => { this.wsConnected = false; setTimeout(() => this._connect(), 4000); };
+      ws.onmessage = ev => {
+        let m;
+        try { m = JSON.parse(ev.data); } catch { return; }
+        this._handleWsMsg(m);
+      };
+    } catch {}
+  }
+
+  sendAction(a) {
+    if (this.ws && this.ws.readyState === 1) {
+      const raw = JSON.stringify({ t: 'act', a });
+      if (raw.length < 500) { this.ws.send(raw); return; }
+    }
+    fetch('/api/homefront/war/action', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(a),
+    }).then(r => r.json()).then(res => {
+      if (res?.stockpiles && this.war) this.war.stockpiles = res.stockpiles;
+      if (res?.settlement && this.war) this.war.settlement = res.settlement;
+      if (res?.fort && this.war) {
+        this.war.fortifications.push(res.fort);
+        this.world.syncFortifications(this.war.fortifications);
+      }
+      if (res?.vehicle && this.war) {
+        this.war.vehicles = [...(this.war.vehicles || []), res.vehicle];
+        this.vehicleMgr.sync(this.war.vehicles, this.activeVehicleId);
+      }
+    }).catch(() => {});
+  }
+
+  _applyWarSnapshot(war) {
+    this.war = war;
+    this.world.syncFortifications(war.fortifications || []);
+    this.world.syncDestroyedRoofs(war.destroyedRoofs || []);
+    this.world.updateTruckCrates(war.truck?.crates || []);
+    if (!this.inTruck && war.truck) {
+      this.world.truck.position.set(war.truck.x, getTerrainHeight(war.truck.x, war.truck.z), war.truck.z);
+      this.world.truck.rotation.y = war.truck.rotY || 0;
+    }
+    for (const c of (war.craters || [])) {
+      if (this.world.craterMeshes.length < (war.craters || []).length) this.world.addCrater(c.x, c.z, c.r);
+    }
+    this.vehicleMgr.sync(war.vehicles || [], this.activeVehicleId);
+    this._syncZombies(war.zombies || []);
+    this._syncSurvivors(war.settlement?.survivors || []);
+    this._syncStranded(war.strandedSurvivors || []);
+    this._syncWorldLoot(war.worldLoot || []);
+  }
+
+  _handleWsMsg(m) {
+    if (m.t === 'init') {
+      this.myId = m.id;
+      this._applyWarSnapshot(m.war);
+    } else if (m.t === 'snap' && this.war) {
+      if (m.s) {
+        for (const [id, cap, ow] of m.s) {
+          const sec = this.war.sectors.find(s => s.id === id);
+          if (sec) { sec.capture = cap; sec.owner = ow === 'h' ? 'human' : ow === 'z' ? 'zombie' : 'contested'; }
+        }
+      }
+      if (m.tr && !this.inTruck) {
+        this.war.truck.x = m.tr[0]; this.war.truck.z = m.tr[1]; this.war.truck.rotY = m.tr[2];
+        this.war.truck.driverId = m.tr[3]; this.war.truck.crates = m.tr[4] || [];
+        this.world.truck.position.set(m.tr[0], getTerrainHeight(m.tr[0], m.tr[1]), m.tr[1]);
+        this.world.truck.rotation.y = m.tr[2];
+        this.world.updateTruckCrates(this.war.truck.crates);
+      }
+      if (m.z) {
+        const typeMap = { s: 'shambler', p: 'sprinter', b: 'brute', i: 'spitter', k: 'breaker' };
+        const list = m.z.map(z => ({ id: z[0], type: typeMap[z[1]] || 'shambler', x: z[2], z: z[3], yaw: z[4], hp: z[5], maxHp: 100, spotted: !!z[6] }));
+        this._syncZombies(list);
+      }
+      if (m.p) this._syncRemotePlayers(m.p);
+    } else if (m.t === 'fort_add' && this.war) {
+      this.war.fortifications.push(m.fort);
+      if (m.stockpiles) this.war.stockpiles = m.stockpiles;
+      this.world.syncFortifications(this.war.fortifications);
+    } else if (m.t === 'fort_del' && this.war) {
+      this.war.fortifications = this.war.fortifications.filter(f => f.id !== m.id);
+      this.world.syncFortifications(this.war.fortifications);
+    } else if (m.t === 'truck' && this.war) {
+      this.war.truck = m.truck;
+      if (m.stockpiles) this.war.stockpiles = m.stockpiles;
+      this.world.updateTruckCrates(m.truck.crates);
+    } else if (m.t === 'stock' && this.war) {
+      if (m.stockpiles) this.war.stockpiles = m.stockpiles;
+      if (m.artillery) this.war.artillery = m.artillery;
+    } else if (m.t === 'arty_boom' && this.war) {
+      this.war.artillery.shells = m.shells;
+      if (m.sectors) this.war.sectors = m.sectors;
+      this._spawnArtilleryImpact(m.tx, m.tz, m.newlyDestroyed || []);
+    } else if (m.t === 'veh_add' && this.war) {
+      this.war.vehicles = [...(this.war.vehicles || []), m.vehicle];
+      if (m.stockpiles) this.war.stockpiles = m.stockpiles;
+      this.vehicleMgr.sync(this.war.vehicles, this.activeVehicleId);
+      this.toast(`FABRICATED ${(VEHICLE_SPECS[m.vehicle.type]?.label || m.vehicle.type).toUpperCase()}!`);
+    } else if (m.t === 'loot_taken' && this.war) {
+      const lm = this.lootMeshes.get(m.id);
+      if (lm) { this.scene.remove(lm.mesh); this.lootMeshes.delete(m.id); }
+      if (m.stockpiles) this.war.stockpiles = m.stockpiles;
+      if (m.artillery) this.war.artillery = m.artillery;
+    } else if (m.t === 'survivor_recruited' && this.war) {
+      const sm = this.strandedMeshes.get(m.strandedId);
+      if (sm) { this.scene.remove(sm.mesh); this.strandedMeshes.delete(m.strandedId); }
+      if (m.settlement) { this.war.settlement = m.settlement; this._syncSurvivors(m.settlement.survivors); }
+    } else if (m.t === 'shot') {
+      this._spawnTracer(new THREE.Vector3(m.fx, m.fy, m.fz), new THREE.Vector3(m.tx, m.ty, m.tz), 0xffcf54);
+    } else if (m.t === 'pvp_hit') {
+      if (m.targetId === this.myId) {
+        this.hp = m.hp;
+        this.shake = Math.max(this.shake, 0.35);
+        if (m.killed) this._respawnPlayer(`ELIMINATED IN PVP BY ${m.by}`);
+      }
+    } else if (m.t === 'war_roll') {
+      this._applyWarSnapshot(m.war);
+      this.toast(`WAR #${m.war.warNumber} BEGINS! PREVIOUS WAR: ${m.summary.outcome.toUpperCase()}`, 5000);
+    }
+  }
+
+  _syncZombies(list) {
+    const seen = new Set();
+    for (const zd of list) {
+      seen.add(zd.id);
+      let z = this.zombies.get(zd.id);
+      if (!z) {
+        const g = new THREE.Group();
+        const fb = this._makeFallbackZombie(zd.type);
+        fb.traverse(c => { if (c.isMesh) c.userData.zombieId = zd.id; });
+        g.add(fb);
+        g.position.set(zd.x, getTerrainHeight(zd.x, zd.z), zd.z);
+        this.scene.add(g);
+        z = {
+          id: zd.id, numId: parseInt(String(zd.id).replace(/D/g, ''), 10) || 1,
+          type: zd.type, group: g, isFallback: true,
+          x: zd.x, z: zd.z, tx: zd.x, tz: zd.z, yaw: zd.yaw || 0,
+          hp: zd.hp, maxHp: zd.maxHp || 100, spotted: !!zd.spotted,
+          mixer: null, walkAction: null, idleAction: null,
+        };
+        this.zombies.set(zd.id, z);
+        if (this.zombieTemplates.length) this._upgradeZombieVisual(z);
+      } else {
+        z.tx = zd.x; z.tz = zd.z; z.hp = zd.hp; z.spotted = !!zd.spotted;
+      }
+    }
+    for (const [id, z] of this.zombies) {
+      if (!seen.has(id)) {
+        this.scene.remove(z.group);
+        this.zombies.delete(id);
+      }
+    }
+  }
+
+  _makeSoldierMesh(helmetHex, coatHex) {
+    const g = new THREE.Group();
+    const coat = new THREE.MeshStandardMaterial({ color: coatHex, roughness: 0.85 });
+    const helm = new THREE.MeshStandardMaterial({ color: helmetHex, roughness: 0.65 });
+    const skin = new THREE.MeshStandardMaterial({ color: 0xd9b391, roughness: 0.85 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.82, 0.3), coat);
+    body.position.y = 1.05; body.castShadow = true;
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.28), skin);
+    head.position.y = 1.62;
+    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.21, 10, 8), helm);
+    helmet.position.y = 1.72; helmet.scale.set(1.1, 0.72, 1.1);
+    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.68, 0.26), new THREE.MeshStandardMaterial({ color: 0x3b4036 }));
+    legs.position.y = 0.34;
+    const gun = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 0.72), new THREE.MeshStandardMaterial({ color: 0x38322c }));
+    gun.position.set(0.28, 1.12, 0.32);
+    g.add(body, head, helmet, legs, gun);
+    return g;
+  }
+
+  _syncSurvivors(list) {
+    const roleColors = { guard: 0x3b78d6, scavenger: 0xd6a03b, medic: 0xe6e6e6, artillery: 0xc9523b };
+    const seen = new Set();
+    for (const sv of list) {
+      seen.add(sv.id);
+      let a = this.survivorActors.get(sv.id);
+      if (!a) {
+        const g = this._makeSoldierMesh(roleColors[sv.role] || 0x3b78d6, 0x4b5c43);
+        const y = getTerrainHeight(sv.x, sv.z);
+        g.position.set(sv.x, y, sv.z);
+        this.scene.add(g);
+        a = { id: sv.id, name: sv.name, role: sv.role, group: g, x: sv.x, z: sv.z, yaw: Math.PI / 2, hp: sv.hp || 100, downed: false, shootCd: Math.random() };
+        this.survivorActors.set(sv.id, a);
+      } else if (a.role !== sv.role) {
+        a.role = sv.role;
+        this.scene.remove(a.group);
+        a.group = this._makeSoldierMesh(roleColors[sv.role] || 0x3b78d6, 0x4b5c43);
+        a.group.position.set(a.x, getTerrainHeight(a.x, a.z), a.z);
+        this.scene.add(a.group);
+      }
+    }
+    for (const [id, a] of this.survivorActors) {
+      if (!seen.has(id)) { this.scene.remove(a.group); this.survivorActors.delete(id); }
+    }
+  }
+
+  _syncStranded(list) {
+    const seen = new Set();
+    for (const s of list) {
+      seen.add(s.id);
+      if (!this.strandedMeshes.has(s.id)) {
+        const g = this._makeSoldierMesh(0x4bc6ff, 0x6b604d);
+        const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), new THREE.MeshBasicMaterial({ color: 0x4bc6ff }));
+        beacon.position.y = 2.45;
+        g.add(beacon);
+        g.position.set(s.x, getTerrainHeight(s.x, s.z), s.z);
+        this.scene.add(g);
+        this.strandedMeshes.set(s.id, { ...s, mesh: g, beacon });
+      }
+    }
+    for (const [id, sm] of this.strandedMeshes) {
+      if (!seen.has(id)) { this.scene.remove(sm.mesh); this.strandedMeshes.delete(id); }
+    }
+  }
+
+  _syncWorldLoot(list) {
+    const colors = {
+      food: 0xd98a2b, water: 0x36a3e0, medkit: 0xe64545, ammo: 0x5c7042,
+      materials: 0x9e7a48, shells: 0x435237,
+      bp_bike: 0xffd23f, bp_car: 0xffd23f, bp_tank: 0xffd23f, bp_aircraft: 0xffd23f,
+    };
+    const seen = new Set();
+    for (const l of list) {
+      seen.add(l.id);
+      if (!this.lootMeshes.has(l.id)) {
+        const isBp = l.kind.startsWith('bp_');
+        const geo = isBp ? new THREE.OctahedronGeometry(0.42, 0) : new THREE.BoxGeometry(0.62, 0.42, 0.52);
+        const mat = new THREE.MeshStandardMaterial({
+          color: colors[l.kind] || 0xb5884a,
+          emissive: isBp ? 0x6e5200 : 0x151515,
+          roughness: 0.65,
+        });
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(l.x, getTerrainHeight(l.x, l.z) + (isBp ? 0.72 : 0.24), l.z);
+        m.castShadow = true;
+        this.scene.add(m);
+        this.lootMeshes.set(l.id, { ...l, mesh: m, isBp });
+      }
+    }
+    for (const [id, lm] of this.lootMeshes) {
+      if (!seen.has(id)) { this.scene.remove(lm.mesh); this.lootMeshes.delete(id); }
+    }
+  }
+
+  _syncRemotePlayers(list) {
+    const seen = new Set();
+    for (const [id, cls, x, y, z, yaw, downed] of list) {
+      if (id === this.myId) continue;
+      seen.add(id);
+      let rp = this.remotePlayers.get(id);
+      if (!rp) {
+        const g = this._makeSoldierMesh(0xd6453b, 0x3b444d);
+        g.traverse(c => { if (c.isMesh) c.userData.playerId = id; });
+        this.scene.add(g);
+        rp = { id, group: g, x, y, z, yaw, downed: !!downed };
+        this.remotePlayers.set(id, rp);
+      }
+      rp.x = x; rp.y = y; rp.z = z; rp.yaw = yaw; rp.downed = !!downed;
+      rp.group.position.set(x, getTerrainHeight(x, z), z);
+      rp.group.rotation.y = yaw;
+      rp.group.rotation.z = downed ? Math.PI / 2 : 0;
+    }
+    for (const [id, rp] of this.remotePlayers) {
+      if (!seen.has(id)) { this.scene.remove(rp.group); this.remotePlayers.delete(id); }
+    }
+  }
+
+  primaryFire() {
+    if (this.inTruck || this.carryingCrate) return;
+
+    // 1. Active Vehicle Weapons (Armored Car MG, Heavy Tank Cannon, Strike Aircraft MG)
+    if (this.activeVehicleId) {
+      const av = this.vehicleMgr.vehicles.get(this.activeVehicleId);
+      if (!av) return;
+      const spec = VEHICLE_SPECS[av.type];
+      if (!spec?.weapon || this.fireCooldown > 0) return;
+      if (spec.weapon === 'cannon') {
+        this.fireCooldown = 1.6;
+        this.audio.artilleryFire();
+        this.shake = 0.55;
+        const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+        const origin = this.camera.position.clone().addScaledVector(dir, 3.2);
+        this._launchShell(origin, dir.multiplyScalar(62));
+      } else {
+        this.fireCooldown = 0.09;
+        this.audio.gunshot('smg');
+        this._fireBulletRay(36, 0.015, 0xffcc44);
+      }
+      return;
+    }
+
+    // 2. Emplaced Field Artillery
+    if (this.onArtillery) {
+      if (this.artyCooldown > 0) return;
+      if ((this.war?.artillery?.shells ?? 0) <= 0) {
+        this.toast('NO ARTILLERY SHELLS! HAUL SHELL CRATES FROM REAR DEPOT.');
+        return;
+      }
+      this.artyCooldown = 2.8;
+      this.audio.artilleryFire();
+      this.shake = 0.65;
+      const target = this._getArtilleryTarget();
+      this.sendAction({ type: 'fire_artillery', tx: target.x, tz: target.z, yaw: this.yaw, pitch: Math.max(0.2, Math.min(1.0, this.pitch + 0.45)) });
+      // Local instant visual shell arc + impact
+      const start = this.world.artilleryPos.clone().add(new THREE.Vector3(0, 2.2, 0));
+      const vel = target.clone().sub(start);
+      vel.y = 26;
+      vel.x *= 0.85; vel.z *= 0.85;
+      this._launchShell(start, vel, target);
+      return;
+    }
+
+    // 3. Engineer Hammer + Holographic Blueprint Build!
+    if (this.toolActive && this.cls === 'engineer') {
+      this.rig.triggerHammer();
+      this.audio.hammer();
+      const ft = FORT_ORDER[this.fortIdx];
+      const cost = FORT_COSTS[ft];
+      const have = this.war?.stockpiles?.frontMaterials ?? 0;
+      if (have < cost) {
+        this.toast(`NEED ${cost} MATERIALS (HAVE ${have}) — HAUL SUPPLY CRATES OR SCAVENGE!`);
+        return;
+      }
+      const aim = this._getBuildSpot();
+      this.sendAction({ type: 'build', fortType: ft, x: aim.x, z: aim.z, rotY: aim.rotY, owner: this.ownerKey });
+      this._spawnParticles(new THREE.Vector3(aim.x, getTerrainHeight(aim.x, aim.z) + 0.8, aim.z), 0x8cc8ff, 12, 3.5);
+      this.toast(`BUILT ${ft.toUpperCase()} (-${cost} MATERIALS)`);
+      return;
+    }
+
+    // 4. Medic Self-Bandage
+    if (this.toolActive && this.cls === 'medic') {
+      if (this.hp < this.maxHp) {
+        this.hp = Math.min(this.maxHp, this.hp + 28);
+        this.bandaging = true;
+        this.audio.bandage();
+        this.toast('BANDAGED SELF (+28 HP)');
+        setTimeout(() => { this.bandaging = false; }, 650);
+      }
+      return;
+    }
+
+    // 5. Standard Gunplay (Rifleman / Engineer SMG / Scout Sniper / Medic Carbine)
+    if (this.reloading || this.fireCooldown > 0) return;
+    if (this.ammo <= 0) { this.startReload(); return; }
+    const cfg = CLASS_CONFIG[this.cls];
+    this.ammo -= 1;
+    this.fireCooldown = cfg.fireRate;
+    this.audio.gunshot(cfg.kind);
+    this.rig.triggerShot(cfg.recoilPitch * 2.1);
+    this.pitch = Math.min(1.25, this.pitch + cfg.recoilPitch * (this.adsDown ? 0.65 : 1.0));
+    const spread = this.adsDown ? cfg.adsSpread : cfg.spread;
+    this._fireBulletRay(cfg.damage, spread, 0xffd252);
+    if (this.ammo === 0 && this.reserve > 0) this.startReload();
+  }
+
+  _fireBulletRay(damage, spread, tracerColor) {
+    const dir = new THREE.Vector3(
+      (Math.random() - 0.5) * spread,
+      (Math.random() - 0.5) * spread,
+      -1
+    ).applyQuaternion(this.camera.quaternion).normalize();
+    const origin = this.camera.position.clone();
+    const muzzle = origin.clone().add(new THREE.Vector3(0.18, -0.14, -0.55).applyQuaternion(this.camera.quaternion));
+    let endPt = origin.clone().addScaledVector(dir, 140);
+
+    // Check hits against zombies & rival PvP players
+    let bestDist = 140;
+    let hitZombie = null;
+    let hitPlayer = null;
+    let isHead = false;
+
+    for (const z of this.zombies.values()) {
+      const zp = z.group.position;
+      const toZ = new THREE.Vector3(zp.x - origin.x, (zp.y + 1.1) - origin.y, zp.z - origin.z);
+      const proj = toZ.dot(dir);
+      if (proj < 0 || proj > bestDist) continue;
+      const closest = origin.clone().addScaledVector(dir, proj);
+      const r = z.type === 'breaker' || z.type === 'brute' ? 0.95 : 0.65;
+      const horiz = Math.hypot(closest.x - zp.x, closest.z - zp.z);
+      const dy = closest.y - zp.y;
+      if (horiz < r && dy >= 0 && dy <= 2.3) {
+        bestDist = proj;
+        hitZombie = z;
+        hitPlayer = null;
+        isHead = dy > 1.48;
+        endPt = closest;
+      }
+    }
+
+    for (const rp of this.remotePlayers.values()) {
+      if (rp.downed) continue;
+      const toP = new THREE.Vector3(rp.x - origin.x, (rp.y + 1.0) - origin.y, rp.z - origin.z);
+      const proj = toP.dot(dir);
+      if (proj < 0 || proj > bestDist) continue;
+      const closest = origin.clone().addScaledVector(dir, proj);
+      if (Math.hypot(closest.x - rp.x, closest.z - rp.z) < 0.6 && Math.abs(closest.y - (getTerrainHeight(rp.x, rp.z) + 1.0)) < 1.1) {
+        bestDist = proj;
+        hitPlayer = rp;
+        hitZombie = null;
+        endPt = closest;
+      }
+    }
+
+    this._spawnTracer(muzzle, endPt, tracerColor);
+    if (this.ws && this.ws.readyState === 1) {
+      this.ws.send(JSON.stringify({
+        t: 'shot',
+        fx: +muzzle.x.toFixed(1), fy: +muzzle.y.toFixed(1), fz: +muzzle.z.toFixed(1),
+        tx: +endPt.x.toFixed(1), ty: +endPt.y.toFixed(1), tz: +endPt.z.toFixed(1),
+      }));
+    }
+
+    if (hitZombie) {
+      const dmg = Math.round(damage * (isHead ? CLASS_CONFIG[this.cls].headMult : 1));
+      this.audio.hitZombie(isHead);
+      this._spawnParticles(endPt, 0x8c1414, isHead ? 14 : 8, 4.5); // dark-red ichor splatter
+      this.sendAction({ type: 'zombie_hit', id: hitZombie.id, dmg });
+      hitZombie.hp -= dmg;
+    } else if (hitPlayer) {
+      this.audio.hitZombie(false);
+      this._spawnParticles(endPt, 0xb82222, 10, 4.0);
+      this.sendAction({ type: 'pvp_hit', targetId: hitPlayer.id, dmg: Math.round(damage * 0.75), owner: this.ownerKey });
+    } else {
+      // Dirt puff on ground
+      this._spawnParticles(endPt, 0x7c6346, 4, 2.2);
+    }
+  }
+
+  useSecondary() {
+    if (this.inTruck || this.onArtillery) return;
+    if (this.activeVehicleId) {
+      const av = this.vehicleMgr.vehicles.get(this.activeVehicleId);
+      if (av && av.type === 'aircraft') this.dropAircraftBomb(av);
+      return;
+    }
+    if (this.cls === 'scout') {
+      // Spotting flare!
+      const dir = new THREE.Vector3(0, 0.25, -1).applyQuaternion(this.camera.quaternion).normalize();
+      const target = this.pos.clone().addScaledVector(dir, 32);
+      this.sendAction({ type: 'spot_flare', x: target.x, z: target.z });
+      this._spawnParticles(new THREE.Vector3(target.x, getTerrainHeight(target.x, target.z) + 6, target.z), 0xff4433, 18, 5);
+      this.toast('SPOTTING FLARE DEPLOYED — SPECIAL INFECTED MARKED!');
+      return;
+    }
+    if (this.grenades <= 0) return;
+    this.grenades -= 1;
+    const dir = new THREE.Vector3(0, 0.3, -1).applyQuaternion(this.camera.quaternion).normalize();
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), new THREE.MeshStandardMaterial({ color: 0x3b4d34 }));
+    mesh.position.copy(this.camera.position).addScaledVector(dir, 0.8);
+    this.scene.add(mesh);
+    this.grenadeObjs.push({ mesh, vel: dir.multiplyScalar(19), fuse: 1.6 });
+  }
+
+  dropAircraftBomb(av) {
+    if (this.artyCooldown > 0) return;
+    this.artyCooldown = 2.0;
+    const start = new THREE.Vector3(av.x, av.y - 1.2, av.z);
+    const vel = new THREE.Vector3(Math.sin(av.rotY) * av.speed * 0.5, -6, Math.cos(av.rotY) * av.speed * 0.5);
+    this._launchShell(start, vel);
+    this.toast('BOMB RELEASED!');
+  }
+
+  _launchShell(start, vel, forcedTarget = null) {
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffb347 }));
+    mesh.position.copy(start);
+    this.scene.add(mesh);
+    this.shellObjs.push({ mesh, vel, forcedTarget, life: 0 });
+  }
+
+  _spawnArtilleryImpact(tx, tz, newlyDestroyed = []) {
+    const ty = getTerrainHeight(tx, tz);
+    const pt = new THREE.Vector3(tx, ty + 0.5, tz);
+    const dist = Math.hypot(this.pos.x - tx, this.pos.z - tz);
+    this.audio.explosion(dist);
+    this.shake = Math.max(this.shake, Math.max(0.18, 1.15 - dist / 95));
+    this.world.addCrater(tx, tz, 5.5);
+
+    // Massive brown dirt column + thick smoke + debris chunks!
+    this._spawnParticles(pt, 0x5c432b, 38, 14.5, 0.65);
+    this._spawnParticles(pt.clone().setY(ty + 2.5), 0x383430, 22, 9.5, 1.15);
+    this._spawnParticles(pt, 0xff8c2b, 16, 11.0, 0.45);
+
+    // Shatter terracotta stone-house roofs into flying tiles & dust!
+    for (const rid of newlyDestroyed) {
+      const rp = this.world.shatterRoof(rid);
+      if (rp) {
+        this._spawnParticles(new THREE.Vector3(rp.x, rp.y, rp.z), 0xb84a32, 34, 12.5, 0.55);
+        this.toast('DIRECT HIT! STONE ROOF SHATTERED!');
+      }
+    }
+  }
+
+  interact() {
+    // 1. Exit truck / vehicle / artillery if currently inside
+    if (this.inTruck) {
+      this.inTruck = false;
+      this.audio.setTruckEngine(false);
+      if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ t: 'truck_exit' }));
+      const side = new THREE.Vector3(-2.6, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.world.truck.rotation.y);
+      this.pos.set(this.world.truck.position.x + side.x, getTerrainHeight(this.world.truck.position.x + side.x, this.world.truck.position.z + side.z) + 1.7, this.world.truck.position.z + side.z);
+      this.rig.setMode(this.carryingCrate ? 'crate' : this.cls, this.carryingCrate || 'supply');
+      return;
+    }
+    if (this.activeVehicleId) {
+      const av = this.vehicleMgr.vehicles.get(this.activeVehicleId);
+      if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ t: 'veh_exit', id: this.activeVehicleId }));
+      if (av) {
+        const ex = av.x - 2.8, ez = av.z;
+        this.pos.set(ex, getTerrainHeight(ex, ez) + 1.7, ez);
+      }
+      this.activeVehicleId = null;
+      this.audio.setTruckEngine(false);
+      this.rig.setMode(this.cls);
+      return;
+    }
+    if (this.onArtillery) {
+      this.onArtillery = false;
+      this.rig.setMode(this.cls);
+      return;
+    }
+
+    // 2. Delivering a carried crate (near Field Artillery or frontline sectors B-E or Engineer build area)
+    if (this.carryingCrate) {
+      this.sendAction({ type: 'deliver_crate', kind: this.carryingCrate, owner: this.ownerKey });
+      this.audio.cratePickup();
+      this.toast(this.carryingCrate === 'shell' ? 'DELIVERED ARTILLERY SHELLS (+4 SHELLS)!' : 'DELIVERED SUPPLY CRATE (+75 MATERIALS)!');
+      this.carryingCrate = null;
+      this.rig.setMode(this.toolActive && this.cls === 'engineer' ? 'hammer' : this.cls);
+      return;
+    }
+
+    // 3. Scavenge nearby DayZ loot / Vehicle Blueprint!
+    for (const [id, lm] of this.lootMeshes) {
+      if (Math.hypot(this.pos.x - lm.x, this.pos.z - lm.z) < 3.4) {
+        this.sendAction({ type: 'scavenge_loot', lootId: id, owner: this.ownerKey });
+        this.audio.cratePickup();
+        if (lm.kind === 'food') { this.food = Math.min(100, this.food + 35); this.toast('SCAVENGED CANNED FOOD (+35 FOOD)'); }
+        else if (lm.kind === 'water') { this.water = Math.min(100, this.water + 35); this.toast('SCAVENGED WATER CANTEEN (+35 WATER)'); }
+        else if (lm.kind === 'medkit') { this.hp = Math.min(this.maxHp, this.hp + 45); this.toast('SCAVENGED MEDKIT (+45 HP)'); }
+        else if (lm.kind === 'ammo') { this.reserve += 30; this.toast('SCAVENGED AMMO BOX (+30 ROUNDS)'); }
+        else if (lm.kind === 'materials') { this.toast('SCAVENGED SCRAP MATERIALS (+40 MAT)'); }
+        else if (lm.kind === 'shells') { this.toast('SCAVENGED ARTILLERY SHELLS (+3 SHELLS)'); }
+        else if (lm.isBp) { this.toast(`BLUEPRINT UNLOCKED: ${lm.kind.slice(3).toUpperCase()}! BUILD AT HOMEFRONT PAD!`, 4000); }
+        this.scene.remove(lm.mesh);
+        this.lootMeshes.delete(id);
+        return;
+      }
+    }
+
+    // 4. Rescue & Recruit Stranded Survivor into Personal Homefront!
+    for (const [id, sm] of this.strandedMeshes) {
+      if (Math.hypot(this.pos.x - sm.x, this.pos.z - sm.z) < 4.2) {
+        this.sendAction({ type: 'recruit_survivor', survivorId: id, role: 'guard', owner: this.ownerKey });
+        this.audio.bandage();
+        this.toast(`RECRUITED ${sm.name.toUpperCase()} TO YOUR HOMEFRONT!`, 3500);
+        return;
+      }
+    }
+
+    // 5. Revive downed survivor / cycle recruited survivor role
+    for (const a of this.survivorActors.values()) {
+      if (Math.hypot(this.pos.x - a.x, this.pos.z - a.z) < 3.6) {
+        if (a.downed) {
+          a.downed = false; a.hp = 85;
+          this.bandaging = true;
+          this.audio.bandage();
+          this.sendAction({ type: 'revive', targetId: a.id });
+          this.toast(`REVIVED ${a.name.toUpperCase()}!`);
+          setTimeout(() => { this.bandaging = false; }, 700);
+        } else {
+          const nextRole = SURVIVOR_ROLES[(SURVIVOR_ROLES.indexOf(a.role) + 1) % SURVIVOR_ROLES.length];
+          a.role = nextRole;
+          this.sendAction({ type: 'assign_survivor', survivorId: a.id, role: nextRole, owner: this.ownerKey });
+          this.toast(`${a.name.toUpperCase()} ASSIGNED: ${nextRole.toUpperCase()}`);
+        }
+        return;
+      }
+    }
+
+    // 6. Vehicle Fabrication Pad at Homefront!
+    if (this.world.fabPadPos && Math.hypot(this.pos.x - this.world.fabPadPos.x, this.pos.z - this.world.fabPadPos.z) < 5.2) {
+      const bps = (this.war?.settlement?.unlockedBlueprints || ['truck', 'bike']).filter(b => b !== 'truck');
+      const vType = bps[this.fabChoiceIdx % bps.length] || 'bike';
+      const spec = VEHICLE_SPECS[vType];
+      if ((this.war?.stockpiles?.frontMaterials ?? 0) < spec.cost) {
+        this.toast(`NEED ${spec.cost} MATERIALS TO FABRICATE ${spec.label}`);
+        return;
+      }
+      this.sendAction({
+        type: 'build_vehicle', vehicleType: vType, owner: this.ownerKey,
+        x: this.world.fabPadPos.x + (Math.random() - 0.5) * 3,
+        z: this.world.fabPadPos.z + (Math.random() - 0.5) * 2,
+        rotY: Math.PI / 2,
+      });
+      this.audio.hammer();
+      return;
+    }
+
+    // 7. Settlement Radio Beacon -> trigger Siege Wave!
+    if (this.world.beaconPos && Math.hypot(this.pos.x - this.world.beaconPos.x, this.pos.z - this.world.beaconPos.z) < 3.6) {
+      this.sendAction({ type: 'trigger_siege', owner: this.ownerKey });
+      this.toast('HOMEFRONT SIEGE WAVE TRIGGERED — DEFEND THE PERIMETER!');
+      return;
+    }
+
+    // 8. Rear Depot Crate Stack -> load crate onto Supply Truck!
+    if (this.world.depotCratePos && Math.hypot(this.pos.x - this.world.depotCratePos.x, this.pos.z - this.world.depotCratePos.z) < 4.5) {
+      const nextKind = ((this.war?.truck?.crates?.length || 0) % 2 === 0) ? 'supply' : 'shell';
+      this.sendAction({ type: 'load_crate', kind: nextKind });
+      this.audio.cratePickup();
+      this.toast(`LOADED ${nextKind.toUpperCase()} CRATE ONTO SUPPLY TRUCK!`);
+      return;
+    }
+
+    // 9. Supply Truck: front cab = Drive, rear bed = Grab Crate!
+    const tPos = this.world.truck.position;
+    if (Math.hypot(this.pos.x - tPos.x, this.pos.z - tPos.z) < 5.2) {
+      const rel = this.pos.clone().sub(tPos).applyAxisAngle(new THREE.Vector3(0, 1, 0), -this.world.truck.rotation.y);
+      if (rel.z < -0.5 && (this.war?.truck?.crates?.length || 0) > 0) {
+        const kind = this.war.truck.crates[this.war.truck.crates.length - 1];
+        this.carryingCrate = kind;
+        this.sendAction({ type: 'unload_crate' });
+        this.audio.cratePickup();
+        this.rig.setMode('crate', kind);
+        this.toast(`CARRYING ${kind.toUpperCase()} CRATE — PRESS [E] TO DELIVER!`);
+      } else {
+        this.inTruck = true;
+        this.rig.setVisible(false);
+        this.toast('DRIVING SUPPLY TRUCK · [WASD] DRIVE · [H] HORN · [E] EXIT');
+      }
+      return;
+    }
+
+    // 10. Fabricated Vehicles (Scout Bike, Armored Car, Heavy Tank, Strike Aircraft)
+    const nearV = this.vehicleMgr.findNearest(this.pos.x, this.pos.z, 5.2);
+    if (nearV) {
+      this.activeVehicleId = nearV.id;
+      this.rig.setVisible(false);
+      const spec = VEHICLE_SPECS[nearV.type];
+      this.toast(spec.flyable
+        ? `PILOTING ${spec.label} · [W/S] THROTTLE · [SPACE/C] CLIMB/DIVE · [LMB] MG · [RMB/G] BOMB · [E] EXIT`
+        : `DRIVING ${spec.label} · [WASD] DRIVE · [LMB] FIRE · [E] EXIT`);
+      return;
+    }
+
+    // 11. Emplaced Field Artillery
+    if (Math.hypot(this.pos.x - this.world.artilleryPos.x, this.pos.z - this.world.artilleryPos.z) < 4.5) {
+      this.onArtillery = true;
+      this.yaw = -0.55;
+      this.pitch = 0.08;
+      this.rig.setVisible(false);
+      this.toast('MANNING FIELD ARTILLERY · AIM WITH MOUSE · [LMB] FIRE SHELL · [E] EXIT');
+    }
+  }
+
+  _getBuildSpot() {
+    const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const x = this.pos.x + fwd.x * 4.5;
+    const z = this.pos.z + fwd.z * 4.5;
+    return { x, z, rotY: this.yaw };
+  }
+
+  _getArtilleryTarget() {
+    const range = 45 + Math.max(0, Math.min(1, (this.pitch + 0.35) / 0.85)) * 95;
+    const tx = this.world.artilleryPos.x - Math.sin(this.yaw) * range;
+    const tz = this.world.artilleryPos.z - Math.cos(this.yaw) * range;
+    return new THREE.Vector3(Math.max(-155, Math.min(160, tx)), getTerrainHeight(tx, tz), Math.max(-105, Math.min(105, tz)));
+  }
+
+  _spawnTracer(a, b, color = 0xffd252) {
+    const geo = new THREE.BufferGeometry().setFromPoints([a, b]);
+    const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95 });
+    const line = new THREE.Line(geo, mat);
+    this.scene.add(line);
+    this.tracers.push({ line, life: 0.09 });
+  }
+
+  _spawnParticles(pos, colorHex, count = 10, speed = 5, scale = 0.22) {
+    const geo = new THREE.BoxGeometry(scale, scale, scale);
+    const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.copy(pos);
+      this.scene.add(m);
+      this.particles.push({
+        mesh: m,
+        vel: new THREE.Vector3((Math.random() - 0.5) * speed, Math.random() * speed * 1.15 + 1.2, (Math.random() - 0.5) * speed),
+        life: 0.45 + Math.random() * 0.55,
+      });
+    }
+  }
+
+  _respawnPlayer(reason) {
+    this.hp = 100;
+    this.food = Math.max(50, this.food);
+    this.water = Math.max(50, this.water);
+    this.downed = false;
+    this.inTruck = false;
+    this.activeVehicleId = null;
+    this.onArtillery = false;
+    this.carryingCrate = null;
+    this.pos.set(-116, getTerrainHeight(-116, 0) + 1.7, 0);
+    this.rig.setMode(this.cls);
+    this.toast(reason || 'RESPAWNED AT HOMEFRONT DEPOT');
+  }
+
+  _updateMovement(dt) {
+    // Keyboard look fallback (Arrow keys) for accessibility & automated playtesting
+    if (this.keys.ArrowLeft) this.yaw += 2.1 * dt;
+    if (this.keys.ArrowRight) this.yaw -= 2.1 * dt;
+    if (this.keys.ArrowUp) this.pitch = Math.min(1.2, this.pitch + 1.4 * dt);
+    if (this.keys.ArrowDown) this.pitch = Math.max(-1.2, this.pitch - 1.4 * dt);
+
+    if (this.inTruck) {
+      const fwd = (this.keys.KeyW ? 1 : 0) - (this.keys.KeyS ? 1 : 0);
+      const steer = (this.keys.KeyA ? 1 : 0) - (this.keys.KeyD ? 1 : 0);
+      if (fwd !== 0) this.truckSpeed = Math.max(-8, Math.min(18, this.truckSpeed + fwd * 14 * dt));
+      else this.truckSpeed *= Math.max(0, 1 - dt * 3.0);
+      this.truckSteer += (steer - this.truckSteer) * Math.min(1, dt * 8);
+      if (Math.abs(this.truckSpeed) > 0.3) {
+        this.world.truck.rotation.y += this.truckSteer * 1.45 * Math.sign(this.truckSpeed) * dt;
+      }
+      const rot = this.world.truck.rotation.y;
+      const nx = Math.max(WORLD_BOUNDS.minX + 6, Math.min(WORLD_BOUNDS.maxX - 6, this.world.truck.position.x + Math.sin(rot) * this.truckSpeed * dt));
+      const nz = Math.max(WORLD_BOUNDS.minZ + 6, Math.min(WORLD_BOUNDS.maxZ - 6, this.world.truck.position.z + Math.cos(rot) * this.truckSpeed * dt));
+      const ny = getTerrainHeight(nx, nz);
+      this.world.truck.position.set(nx, ny, nz);
+      this.world.steeringWheel.rotation.z = this.truckSteer * 0.95;
+      for (const w of this.world.truckWheels) w.rotation.x += this.truckSpeed * dt * 1.6;
+      this.audio.setTruckEngine(true, this.truckSpeed);
+
+      // Locked first-person cab view with bumpy dirt-road bounce!
+      const bump = Math.sin(this.elapsed * 18) * Math.min(0.055, Math.abs(this.truckSpeed) * 0.004);
+      const cabOffset = new THREE.Vector3(-0.52, 2.08 + bump, 0.55).applyAxisAngle(new THREE.Vector3(0, 1, 0), rot);
+      this.camera.position.copy(this.world.truck.position).add(cabOffset);
+      this.camera.rotation.order = 'YXZ';
+      this.camera.rotation.set(this.pitch * 0.45, rot + Math.PI, 0);
+      this.pos.copy(this.world.truck.position);
+      return { moving: Math.abs(this.truckSpeed) > 0.5, sprinting: false };
+    }
+
+    if (this.activeVehicleId) {
+      const av = this.vehicleMgr.vehicles.get(this.activeVehicleId);
+      if (av) {
+        this.vehicleMgr.stepActive(av, dt, this.keys, this.yaw, this.pitch);
+        const spec = VEHICLE_SPECS[av.type];
+        const eye = spec.eyeOffset.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), av.rotY);
+        this.camera.position.set(av.x + eye.x, av.y + eye.y, av.z + eye.z);
+        this.camera.rotation.order = 'YXZ';
+        this.camera.rotation.set(spec.flyable ? -av.pitch : this.pitch * 0.65, av.type === 'tank' ? this.yaw : av.rotY + Math.PI, spec.flyable ? -av.roll * 0.5 : 0);
+        this.pos.set(av.x, av.y + 1.5, av.z);
+        this.audio.setTruckEngine(true, av.speed);
+      }
+      return { moving: true, sprinting: false };
+    }
+
+    if (this.onArtillery) {
+      this.world.artilleryBase.rotation.y = this.yaw + Math.PI;
+      this.world.artilleryPivot.rotation.x = -Math.max(0.15, Math.min(0.85, this.pitch + 0.4));
+      const back = new THREE.Vector3(0, 2.3, -3.2).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw + Math.PI);
+      this.camera.position.copy(this.world.artilleryPos).add(back);
+      this.camera.rotation.order = 'YXZ';
+      this.camera.rotation.set(this.pitch, this.yaw, 0);
+      return { moving: false, sprinting: false };
+    }
+
+    // Grounded first-person infantry movement (WASD + Shift sprint + C/Ctrl crouch + Space jump)
+    this.crouching = !!(this.keys.KeyC || this.keys.ControlLeft);
+    const inF = (this.keys.KeyW ? 1 : 0) - (this.keys.KeyS ? 1 : 0);
+    const inR = (this.keys.KeyD ? 1 : 0) - (this.keys.KeyA ? 1 : 0);
+    const moving = (inF !== 0 || inR !== 0);
+    const sprinting = !!(this.keys.ShiftLeft && moving && !this.crouching && !this.adsDown && this.stamina > 8 && !this.carryingCrate);
+
+    if (sprinting) this.stamina = Math.max(0, this.stamina - dt * 16);
+    else this.stamina = Math.min(100, this.stamina + dt * (this.food > 20 && this.water > 20 ? 14 : 6));
+
+    const baseSp = this.carryingCrate ? 4.4 : this.crouching ? 3.8 : sprinting ? 9.6 : 6.4;
+    if (moving) {
+      const len = Math.hypot(inF, inR);
+      const nf = inF / len, nr = inR / len;
+      const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
+      const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
+      const nx = Math.max(WORLD_BOUNDS.minX + 3, Math.min(WORLD_BOUNDS.maxX - 3, this.pos.x + (fx * nf + rx * nr) * baseSp * dt));
+      const nz = Math.max(WORLD_BOUNDS.minZ + 3, Math.min(WORLD_BOUNDS.maxZ - 3, this.pos.z + (fz * nf + rz * nr) * baseSp * dt));
+      let blocked = false;
+      for (const col of this.world.colliders) {
+        if (Math.hypot(nx - col.x, nz - col.z) < col.r + 0.55) { blocked = true; break; }
+      }
+      if (!blocked) { this.pos.x = nx; this.pos.z = nz; }
+    }
+
+    const eyeH = this.crouching ? 1.05 : 1.72;
+    const groundY = getTerrainHeight(this.pos.x, this.pos.z) + eyeH;
+    if (this.keys.Space && this.grounded && !this.crouching) {
+      this.velY = 6.8;
+      this.grounded = false;
+    }
+    this.velY -= 19.5 * dt;
+    this.pos.y += this.velY * dt;
+    if (this.pos.y <= groundY) {
+      this.pos.y = groundY;
+      this.velY = 0;
+      this.grounded = true;
+    }
+
+    const headBob = moving && this.grounded ? Math.sin(this.elapsed * (sprinting ? 13 : 9)) * (sprinting ? 0.08 : 0.04) : 0;
+    const sx = (Math.random() - 0.5) * this.shake * 0.4;
+    const sy = (Math.random() - 0.5) * this.shake * 0.4;
+    this.camera.position.set(this.pos.x + sx, this.pos.y + headBob + sy, this.pos.z);
+    this.camera.rotation.order = 'YXZ';
+    this.camera.rotation.set(this.pitch + sy * 0.25, this.yaw + sx * 0.25, 0);
+    return { moving, sprinting };
+  }
+
+  _updateEntities(dt) {
+    for (const z of this.zombies.values()) {
+      z.x += (z.tx - z.x) * Math.min(1, dt * 4.5);
+      z.z += (z.tz - z.z) * Math.min(1, dt * 4.5);
+      const gy = getTerrainHeight(z.x, z.z);
+      z.group.position.set(z.x, gy, z.z);
+      const targetYaw = Math.atan2(z.tx - z.x, z.tz - z.z);
+      if (Math.hypot(z.tx - z.x, z.tz - z.z) > 0.1) z.yaw = ZG.easeYaw(z.yaw, targetYaw, dt);
+      z.group.rotation.y = z.yaw;
+      if (z.mixer) z.mixer.update(dt);
+
+      if (this.deployed && !this.inTruck && !this.activeVehicleId && Math.hypot(this.pos.x - z.x, this.pos.z - z.z) < 2.1) {
+        this.hp = Math.max(0, this.hp - 14 * dt);
+        this.shake = Math.max(this.shake, 0.16);
+        if (this.hp <= 0) this._respawnPlayer('OVERRUN BY ZOMBIES — RESPAWNED AT HOMEFRONT');
+      }
+    }
+
+    this.scavTimer += dt;
+    if (this.scavTimer >= 12) {
+      this.scavTimer = 0;
+      const scavs = [...this.survivorActors.values()].filter(s => s.role === 'scavenger').length;
+      if (scavs > 0 && this.war?.stockpiles) {
+        this.war.stockpiles.frontMaterials = Math.min(999, this.war.stockpiles.frontMaterials + scavs * 10);
+      }
+    }
+    for (const a of this.survivorActors.values()) {
+      a.shootCd = Math.max(0, a.shootCd - dt);
+      if (a.role === 'medic' && this.hp < 95 && Math.hypot(this.pos.x - a.x, this.pos.z - a.z) < 12) {
+        this.hp = Math.min(100, this.hp + dt * 5);
+      }
+      if (a.role === 'guard' && a.shootCd <= 0) {
+        let nearZ = null, bestD = 52;
+        for (const z of this.zombies.values()) {
+          const d = Math.hypot(z.x - a.x, z.z - a.z);
+          if (d < bestD) { bestD = d; nearZ = z; }
+        }
+        if (nearZ) {
+          a.shootCd = 0.85 + Math.random() * 0.5;
+          a.group.rotation.y = Math.atan2(nearZ.x - a.x, nearZ.z - a.z);
+          this._spawnTracer(
+            new THREE.Vector3(a.x, getTerrainHeight(a.x, a.z) + 1.35, a.z),
+            new THREE.Vector3(nearZ.x, getTerrainHeight(nearZ.x, nearZ.z) + 1.1, nearZ.z),
+            0x78c8ff
+          );
+          this.sendAction({ type: 'zombie_hit', id: nearZ.id, dmg: 22 });
+        }
+      }
+    }
+
+    for (const lm of this.lootMeshes.values()) if (lm.isBp) lm.mesh.rotation.y += dt * 1.8;
+    for (const sm of this.strandedMeshes.values()) sm.beacon.rotation.y += dt * 2.2;
+
+    for (let i = this.tracers.length - 1; i >= 0; i--) {
+      this.tracers[i].life -= dt;
+      if (this.tracers[i].life <= 0) {
+        this.scene.remove(this.tracers[i].line);
+        this.tracers.splice(i, 1);
+      }
+    }
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life -= dt;
+      p.vel.y -= 18 * dt;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      if (p.life <= 0) { this.scene.remove(p.mesh); this.particles.splice(i, 1); }
+    }
+    for (let i = this.grenadeObjs.length - 1; i >= 0; i--) {
+      const g = this.grenadeObjs[i];
+      g.fuse -= dt;
+      g.vel.y -= 18 * dt;
+      g.mesh.position.addScaledVector(g.vel, dt);
+      const gy = getTerrainHeight(g.mesh.position.x, g.mesh.position.z) + 0.14;
+      if (g.mesh.position.y < gy) { g.mesh.position.y = gy; g.vel.y *= -0.35; g.vel.x *= 0.7; g.vel.z *= 0.7; }
+      if (g.fuse <= 0) {
+        const gp = g.mesh.position;
+        this._spawnArtilleryImpact(gp.x, gp.z, []);
+        for (const z of this.zombies.values()) {
+          if (Math.hypot(z.x - gp.x, z.z - gp.z) < 9.5) this.sendAction({ type: 'zombie_hit', id: z.id, dmg: 180 });
+        }
+        this.scene.remove(g.mesh);
+        this.grenadeObjs.splice(i, 1);
+      }
+    }
+    for (let i = this.shellObjs.length - 1; i >= 0; i--) {
+      const s = this.shellObjs[i];
+      s.life += dt;
+      s.vel.y -= 26 * dt;
+      s.mesh.position.addScaledVector(s.vel, dt);
+      const gy = getTerrainHeight(s.mesh.position.x, s.mesh.position.z);
+      if (s.mesh.position.y <= gy || s.life > 4.5) {
+        const tx = s.forcedTarget ? s.forcedTarget.x : s.mesh.position.x;
+        const tz = s.forcedTarget ? s.forcedTarget.z : s.mesh.position.z;
+        if (!s.forcedTarget) {
+          this.sendAction({ type: 'fire_artillery', tx, tz, yaw: this.yaw, pitch: 0.4 });
+          this._spawnArtilleryImpact(tx, tz, []);
+        }
+        this.scene.remove(s.mesh);
+        this.shellObjs.splice(i, 1);
+      }
+    }
+  }
+
+  _updateHUD() {
+    const compassEl = $('compass-strip');
+    if (compassEl) {
+      const deg = ((-this.yaw * 180 / Math.PI) % 360 + 360) % 360;
+      const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+      const idx = Math.round(deg / 45) % 8;
+      compassEl.textContent = `${dirs[(idx + 7) % 8]} · · ${dirs[idx]} (${String(Math.round(deg)).padStart(3, '0')}°) · · ${dirs[(idx + 1) % 8]}`;
+    }
+
+    const markerRoot = $('objective-markers');
+    if (markerRoot && this.war?.sectors) {
+      if (markerRoot.children.length !== this.war.sectors.length) {
+        markerRoot.innerHTML = this.war.sectors.map(s =>
+          `<div class="obj-marker" data-sec="${s.id}"><div class="diamond"><span>${s.id}</span></div><div class="dist"></div></div>`
+        ).join('');
+      }
+      const w = window.innerWidth, h = window.innerHeight;
+      for (const s of this.war.sectors) {
+        const el = markerRoot.querySelector(`[data-sec="${s.id}"]`);
+        if (!el) continue;
+        const wp = new THREE.Vector3(s.x, getTerrainHeight(s.x, s.z) + 7.5, s.z);
+        const proj = wp.clone().project(this.camera);
+        if (proj.z > 1) { el.style.display = 'none'; continue; }
+        el.style.display = 'flex';
+        el.style.left = ((proj.x * 0.5 + 0.5) * w) + 'px';
+        el.style.top = (Math.max(58, Math.min(h - 90, (-proj.y * 0.5 + 0.5) * h))) + 'px';
+        el.className = 'obj-marker ' + s.owner;
+        const dist = Math.round(Math.hypot(this.pos.x - s.x, this.pos.z - s.z));
+        el.querySelector('.dist').textContent = `${dist}m · ${Math.round(s.capture)}%`;
+      }
+    }
+
+    const cfg = CLASS_CONFIG[this.cls];
+    if ($('hud-class')) $('hud-class').textContent = cfg.label;
+    if ($('hud-hp-bar')) $('hud-hp-bar').style.width = Math.max(0, this.hp) + '%';
+    if ($('hud-food-bar')) $('hud-food-bar').style.width = Math.max(0, this.food) + '%';
+    if ($('hud-water-bar')) $('hud-water-bar').style.width = Math.max(0, this.water) + '%';
+    if ($('hud-stamina-bar')) $('hud-stamina-bar').style.width = Math.max(0, this.stamina) + '%';
+    if ($('hud-settlement')) {
+      const svCount = this.survivorActors.size;
+      const pvpTag = this.pos.x < -98 ? 'HOMEFRONT SAFE' : 'OPEN PVP ZONE';
+      $('hud-settlement').textContent = `SURVIVORS: ${svCount} · ${pvpTag}`;
+    }
+
+    if ($('hud-weapon')) {
+      $('hud-weapon').textContent = this.carryingCrate
+        ? `CARRYING ${this.carryingCrate.toUpperCase()} CRATE`
+        : this.toolActive && this.cls === 'engineer'
+          ? `HAMMER · ${FORT_ORDER[this.fortIdx].toUpperCase()} (${FORT_COSTS[FORT_ORDER[this.fortIdx]]} MAT)`
+          : this.toolActive && this.cls === 'medic'
+            ? 'MEDICAL BANDAGE'
+            : cfg.weaponName;
+    }
+    if ($('hud-ammo')) $('hud-ammo').textContent = this.reloading ? 'RELOADING' : `${this.ammo} / ${this.reserve}`;
+    if ($('hud-grenades')) $('hud-grenades').textContent = `GRENADES ${this.grenades}`;
+    if ($('hud-materials')) $('hud-materials').textContent = `${this.war?.stockpiles?.frontMaterials ?? 0} MATERIALS · ${this.war?.artillery?.shells ?? 0} SHELLS`;
+
+    const scoped = this.deployed && this.cls === 'scout' && this.adsDown && !this.reloading && !this.inTruck && !this.activeVehicleId && !this.onArtillery;
+    $('scope-overlay')?.classList.toggle('active', scoped);
+    const artyHud = $('arty-hud');
+    if (artyHud) {
+      artyHud.classList.toggle('active', this.onArtillery);
+      if (this.onArtillery) {
+        const tgt = this._getArtilleryTarget();
+        const dist = Math.round(Math.hypot(tgt.x - this.world.artilleryPos.x, tgt.z - this.world.artilleryPos.z));
+        artyHud.textContent = `FIELD ARTILLERY · RANGE ${dist}m · SHELLS: ${this.war?.artillery?.shells ?? 0} · [LMB] FIRE · [E] EXIT`;
+      }
+    }
+
+    const promptEl = $('interact-prompt');
+    if (promptEl) {
+      let txt = '';
+      if (this.carryingCrate) txt = `[E] Deliver ${this.carryingCrate.toUpperCase()} Crate`;
+      else if (this.inTruck) txt = `[E] Exit Truck · [H] Horn · ${Math.round(Math.abs(this.truckSpeed) * 2.2)} km/h`;
+      else if (this.activeVehicleId) {
+        const av = this.vehicleMgr.vehicles.get(this.activeVehicleId);
+        txt = av ? `[E] Exit ${VEHICLE_SPECS[av.type]?.label} · ${Math.round(Math.abs(av.speed) * 3)} km/h` : '';
+      } else if (!this.onArtillery) {
+        for (const lm of this.lootMeshes.values()) {
+          if (Math.hypot(this.pos.x - lm.x, this.pos.z - lm.z) < 3.4) { txt = `[E] Scavenge ${lm.kind.replace('bp_', 'BLUEPRINT: ').toUpperCase()}`; break; }
+        }
+        if (!txt) for (const sm of this.strandedMeshes.values()) {
+          if (Math.hypot(this.pos.x - sm.x, this.pos.z - sm.z) < 4.2) { txt = `[E] Recruit ${sm.name} to Homefront`; break; }
+        }
+        if (!txt) for (const a of this.survivorActors.values()) {
+          if (Math.hypot(this.pos.x - a.x, this.pos.z - a.z) < 3.6) { txt = a.downed ? `[E] Bandage & Revive ${a.name}` : `[E] Reassign ${a.name} (${a.role.toUpperCase()})`; break; }
+        }
+        if (!txt && this.world.fabPadPos && Math.hypot(this.pos.x - this.world.fabPadPos.x, this.pos.z - this.world.fabPadPos.z) < 5.2) {
+          const bps = (this.war?.settlement?.unlockedBlueprints || ['truck', 'bike']).filter(b => b !== 'truck');
+          const v = bps[this.fabChoiceIdx % bps.length] || 'bike';
+          txt = `[E] Fabricate ${VEHICLE_SPECS[v]?.label} (${VEHICLE_SPECS[v]?.cost} MAT) · [T] Cycle`;
+        }
+        if (!txt && this.world.depotCratePos && Math.hypot(this.pos.x - this.world.depotCratePos.x, this.pos.z - this.world.depotCratePos.z) < 4.5) txt = '[E] Load Supply / Shell Crate onto Truck';
+        if (!txt && Math.hypot(this.pos.x - this.world.truck.position.x, this.pos.z - this.world.truck.position.z) < 5.2) txt = '[E] Drive Supply Truck (or Grab Crate from Rear Bed)';
+        if (!txt) {
+          const nv = this.vehicleMgr.findNearest(this.pos.x, this.pos.z, 5.2);
+          if (nv) txt = `[E] Enter ${VEHICLE_SPECS[nv.type]?.label}`;
+        }
+        if (!txt && Math.hypot(this.pos.x - this.world.artilleryPos.x, this.pos.z - this.world.artilleryPos.z) < 4.5) txt = '[E] Man Field Artillery';
+        if (!txt && this.world.beaconPos && Math.hypot(this.pos.x - this.world.beaconPos.x, this.pos.z - this.world.beaconPos.z) < 3.6) txt = '[E] Trigger Homefront Siege Wave';
+      }
+      promptEl.textContent = txt;
+      promptEl.classList.toggle('show', !!txt);
+    }
+
+    this._drawMinimap();
+
+    if (this.hintUntil && performance.now() > this.hintUntil) {
+      this.hintUntil = 0;
+      $('toast-banner')?.classList.remove('show');
+    }
+
+    if ($('war-meta') && this.war) {
+      const hrs = Math.floor((this.war.remainingMs || 0) / 3600000);
+      const mins = Math.floor(((this.war.remainingMs || 0) % 3600000) / 60000);
+      $('war-meta').textContent = `WAR #${this.war.warNumber} · ${hrs}h ${mins}m LEFT · ${this.war.kills} INFECTED SLAIN · ${this.war.playersOnline || 1} ONLINE`;
+    }
+  }
+
+  _drawMinimap() {
+    const cvs = $('minimap');
+    if (!cvs) return;
+    const ctx = cvs.getContext('2d');
+    const r = cvs.width / 2;
+    ctx.clearRect(0, 0, cvs.width, cvs.height);
+    ctx.save();
+    ctx.beginPath(); ctx.arc(r, r, r - 2, 0, Math.PI * 2); ctx.clip();
+    ctx.fillStyle = '#252d22';
+    ctx.fillRect(0, 0, cvs.width, cvs.height);
+
+    const scale = 0.72;
+    const toMap = (wx, wz) => [r + (wx - this.pos.x) * scale, r + (wz - this.pos.z) * scale];
+
+    for (const s of (this.war?.sectors || [])) {
+      const [mx, my] = toMap(s.x, s.z);
+      ctx.strokeStyle = s.owner === 'human' ? '#4db8ff' : s.owner === 'zombie' ? '#e64c44' : '#f0b840';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(mx, my, 12, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 10px system-ui'; ctx.textAlign = 'center';
+      ctx.fillText(s.id, mx, my + 3.5);
+    }
+
+    const [tx, ty] = toMap(this.world.truck.position.x, this.world.truck.position.z);
+    ctx.fillStyle = '#e5b84b'; ctx.fillRect(tx - 3, ty - 3, 6, 6);
+    for (const v of this.vehicleMgr.vehicles.values()) {
+      const [vx, vy] = toMap(v.x, v.z);
+      ctx.fillStyle = '#ffd23f'; ctx.fillRect(vx - 2.5, vy - 2.5, 5, 5);
+    }
+
+    ctx.fillStyle = '#4cb8ff';
+    for (const a of this.survivorActors.values()) {
+      const [ax, ay] = toMap(a.x, a.z);
+      ctx.beginPath(); ctx.arc(ax, ay, 3, 0, Math.PI * 2); ctx.fill();
+    }
+
+    ctx.fillStyle = '#ff4b42';
+    for (const z of this.zombies.values()) {
+      const [zx, zy] = toMap(z.x, z.z);
+      ctx.beginPath(); ctx.arc(zx, zy, z.spotted ? 4 : 2.5, 0, Math.PI * 2); ctx.fill();
+    }
+
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.beginPath();
+    ctx.moveTo(r, r);
+    const viewAng = -this.yaw - Math.PI / 2;
+    ctx.arc(r, r, 36, viewAng - 0.52, viewAng + 0.52);
+    ctx.closePath(); ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(r, r, 3.5, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  _loop() {
+    requestAnimationFrame(() => this._loop());
+    const dt = Math.min(0.05, this.clock.getDelta());
+    this.elapsed += dt;
+
+    this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+    this.artyCooldown = Math.max(0, this.artyCooldown - dt);
+    this.shake = Math.max(0, this.shake - dt * 2.4);
+
+    if (this.deployed) {
+      this.food = Math.max(0, this.food - dt * 0.08);
+      this.water = Math.max(0, this.water - dt * 0.11);
+      if (this.food > 40 && this.water > 40 && this.hp < 100) this.hp = Math.min(100, this.hp + dt * 0.6);
+    }
+
+    if (this.reloading) {
+      const cfg = CLASS_CONFIG[this.cls];
+      this.reloadTimer += dt;
+      const p = Math.min(1, this.reloadTimer / cfg.reloadTime);
+      if (p >= 0.42 && this.reloadStagePlayed < 1) { this.reloadStagePlayed = 1; this.audio.reloadStage('mag_in'); }
+      if (p >= 0.74 && this.reloadStagePlayed < 2) { this.reloadStagePlayed = 2; this.audio.reloadStage('bolt'); }
+      if (p >= 1) {
+        const need = cfg.magSize - this.ammo;
+        const take = Math.min(need, this.reserve);
+        this.ammo += take;
+        this.reserve -= take;
+        this.reloading = false;
+      }
+    }
+
+    if (this.deployed && this.mouseDown && !this.toolActive && !this.inTruck && !this.onArtillery && !this.carryingCrate) {
+      if (this.activeVehicleId) {
+        const av = this.vehicleMgr.vehicles.get(this.activeVehicleId);
+        if (av && VEHICLE_SPECS[av.type]?.weapon !== 'cannon') this.primaryFire();
+      } else if (CLASS_CONFIG[this.cls].auto) {
+        this.primaryFire();
+      }
+    }
+
+    const cfg = CLASS_CONFIG[this.cls];
+    const targetFov = (this.deployed && this.adsDown && !this.reloading && !this.toolActive && !this.inTruck && !this.activeVehicleId && !this.onArtillery)
+      ? cfg.adsFov : 74;
+    if (Math.abs(this.camera.fov - targetFov) > 0.1) {
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 12);
+      this.camera.updateProjectionMatrix();
+    }
+
+    const mv = this.deployed ? this._updateMovement(dt) : (() => {
+      const a = this.elapsed * 0.12;
+      this.camera.position.set(-72 + Math.cos(a) * 18, 13.5, -10 + Math.sin(a) * 16);
+      this.camera.lookAt(-18, 2.5, -4);
+      return { moving: false, sprinting: false };
+    })();
+
+    const showHolo = this.deployed && this.cls === 'engineer' && this.toolActive && !this.inTruck && !this.activeVehicleId && !this.onArtillery && !this.carryingCrate;
+    if (showHolo) {
+      const ft = FORT_ORDER[this.fortIdx];
+      const aim = this._getBuildSpot();
+      this.world.setHologram(true, ft, aim.x, aim.z, aim.rotY, (this.war?.stockpiles?.frontMaterials ?? 0) >= FORT_COSTS[ft]);
+    } else {
+      this.world.setHologram(false);
+    }
+
+    const scoped = this.deployed && this.cls === 'scout' && this.adsDown && !this.reloading && !this.inTruck && !this.activeVehicleId && !this.onArtillery;
+    if (!this.inTruck && !this.activeVehicleId && !this.onArtillery) {
+      this.rig.update(dt, {
+        moving: mv.moving,
+        sprinting: mv.sprinting,
+        crouching: this.crouching,
+        ads: this.adsDown,
+        reloading: this.reloading,
+        reloadProgress: this.reloading ? Math.min(1, this.reloadTimer / cfg.reloadTime) : 0,
+        bandaging: this.bandaging,
+        scoped,
+      });
+    }
+
+    this.world.update(dt, this.elapsed);
+    this._updateEntities(dt);
+    this._updateHUD();
+
+    const now = performance.now();
+    if (this.ws && this.ws.readyState === 1 && now - this.lastNetSent > 125) {
+      this.lastNetSent = now;
+      this.ws.send(JSON.stringify({
+        t: 'mv',
+        x: +this.pos.x.toFixed(1), y: +this.pos.y.toFixed(1), z: +this.pos.z.toFixed(1),
+        yaw: +this.yaw.toFixed(2), pitch: +this.pitch.toFixed(2),
+        cls: this.cls, carrying: this.carryingCrate,
+      }));
+      if (this.inTruck) {
+        this.ws.send(JSON.stringify({
+          t: 'truck_mv',
+          x: +this.world.truck.position.x.toFixed(1), z: +this.world.truck.position.z.toFixed(1),
+          rotY: +this.world.truck.rotation.y.toFixed(2), sp: +this.truckSpeed.toFixed(1),
+        }));
+      } else if (this.activeVehicleId) {
+        const av = this.vehicleMgr.vehicles.get(this.activeVehicleId);
+        if (av) {
+          this.ws.send(JSON.stringify({
+            t: 'veh_mv', id: av.id,
+            x: +av.x.toFixed(1), y: +av.y.toFixed(1), z: +av.z.toFixed(1), rotY: +av.rotY.toFixed(2),
+          }));
+        }
+      }
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  }
+}
+
+new HomefrontWarApp();

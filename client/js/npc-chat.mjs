@@ -10,7 +10,7 @@ import { npcAffectChatLabel } from './npc-affect.mjs';
 
 const Q = new URLSearchParams(location.search);
 let creditsPreview;
-const VOICE_ENABLED=Q.get('npcvoice')!=='0';
+const VOICE_ENABLED=Q.get('npcvoice')!=='0', STARTERS_ENABLED=Q.get('npcstarters')!=='0';
 const OFF = Q.get('npcchat') === '0', EVENTS_OFF = Q.get('npcevents') === '0';
 const TEXT_MAX = 280, HISTORY_MAX = 6;
 // Ordinary conversation is passive-only. Keep the prompt/picker and opener in
@@ -86,6 +86,9 @@ function nearestNpc(p, max = 2.2) {
 // Use the city’s bundled Barlow 600 face for all chat text, not system-only typography.
 const CSS = `#npcChat{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 10px + var(--npcc-kb,0px));z-index:70;width:min(420px,calc(100vw - 16px));max-height:min(52vh,360px);display:flex;flex-direction:column;background:rgba(12,10,16,.94);border:1px solid #ff9b4a88;border-radius:14px;box-shadow:0 8px 30px #000a;color:#fff;font:600 14px/1.35 "Barlow",system-ui,sans-serif;overflow-y:auto;overscroll-behavior:contain;touch-action:manipulation}
 #npcChat[hidden]{display:none}
+/* A visible chat owns its bounds immediately; do not let the floating
+   Settings gear slide across a newly opened native conversation control. */
+html:has(#npcChat:not([hidden])) #bcMenuGear{transition:none!important}
 #npcChat .npcc-head{display:flex;align-items:center;gap:8px;padding:8px 8px 6px 12px;border-bottom:1px solid #ffffff1a}
 #npcChat .npcc-who{flex:1;min-width:0}#npcChat .npcc-who b{display:block;font-weight:600;font-size:15px;color:#ffe2b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #npcChat .npcc-who small{display:block;font-size:12px;color:#d9d4cf;overflow-wrap:anywhere}
@@ -109,6 +112,12 @@ const CSS = `#npcChat{position:fixed;left:50%;transform:translateX(-50%);bottom:
 #npcChat .npcc-m.npc{align-self:flex-start;background:#ffffff12;border:1px solid #ffffff22}
 #npcChat .npcc-ev{display:inline-block;margin-left:6px;padding:0 6px;border-radius:6px;font:600 11px/16px "Barlow",system-ui,sans-serif;color:#1a0d00;background:#ffd24a;vertical-align:1px;white-space:nowrap}
 #npcChat .npcc-m.sys{align-self:center;font-size:12px;color:#d9d4cf;background:none;border:0;padding:2px}
+/* A quiet, one-row invitation inside the empty conversation, not another HUD. */
+#npcChat .npcc-starters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;flex:none}
+#npcChat .npcc-starters[hidden]{display:none}
+#npcChat .npcc-starters button{min-height:44px;min-width:0;border-radius:8px;padding:4px 8px;border:1px solid #ffbd7350;background:#ffbd7312;color:#ffe3bf;font:600 13px/1.2 "Barlow",system-ui,sans-serif;cursor:pointer;text-align:center;overflow-wrap:anywhere;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#npcChat .npcc-starters button:focus-visible{outline:2px solid #ffbd73;outline-offset:1px}
+#npcChat .npcc-starters button:disabled{cursor:default;opacity:.42}
 #npcChat .npcc-typing span{display:inline-block;width:6px;height:6px;margin:0 2px;border-radius:50%;background:#ffe2b8;opacity:.3;animation:npcc-dot 1s infinite}
 #npcChat .npcc-typing span:nth-child(2){animation-delay:.15s}#npcChat .npcc-typing span:nth-child(3){animation-delay:.3s}
 @keyframes npcc-dot{50%{opacity:1;transform:translateY(-2px)}}
@@ -140,12 +149,13 @@ const CSS = `#npcChat{position:fixed;left:50%;transform:translateX(-50%);bottom:
 #npcChat .npcc-credits button[hidden]{display:none}
 #npcChat .npcc-credits button:focus-visible{outline:2px solid var(--bc-ember-hot,#ffbd73);outline-offset:1px}
 #npcChat .npcc-credits [role=status]{min-height:1.3em;margin:7px 0}
-#npcChat .npcc-log{min-height:48px}}`;
+#npcChat .npcc-log{min-height:48px}
+#npcChat .npcc-log:has(.npcc-starters:not([hidden])){padding-block:4px;gap:4px}}`;
 
 function build() {
   if (sheet) return sheet;
   const st = document.createElement('style'); st.textContent = CSS; document.head.append(st);
-  sheet = document.createElement('div'); sheet.id = 'npcChat'; sheet.hidden = true; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', 'Chat with a citizen');
+  sheet = document.createElement('div'); sheet.id = 'npcChat'; sheet.hidden = true; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', 'Chat with a citizen'); sheet.setAttribute('data-gm-avoid','');
   sheet.innerHTML = '<div class="npcc-head"><div class="npcc-who"><b></b><small></small><span class="npcc-affect" role="status" hidden></span></div><button type="button" class="npcc-x" aria-label="Close chat">✕</button></div><div class="npcc-log" aria-live="polite"></div><form class="npcc-form" autocomplete="off"><input type="text" maxlength="280" enterkeyhint="send" placeholder="Say something…" aria-label="Message"><button type="submit">Send</button></form><div class="npcc-foot">AI-voiced citizens · don\'t share personal info</div>';
   confrontation=document.createElement('div');confrontation.className='npcc-confront';confrontation.hidden=true;
   const confrontationHint=document.createElement('div');confrontationHint.className='npcc-confront-hint';
@@ -187,11 +197,16 @@ function build() {
   sheet.querySelector('.npcc-x').addEventListener('click', () => closeNpcChat());
   form.addEventListener('submit', e => { e.preventDefault(); send(input.value); });
   input.addEventListener('focus', releaseKeys);
+  input.addEventListener('input', updateStarterState);
   addEventListener('keydown', e => { if (state.open && e.key === 'Escape') closeNpcChat(); });
   const vv = window.visualViewport;
-  if (vv) { const fit = () => { const kb = Math.max(0, innerHeight - vv.height - vv.offsetTop); sheet.style.setProperty('--npcc-kb', kb > 40 ? kb + 'px' : '0px'); }; vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); }
+  if (vv) { const fit = () => { const kb = Math.max(0, innerHeight - vv.height - vv.offsetTop), value=kb>40?kb+'px':'0px'; if(sheet.style.getPropertyValue('--npcc-kb')!==value){sheet.style.setProperty('--npcc-kb',value);if(state.open)repositionChatGear();} }; vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); }
   return sheet;
 }
+// Use the existing HUD placement controller rather than changing the
+// Settings action or the stacking of unrelated game panels. Run before the
+// next paint, on dialog/layout changes, and again after the sheet closes.
+function repositionChatGear(){window.__bcMenu?.repositionGear?.();}
 function releaseKeys() {   // stop any held movement key so the player doesn't keep walking while typing
   for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space', 'KeyC', 'ControlLeft']) dispatchEvent(new KeyboardEvent('keyup', { code }));
 }
@@ -200,6 +215,58 @@ function line(cls, text, ev = null) {
   d.className = 'npcc-m ' + cls; d.textContent = text;
   if (ev) { const t = document.createElement('span'); t.className = 'npcc-ev'; t.textContent = '⚡ Event'; t.title = ev; d.append(t); d.dataset.ev = ev; }
   log.append(d); log.scrollTop = log.scrollHeight; return d;
+}
+// Use only the selected citizen's authored profile/activity and existing
+// accepted affect display. These are editable conversation drafts, never
+// assertions about the NPC, world events, or automatic API/audio requests.
+function starterChoices(npc) {
+  const a=npc?.agent,profile=a?.mind?.profile,activity=String(a?.lifeTarget?.activity||a?.entry?.activity||'');
+  const mood=npcAffectChatLabel(a);
+  const first=['Mood: Frightened','Mood: Uneasy'].includes(mood)?['Check in','Are you doing all right?']:
+    mood==='Mood: Angry'?['Ask about space','Would you like some space?']:
+    activity.startsWith('On shift:')?['Ask about their day','How is your shift going?']:
+    activity==='Getting breakfast'?['Say good morning','How is your morning going?']:
+    activity==='Home for the evening'?['Ask about their day','How was your day?']:
+    ['Say hello','How is your day going?'];
+  const second=['Mood: Frightened','Mood: Uneasy','Mood: Angry'].includes(mood)?['Ask what happened','What happened?']:
+    profile?.hobby&&activity===profile.hobby?['Ask about interests','What do you like to do in your free time?']:
+    profile?.job?['Ask about work','What is your work like?']:
+    profile?.hobby?['Ask about interests','What do you like to do in your free time?']:
+    ['Ask about the city','What is happening around the city today?'];
+  return [first,second];
+}
+function updateStarterState(){
+  const row=sheet?.querySelector('.npcc-starters');if(!row)return;
+  row.hidden=!state.open||sharedPaused||!conversationAvailable();
+  const disabled=row.hidden||busy||!!sheet.querySelector('input').value.trim();
+  for(const btn of row.children)btn.disabled=disabled;
+}
+function renderStarters(){
+  if(!STARTERS_ENABLED||!state.open||!current)return;
+  const log=sheet.querySelector('.npcc-log');
+  let row=log.querySelector('.npcc-starters');
+  if((histories.get(current.id)||[]).length){row?.remove();return;}
+  const choices=starterChoices(current),key=JSON.stringify(choices);
+  if(!row){row=document.createElement('div');row.className='npcc-starters';row.setAttribute('role','group');row.setAttribute('aria-label','Conversation starters');log.append(row);}
+  if(row.dataset.key!==key){
+    row.dataset.key=key;row.replaceChildren();
+    const opened=current;
+    for(const [label,text] of choices){
+      const b=document.createElement('button');b.type='button';b.textContent=label;
+      b.onclick=()=>{
+        // Revalidate the exact actor at native action time, including shared
+        // packets that arrived just before the render tick. Preserve any draft.
+        if(!state.open||current!==opened||!conversationAvailable()||busy||!currentSharedChatReady())return;
+        const input=sheet.querySelector('input');if(input.disabled||input.value.trim())return;
+        input.value=text;updateStarterState();
+        // The player chooses Send separately. On a phone, do not pop open
+        // the software keyboard just for preparing an editable greeting.
+        if(!matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
+      };
+      row.append(b);
+    }
+  }
+  updateStarterState();
 }
 function render() {
   const log = sheet.querySelector('.npcc-log'); log.textContent = '';
@@ -246,8 +313,10 @@ function renderSupport(){
 function renderAffect(){
   const el=sheet?.querySelector('.npcc-affect');if(!el)return;
   const label=state.open&&!sharedPaused?npcAffectChatLabel(current?.agent):'';
-  if(el.textContent!==label)el.textContent=label;
+  const changed=el.textContent!==label;
+  if(changed)el.textContent=label;
   if(el.hidden!==!label)el.hidden=!label;
+  if(changed){renderStarters();if(state.open)repositionChatGear();}
 }
 function resetConfrontation(text='') {
   warned=false;
@@ -279,7 +348,7 @@ export function openNpcChat(npc) {
   sharedPaused=false;sheet.dataset.sharedPaused='false';sharedPauseStatus.hidden=true;sharedPauseStatus.textContent='';
   input.disabled=false;sheet.querySelector('button[type=submit]').disabled=busy;
   input.value=interruptedDrafts.get(current.id)||'';interruptedDrafts.delete(current.id);
-  supportPending=null;supportResult=null;renderSupport();renderAffect();
+  supportPending=null;supportResult=null;renderSupport();renderAffect();renderStarters();repositionChatGear();
   // Desktop: focus straight away. Touch: let the player tap the field so the keyboard doesn't jump over the city.
   const opened = current;
   if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => {
@@ -301,7 +370,7 @@ export function closeNpcChat({preserveDraft=false}={}) {
   // reaches the city rather than disappearing into a hidden chat sheet.
   const focused = document.activeElement;
   if (sheet.contains(focused)) focused.blur();
-  sheet.hidden = true;
+  sheet.hidden = true;repositionChatGear();
 }
 // Only the exact resident with an existing shared room row can interrupt this
 // conversation. Keep the already-entered text, stop the local gaze overlay,
@@ -320,7 +389,7 @@ export function syncSharedNpcChat(agent,row) {
   sharedPauseStatus.hidden=!pause;
   resetConfrontation();
   confrontation.hidden=pause||!window.__cityWanted?.canProvoke(current);
-  if(pause&&sheet.contains(document.activeElement))document.activeElement.blur();renderSupport();renderAffect();
+  if(pause&&sheet.contains(document.activeElement))document.activeElement.blur();renderSupport();renderAffect();renderStarters();repositionChatGear();
 }
 // The room packet can arrive before the next citizen animation frame. Check
 // the same validated availability again at native submit/provoke time.
@@ -339,7 +408,7 @@ async function send(raw) {
   const h = histories.get(npc.id) || []; histories.set(npc.id, h);
   const history = h.slice(-HISTORY_MAX).map(m => ({ role: m.role, text: m.text }));
   h.push({ role: 'user', text }); if (h.length > 12) h.splice(0, h.length - 12);
-  if (h.length === 1) sheet.querySelector('.npcc-m.sys')?.remove();
+  if (h.length === 1) { sheet.querySelector('.npcc-m.sys')?.remove(); sheet.querySelector('.npcc-starters')?.remove(); }
   line('me', text); input.value = ''; busy = true; btn.disabled = true; state.sent++;
   const typing = line('npc npcc-typing', ''); typing.innerHTML = '<span></span><span></span><span></span>'; typing.setAttribute('aria-label', npc.name + ' is typing');
   let reply = null, ai = false, data = null;
@@ -352,7 +421,7 @@ async function send(raw) {
     if (r.ok && j && typeof j.reply === 'string') { reply = j.reply.slice(0, 500); ai = !!j.ai; data = j; }
     else if (j?.error === 'npc_chat_disabled') reply = `${npc.name} nods, but isn't up for talking right now.`;
   } catch { /* offline / timeout */ }
-  typing.remove(); busy = false; btn.disabled = sharedPaused;
+  typing.remove(); busy = false; btn.disabled = sharedPaused;updateStarterState();
   if (!reply) reply = `${npc.name} seems distracted. Try again in a moment.`;
   // conversation-driven events (client/js/station-events.mjs validates + logs them): the line gets a visible tag
   let ev = null;

@@ -5,6 +5,7 @@ on:
       - 'client/js/npc-chat.mjs'
       - 'client/js/npc-affect*.mjs'
       - 'scripts/npc-chat-affect-browser.mjs'
+      - 'scripts/npc-chat-input-native.mjs'
       - 'client/js/npc-voice-*.mjs'
       - 'client/assets/npc-voices/**'
       - 'docs/npc-voice-kokoro-*'
@@ -17,7 +18,7 @@ on:
 jobs:
   npc-chat-sheet:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -59,6 +60,38 @@ jobs:
           for i in {1..60};do if curl -fsS http://127.0.0.1:8495/health;then ok=1;break;fi;sleep .5;done
           test "$ok" = 1
           node scripts/npc-chat-affect-browser.mjs http://127.0.0.1:8495 "$DATA_DIR"
+      - name: Native held touch and keyboard handoff to NPC chat
+        env:
+          DRY_RUN: 'true'
+          BURN_JOB_IN_SERVER: 'false'
+          XRPL_NETWORK: testnet
+          XRPL_WSS: ws://127.0.0.1:1
+          ECO_NO_WS: '1'
+          NPC_CHAT_PROVIDER: 'off'
+          NPC_SHARED_MEMORY: '1'
+          CITY_INFAMOUS: '1'
+          CITY_INFAMOUS_STREETS: '1'
+          CITY_INFAMOUS_PULSE: '1'
+          CITY_SHARED_RESIDENT: '1'
+          BURN_UNIVERSE_PILOT: '1'
+          PORT: '8496'
+        run: |
+          set -euo pipefail
+          for view in phone landscape desktop; do
+            export DATA_DIR=$(mktemp -d)
+            export NPC_CHAT_INPUT_SHOTS="/tmp/npc-chat/input-$view"
+            mkdir -p "$NPC_CHAT_INPUT_SHOTS"
+            node scripts/city-preview-server.cjs >"/tmp/npc-chat/input-$view-server.log" 2>&1 &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+            ok=0
+            for i in {1..60};do if curl -fsS http://127.0.0.1:8496/health;then ok=1;break;fi;sleep .5;done
+            test "$ok" = 1
+            NPC_CHAT_INPUT_BASELINE=0 node scripts/npc-chat-input-native.mjs http://127.0.0.1:8496 "$view"
+            kill "$pid"
+            wait "$pid" || true
+            trap - EXIT
+          done
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4

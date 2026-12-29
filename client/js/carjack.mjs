@@ -74,6 +74,7 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
     const seen = new Set();
     for (const raw of list) { const r = K.decodeRow(raw); if (!r) continue; seen.add(r.id); upsert(r); }
     for (const [id, car] of cars) if (!seen.has(id)) { cars.delete(id); loaners()?.dropCar(car); }
+    cancelLostEmptyScenes();
   }
   // A traffic car near a jack spot on this client is the same car (or a stand-in for it): take it out of the sim.
   function removeLocalTraffic(x, z, yaw, r = 4) {
@@ -172,6 +173,7 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
     const existing = cars.get(m.id), car = existing || carObj(m.id, m.ty, m.col, m.x, m.z, m.yaw);
     if (!existing) { cars.set(m.id, car); loaners()?.addCar(car); }
     Object.assign(car, { driver: m.by, parked: false, tx: m.x, tz: m.z, tyaw: m.yaw }); if (!existing) Object.assign(car, { x: m.x, z: m.z, yaw: m.yaw });
+    cancelLostEmptyScenes();
     stats.jacks++;
     const empty = m.mode === 'empty';
     if (!empty) {
@@ -183,7 +185,7 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
     const occ = cleanOccupants(m.oc, st) || { driver: 0, pax: Array.from({ length: Math.max(0, Math.min(2, m.pa | 0)) }, (_, k) => (k + 1) % OCCUPANT_MODELS.length) };
     if (ANIM_ON && !empty) { ensureRigs(); rigsLoading?.then(() => rigs?.prepare(OCCUPANT_MODELS[occ.driver])); }
     const actor = ANIM_ON && !empty && rigs?.ready(OCCUPANT_MODELS[occ.driver]) ? rigs.acquire(OCCUPANT_MODELS[occ.driver]) : null;
-    scenes.push({ id: m.id, car, mine, mode: m.mode, occ, style: st, actor, ko: m.ko || null, t0: performance.now(), done: false, from: mine ? c.P.pos.clone() : null, pax: false, punched: false, koShown: false });
+    scenes.push({ id: m.id, car, mine, by: m.by, mode: m.mode, occ, style: st, actor, ko: m.ko || null, t0: performance.now(), done: false, from: mine ? c.P.pos.clone() : null, pax: false, punched: false, koShown: false });
     if (ANIM_ON) ensureRigs();
   }
   // nko 'down' for a jacked driver (id 'jd<n>'): the shared stand-in lies at the door; hide our animated driver body.
@@ -194,14 +196,41 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
   // ---------- frame
   const carInfo = car => ({ x: car.x, z: car.z, yaw: car.yaw, width: car.spec.width, len: car.spec.len, color: car.col });
   const toWorld = (car, lx, lz) => { const cy = Math.cos(car.yaw), sy = Math.sin(car.yaw); return { x: car.x + lx * cy + lz * sy, z: car.z - lx * sy + lz * cy }; };
+  // Empty re-entry owns only presentation. The authoritative car can vanish or
+  // be reassigned before the short local timeline ends; stop its door and
+  // movement immediately instead of completing a stale seat transition.
+  function cancelEmptyScene(s) {
+    if (s.done || s.mode !== 'empty') return;
+    s.done = true;
+    if (s.actor) { rigs.release(s.actor); s.actor = null; }
+    if (s.mine && s.from) {
+      const P = c.P.pos, from = s.from;
+      P.set(from.x, from.y, from.z); c.P.vel.set(0, 0, 0);
+      c.avatar.position.copy(P); c.avatar.visible = !c.P.fp; avShow = null;
+    }
+  }
+  function cancelLostEmptyScenes() {
+    for (const s of scenes) if (!s.done && s.mode === 'empty' && (cars.get(s.id) !== s.car || s.car.driver !== s.by)) cancelEmptyScene(s);
+  }
   function stepScene(s, now) {
     if (freezeAt != null) s.t0 = now - freezeAt * 1000 * SLOW;
     const t = (now - s.t0) / 1000 / SLOW, car = s.car, L = loaners();
     const anim = ANIM_ON && s.mode !== 'empty';
     const len = anim ? K.jackLength(s.mode) : .45;
     // passengers (the ones that sat there) bail out on the far side and run
-    if (ANIM_ON && !s.pax && t >= K.JACK_ANIM.passengerDelay) { s.pax = true; s.occ.pax.forEach((mi, k) => spawnRunner(K.passengerPoint(car, k), car.yaw - Math.PI / 2 + (k ? .5 : -.3), OCCUPANT_MODELS[mi])); }
-    if (anim) {
+    if (anim && !s.pax && t >= K.JACK_ANIM.passengerDelay) { s.pax = true; s.occ.pax.forEach((mi, k) => spawnRunner(K.passengerPoint(car, k), car.yaw - Math.PI / 2 + (k ? .5 : -.3), OCCUPANT_MODELS[mi])); }
+    if (ANIM_ON && s.mode === 'empty') {
+      // The original empty-car timeline already defines door and seat beats. Play them
+      // on the existing server grant, without inventing a driver or passengers.
+      const b = K.jackChoreo('empty', t);
+      if (!s.actor && rigs && !b.done) s.actor = rigs.acquireDoor();
+      if (s.actor) rigs.door(s.actor, carInfo(car), b.door);
+      if (s.mine && s.from && b.seat > 0) {
+        const from = s.from, P = c.P.pos;
+        P.set(from.x + (car.x - from.x) * b.seat, from.y * (1 - b.seat), from.z + (car.z - from.z) * b.seat);
+        c.P.vel.set(0, 0, 0); c.avatar.position.copy(P); c.avatar.rotation.y = car.yaw; avShow = b.seat < .4 && !c.P.fp;
+      }
+    } else if (anim) {
       const b = K.jackChoreo(s.mode, t), seat = OCCUPANT_SEATS[s.style] || OCCUPANT_SEATS[0], r = K.driverRoot(seat, car.spec.width, b, s.mode);
       s.root = r;
       if (s.actor) {
@@ -339,7 +368,7 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
     setButton(!!near);
   }
   function welcome(list) { rows(list); }
-  function close() { setButton(false); cancelPending(); for (const car of cars.values()) loaners()?.dropCar(car); cars.clear(); }
+  function close() { setButton(false); cancelPending(); for (const car of cars.values()) loaners()?.dropCar(car); cars.clear(); cancelLostEmptyScenes(); }
 
   const api = {
     on: CARJACK_ON, anim: ANIM_ON, frame, event, rows, welcome, close, koDown, cars,

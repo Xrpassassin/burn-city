@@ -41,6 +41,7 @@ const { makeNpcTakedown, npcTakedownEnabled } = require('./city-npc-takedown'); 
 const { useEco } = require('./city-blockers');
 useEco(() => { try { return Eco.data(); } catch { return null; } });
 const { makeCityVehicles } = require('./city-vehicle-claim');
+const { makeCarjack, carjackEnabled, roadTest: carjackRoad } = require('./city-carjack');
 const { makeResidents } = require('./city-residents');
 const { makeSharedTraffic, sharedTrafficPolicy, createBaseTrafficContinuity } = require('./city-shared-traffic');
 const BaseTraffic = createBaseTrafficContinuity();
@@ -92,15 +93,21 @@ function roomOf(key) {
     room = { key, clients: new Map(), dirty: false, channel: key === 'xrpl' ? CH : CH + ':' + key };
     if (infamousEnabled(key)) {
       room.wanted = makeWanted(room.clients, o => {
-        if (!o.active) room.vehicles?.release(o.id,Date.now());
+        if (!o.active) { room.vehicles?.release(o.id,Date.now()); room.carjack?.release(o.id,Date.now()); }
         const payload = JSON.stringify(o);
         for (const c of room.clients.values()) send(c.ws, payload);
-      }, () => { room.dirty = true; }, { skill:true, onEvent:(type,data)=>InfamousEvents.emit(type,{room:key,...data}), reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id), citywide:infamousStreetsEnabled(), canDrive:c=>!!room.vehicles?.driver(c.id), residentPreview:()=>!!room.residents||!!room.movingTraffic?.interaction, confrontResident:(id,pos,now)=>Civic.confront(room,id,pos,now), contactCourier:(id,pos,now)=>Civic.contact(room,id,pos,now), pulse:infamousPulseEnabled() });
+      }, () => { room.dirty = true; }, { skill:true, onEvent:(type,data)=>InfamousEvents.emit(type,{room:key,...data}), reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id), citywide:infamousStreetsEnabled(), canDrive:c=>!!room.vehicles?.driver(c.id)||!!room.carjack?.driver(c.id), residentPreview:()=>!!room.residents||!!room.movingTraffic?.interaction, confrontResident:(id,pos,now)=>Civic.confront(room,id,pos,now), contactCourier:(id,pos,now)=>Civic.contact(room,id,pos,now), pulse:infamousPulseEnabled() });
     }
     if (npcTakedownEnabled()) room.npcKo = makeNpcTakedown({ clients: room.clients, broadcast: o => { const payload = JSON.stringify(o); for (const c of room.clients.values()) send(c.ws, payload); },
-      reply: (c, o) => send(c.ws, o), wanted: () => room.wanted || null, driver: c => room.vehicles?.driver(c.id) || null, onEvent: (type, data) => InfamousEvents.emit(type, { room: key, ...data }) });
+      reply: (c, o) => send(c.ws, o), wanted: () => room.wanted || null, driver: c => room.vehicles?.driver(c.id) || room.carjack?.driver(c.id) || null, onEvent: (type, data) => InfamousEvents.emit(type, { room: key, ...data }) });
     if (key==='xrpl' && room.wanted?.citywide && process.env.CITY_INFAMOUS_CURB!=='0') {
       room.vehicles = makeCityVehicles({mark:()=>{ room.dirty=true; }, startWanted:(c,n,activeOnly)=>room.wanted.carStolen(c,n,activeOnly)});
+      // INFAMOUS carjacking of moving traffic (server/city-carjack.js). Kill switch CITY_CARJACK=0.
+      if (carjackEnabled()) room.carjack = makeCarjack({ clients: room.clients, wanted: () => room.wanted, mark: () => { room.dirty = true; },
+        broadcast: o => { const payload = JSON.stringify(o); for (const c of room.clients.values()) send(c.ws, payload); },
+        npcKo: () => room.npcKo || null, curbDriver: c => !!room.vehicles?.driver(c.id),
+        onRoad: p => { try { return carjackRoad(require('./city-blockers').ensure().full)(p); } catch { return true; } },
+        onEvent: (type, data) => InfamousEvents.emit(type, { room: key, ...data }) });
     }
     if(key==='xrpl' && room.wanted?.citywide && namedRelease.residents){
       if(npcEconomy)room.npcEconomy={
@@ -139,7 +146,7 @@ function attach(ws, url, pass, ip, routes) {
   c.nft = acct ? Nft.charFor(acct) : null; if (c.nft) bcast({ t: 'n', m: { [id]: c.nft } });
   { const all = {}; for (const o of clients.values()) if (o.nft) all[o.id] = o.nft; if (Object.keys(all).length) send(ws, { t: 'n', m: all }); }
   const civic=Civic.welcome(room,Date.now());
-  send(ws, { t: 'w', id, room: room.key, name, guest: c.guest, ...(room.npcKo ? { npcKo: room.npcKo.snapshot() } : {}), ...(room.wanted ? { wantedPreview: true, wantedCitywide: room.wanted.citywide, ...(room.wanted.citywide ? { fightLayout: room.wanted.layout() } : {}) } : {}), ...(room.vehicles ? { curbVehicles: true, cv:room.vehicles.snapshot(Date.now()) } : {}), ...(room.residents?{residents:room.residents.snapshot(),...(room.residents.social?{residentSocial:true}:{})}:{}), ...npcEconomyField(room), ...(room.movingTraffic?.packet()||{}), ...(civic?{civic}:{}), canChat: !!acct, jet: hasJet(acct), msgs: st.recent.all(room.channel).reverse().map(m => ({ id: m.id, acct: m.acct, name: m.name, b: m.body, ts: m.created })) });
+  send(ws, { t: 'w', id, room: room.key, name, guest: c.guest, ...(room.npcKo ? { npcKo: room.npcKo.snapshot() } : {}), ...(room.wanted ? { wantedPreview: true, wantedCitywide: room.wanted.citywide, ...(room.wanted.citywide ? { fightLayout: room.wanted.layout() } : {}) } : {}), ...(room.vehicles ? { curbVehicles: true, cv:room.vehicles.snapshot(Date.now()) } : {}), ...(room.carjack ? { carjack: true, cj: room.carjack.snapshot() } : {}), ...(room.residents?{residents:room.residents.snapshot(),...(room.residents.social?{residentSocial:true}:{})}:{}), ...npcEconomyField(room), ...(room.movingTraffic?.packet()||{}), ...(civic?{civic}:{}), canChat: !!acct, jet: hasJet(acct), msgs: st.recent.all(room.channel).reverse().map(m => ({ id: m.id, acct: m.acct, name: m.name, b: m.body, ts: m.created })) });
   ws.on('message', d => {
     const n = Date.now(); if (n - c.win > 1000) { c.win = n; c.msgs = 0; } if (++c.msgs > 6) return;
     let m; try { m = JSON.parse(d); } catch { return; } if (!m || typeof m !== 'object') return;
@@ -151,6 +158,7 @@ function attach(ws, url, pass, ip, routes) {
     }
     if (m.t === 'cv') {
       if (!room.vehicles || typeof m.id!=='string' || rate('curb:'+c.id, 6, 6000)) return;
+      if (m.op==='release' && room.carjack?.driver(id)?.id===m.id) { room.carjack.release(id,n); return; }
       if (m.op==='release' && room.vehicles.driver(id)?.bay.id===m.id) room.vehicles.release(id,n);
       if (m.op==='claim'||m.op==='claim-active') {
         const granted=room.vehicles.claim(c,m.id,n,room.wanted.position(c)||c,m.op==='claim-active');
@@ -160,9 +168,28 @@ function attach(ws, url, pass, ip, routes) {
       }
       return;
     }
+    if (m.t === 'cj') {
+      if (!room.carjack || m.op !== 'jack' || rate('cj:'+c.id, 4, 6000)) return;
+      const r = room.carjack.jack(c, m, n);
+      if (r?.ok && room.residents) room.wanted.invalidateResidentPose(c);
+      send(ws, { t: 'cj', op: r?.ok ? 'granted' : 'denied', id: r?.ok ? r.id : (typeof m.id === 'string' ? m.id : null), ...(r?.ok ? {} : { why: String(r) }), rq: Number.isSafeInteger(m.rq) ? m.rq : 0 });
+      return;
+    }
     if (m.t==='p' && Number.isInteger(m.layoutV) && m.layoutV >= 0 && m.layoutV <= 0xFFFFFFFF) c.layoutV = m.layoutV;
     let cvChecked=false;
-    if(m.t==='p' && room.vehicles?.driver(id)){
+    if(m.t==='p' && room.carjack?.driver(id)){
+      // Jacked car: same rule as a curb lease (no drive pose until the seat animation, bounded speed / turn per tick).
+      if(m.cv===undefined || m.sh || m.b || m.j || m.md!=='w')return;
+      const v=room.carjack.move(c,m.cv,n,pose=>room.wanted.roam(c,{...m,x:pose.x,y:0,z:pose.z,md:'w'},n)!==false);
+      if(!v){
+        const q=room.carjack.driver(id);
+        if(q&&n>=q.claimedAt+1300)send(ws,{t:'cv',op:'correct',id:q.id,pose:[q.x,q.z,q.yaw]});
+        return;
+      }
+      m.x=v.x;m.y=0;m.z=v.z;
+      cvChecked=true;
+    }
+    else     if(m.t==='p' && room.vehicles?.driver(id)){
       // The door/step-out animation moves the local avatar only. Until the first
       // accepted drive pose, Stand down must use the original curb position.
       if(m.cv===undefined || m.sh || m.b || m.j || m.md!=='w')return;
@@ -224,7 +251,7 @@ function attach(ws, url, pass, ip, routes) {
       bcast({ t: 'c', id: mid, pid: id, acct: c.acct, name: p.name, b: text, ts: n });
     }
   });
-  ws.on('close', () => { Fleet.release(c); const now=Date.now(); room.vehicles?.release(id,now,true); room.wanted?.disconnect(id); Nearby?.remove(c); clients.delete(id); if (!clients.size && rooms.get(room.key)===room) { BaseTraffic.detach(room,now); rooms.delete(room.key); } else mark(); });
+  ws.on('close', () => { Fleet.release(c); const now=Date.now(); room.vehicles?.release(id,now,true); room.carjack?.release(id,now); room.wanted?.disconnect(id); Nearby?.remove(c); clients.delete(id); if (!clients.size && rooms.get(room.key)===room) { BaseTraffic.detach(room,now); rooms.delete(room.key); } else mark(); });
 }
 setInterval(() => {
   for (const room of rooms.values()) {
@@ -237,6 +264,10 @@ setInterval(() => {
     if(room.vehicles){
       room.vehicles.tick(now);
       for(const c of clients.values())if(room.vehicles.driver(c.id)&&!room.wanted.position(c))room.vehicles.release(c.id,now);
+    }
+    if(room.carjack){
+      room.carjack.tick(now);
+      for(const c of clients.values())if(room.carjack.driver(c.id)&&!room.wanted.position(c))room.carjack.release(c.id,now);
     }
     const civic=Civic.packet(room,now);
     if(civic){const payload=JSON.stringify(civic);for(const c of clients.values())send(c.ws,payload);}
@@ -254,7 +285,7 @@ setInterval(() => {
     for (const c of clients.values()) if (c.rc && c.seen && RaccoonCompanion.showsCompanion(c.acct)) { rc[c.id] = 1; const k = Math.min(c.rn || 1, RaccoonCompanion.companionCount ? RaccoonCompanion.companionCount(c.acct) : 1); if (k > 1) rn[c.id] = k; }   /* rn: extra raccoons (one per RACC NFT, max 5); old clients ignore it and show one */
     for (const c of clients.values()) if (c.cc && c.seen) { const flock = ChickenCompanion.showsFlock(c.acct); if (flock) cc[c.id] = flock; }
     for (const c of clients.values()) if (c.emUntil > Date.now()) emotes[c.id] = MOONWALK.id;
-    const snap = JSON.stringify({ t: 's', n: clients.size, room: room.key, p, emotes, ...(Object.keys(rc).length ? { rc } : {}), ...(Object.keys(rn).length ? { rn } : {}), ...(Object.keys(cc).length ? { cc } : {}), ...(room.wanted ? { wanted:room.wanted.roster(now), ...(room.wanted.chases?.() ? { wch:room.wanted.chases() } : {}) } : {}), ...(room.vehicles ? { cv:room.vehicles.snapshot(now) } : {}), ...(room.residents?{residents:room.residents.snapshot(),...(room.residents.social?{residentSocial:true}:{})}: {}), ...(room.movingTraffic?.packet()||{}) });
+    const snap = JSON.stringify({ t: 's', n: clients.size, room: room.key, p, emotes, ...(Object.keys(rc).length ? { rc } : {}), ...(Object.keys(rn).length ? { rn } : {}), ...(Object.keys(cc).length ? { cc } : {}), ...(room.wanted ? { wanted:room.wanted.roster(now), ...(room.wanted.chases?.() ? { wch:room.wanted.chases() } : {}) } : {}), ...(room.vehicles ? { cv:room.vehicles.snapshot(now) } : {}), ...(room.carjack ? { cj:room.carjack.snapshot() } : {}), ...(room.residents?{residents:room.residents.snapshot(),...(room.residents.social?{residentSocial:true}:{})}: {}), ...(room.movingTraffic?.packet()||{}) });
     for (const c of clients.values()) send(c.ws, snap);
   }
 }, 333).unref();

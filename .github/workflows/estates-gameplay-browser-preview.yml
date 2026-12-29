@@ -6,6 +6,9 @@ on:
       - 'client/js/estates-house-design.mjs'
       - 'client/js/estates-helicopter*'
       - 'client/js/estates-island-live.mjs'
+      - 'client/js/estates-island-renderer.mjs'
+      - 'client/js/estates-overlook-terrace.test.mjs'
+      - 'scripts/estates-overlook-browser.mjs'
       - 'client/js/estates-secret-*'
       - 'client/js/app.js'
       - 'scripts/estates-gameplay-browser-preview.mjs'
@@ -76,3 +79,65 @@ jobs:
           if-no-files-found: ignore
       - if: failure()
         run: if [ -f /tmp/estates-gameplay-browser.log ]; then tail -n 200 /tmp/estates-gameplay-browser.log; fi
+
+  # Independent bounded public art proof. Never relax the old navigation or
+  # shared ownership checks, and do not test the unreleased Aqua route.
+  overlook-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 2}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Detect public overlook art changes
+        id: art
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" != pull_request ]] || git diff --name-only HEAD^1 HEAD | grep -Eq '^(client/js/estates-island-(renderer|navigation|scene|live)|client/js/estates-overlook-terrace|scripts/estates-overlook-browser|.github/workflows/estates-gameplay-browser-preview.yml)'; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.art.outputs.needed == 'true'
+        run: npm ci --omit=dev
+      - if: steps.art.outputs.needed == 'true'
+        run: node --test client/js/estates-overlook-terrace.test.mjs client/js/estates-island-{renderer,scene,navigation}.test.mjs
+      - if: steps.art.outputs.needed == 'true'
+        run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+      - if: steps.art.outputs.needed == 'true'
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Native desktop and portrait overlook/rollback
+        if: steps.art.outputs.needed == 'true'
+        env:
+          PORT: '8561'
+          DRY_RUN: 'true'
+          BURN_JOB_IN_SERVER: 'false'
+          XRPL_WSS: ws://127.0.0.1:1
+          ECO_NO_WS: '1'
+          MARKET_HOLOGRAM: '0'
+          BURN_UNIVERSE_PILOT: '1'
+        run: |
+          mkdir -p "$RUNNER_TEMP/estates-overlook"
+          export TMPDIR="$RUNNER_TEMP/estates-overlook" TMP="$RUNNER_TEMP/estates-overlook" TEMP="$RUNNER_TEMP/estates-overlook"
+          for device in desktop phone; do
+            export DATA_DIR=$(mktemp -d "$TMPDIR/data.XXXXXX")
+            guard=./scripts/city-officer-mart-visit-local-only.cjs
+            node --require "$guard" scripts/city-preview-server.cjs >"$TMPDIR/$device-server.log" 2>&1 &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true' EXIT
+            curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8561/health >/dev/null
+            OVERLOOK_DEVICE="$device" OVERLOOK_SHOTS="$TMPDIR/$device" node --require "$guard" scripts/estates-overlook-browser.mjs http://127.0.0.1:8561
+            kill "$pid"; wait "$pid" || true
+            trap - EXIT
+          done
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.art.outputs.needed == 'true'
+        with:
+          name: estates-public-overlook-native
+          path: |
+            ${{ runner.temp }}/estates-overlook/desktop/*.png
+            ${{ runner.temp }}/estates-overlook/phone/*.png
+            ${{ runner.temp }}/estates-overlook/desktop/*-signature.json
+            ${{ runner.temp }}/estates-overlook/phone/*-signature.json
+          if-no-files-found: ignore

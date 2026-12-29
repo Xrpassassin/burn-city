@@ -1,0 +1,42 @@
+name: Existing XRPL transit shelter art
+on:
+  pull_request:
+    paths:
+      - 'client/js/street-shelter-art*.mjs'
+      - 'client/js/streetprops.js'
+      - 'client/js/street-prop-art.mjs'
+      - 'scripts/city-street-shelter-browser.mjs'
+      - '.github/workflows/street-shelter-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  street-shelter-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test client/js/street-shelter-art.test.mjs client/js/street-portico-art.test.mjs client/js/street-prop-art.test.mjs client/js/street-planter-art.test.mjs
+      - run: npm ci --ignore-scripts
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Actual ordinary shelter desktop and portrait rollback / candidate
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8567 --bind 127.0.0.1 --directory client >"$RUNNER_TEMP/shelter-server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8567/ >/dev/null
+          for device in desktop phone; do
+            tmp=$(mktemp -d "$RUNNER_TEMP/shelter-$device.XXXXXX")
+            TMPDIR="$tmp" TMP="$tmp" TEMP="$tmp" SHELTER_DEVICE="$device" SHELTER_SHOTS="shelter-native/$device" node scripts/city-street-shelter-browser.mjs http://127.0.0.1:8567
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shelter-native
+          path: shelter-native/
+          if-no-files-found: ignore

@@ -109,12 +109,24 @@ export const SALTWIND_DUNES=Object.freeze({
   dunes:true,guide:Object.freeze({x:3,z:104}),baseY:-1.8,greenSlope:Object.freeze({x:.007,z:-.009})
 });
 export const EIGHT_HOLES=Object.freeze([...SEVEN_HOLES,SALTWIND_DUNES]);
+// Ninth original Earth hole: a wooded river meander cuts the inside line.
+// The broad landward fairway follows the outside shoulder; a precisely
+// carried approach can find the dry inside strip beyond the real water.
+export const BLACK_ALDER_REACH=Object.freeze({
+  ...authoredHole({id:'ember-links-blackalder',name:'Black Alder Reach',hole:9,par:4,
+    tee:{x:-18,z:0},pin:{x:16,z:255},bounds:{minX:-64,maxX:64,minZ:-12,maxZ:280},
+    bunkers:[{x:36,z:118,rx:6,rz:9},{x:31,z:191,rx:7,rz:8},{x:0,z:249,rx:7,rz:8},{x:29,z:270,rx:7,rz:4}],
+    green:{rx:13,rz:12},apron:{rx:17,rz:16},fairwayWidth:14,bend:22,relief:1.15,seed:80989}),
+  river:true,alder:true,guide:Object.freeze({x:-38,z:39}),waterLevel:-1.4,baseY:-1.9,greenSlope:Object.freeze({x:-.006,z:-.007})
+});
+export const NINE_HOLES=Object.freeze([...EIGHT_HOLES,BLACK_ALDER_REACH]);
+const alderShore=z=>-54+65*Math.exp(-sq((z-100)/43))+8*Math.exp(-sq((z-173)/60))+43*Math.exp(-sq((z-250)/35));
 const riverShore=z=>43-47*Math.exp(-sq((z-76)/26))-8*Math.exp(-sq((z-185)/56));
 // Isolated samplers: no mutable active-course global, so independent rounds
 // can be simulated concurrently. Hole 1 keeps its exact original functions.
 export function modelFor(course=COURSE){
   if(course===COURSE)return {course,surfaceAt,heightAt,slopeAt,inside};
-  if(!EIGHT_HOLES.includes(course))throw new TypeError('Unknown authored golf hole');
+  if(!NINE_HOLES.includes(course))throw new TypeError('Unknown authored golf hole');
   const {tee,pin,bounds,bunkers}=course, g={...pin,...course.green},a={...pin,...course.apron};
   const teeShape={...tee,rx:5,rz:7},teeSlope={...tee,rx:8,rz:12};
   const progress=z=>clamp((z-tee.z)/(pin.z-tee.z),0,1);
@@ -127,6 +139,11 @@ export function modelFor(course=COURSE){
       const left=Math.abs(x-(c-25*fork))<w,right=Math.abs(x-(c+26*fork))<w*(1-.40*fork);
       return left&&right?'shared':left?'left':right?'right':null;
     }
+    if(course.alder){
+      const fork=Math.sin(Math.PI*clamp((progress(z)-.08)/.75,0,1));
+      const left=Math.abs(x-(c-22*fork))<w*(1-.42*fork),right=Math.abs(x-c)<w;
+      return left&&right?'shared':left?'left':right?'right':null;
+    }
     if(!course.split)return Math.abs(x-c)<w?'shared':null;
     // Smoothly reconnect both routes near the tee and green; the narrow
     // right side is shorter, but must cross/avoid real mapped sand.
@@ -134,7 +151,7 @@ export function modelFor(course=COURSE){
     const left=Math.abs(x-(c-19*fork))<w,right=Math.abs(x-(c+15*fork))<w*(1-.42*fork);
     return left&&right?'shared':left?'left':right?'right':null;
   }
-  const shoreDistance=(x,z)=>course.valley?(Math.sqrt(ell(x,z,course.loch))-1)*Math.min(course.loch.rx,course.loch.rz):riverShore(z)-x;
+  const shoreDistance=(x,z)=>course.alder?x-alderShore(z):course.valley?(Math.sqrt(ell(x,z,course.loch))-1)*Math.min(course.loch.rx,course.loch.rz):riverShore(z)-x;
   function lie(x,z){
     if(course.river&&shoreDistance(x,z)<=0)return 'water';
     if(ell(x,z,teeShape)<=1)return 'tee';
@@ -156,6 +173,15 @@ export function modelFor(course=COURSE){
       y+=(3.7*Math.exp(-sq((z-246)/63))*(.68+.32*Math.cos((x+12)*.028))
         +2.6*Math.exp(-sq((x+64)/23)-sq((z-216)/119)))*greenWeight*teeWeight;
     }
+    if(course.alder){
+      // Smooth landward wooded shoulders, gently raised approach and a
+      // shallow front swale. The green keeps its own readable slope.
+      const d=x-center(z);
+      y+=(2.4*Math.exp(-sq((d-34)/16)-sq((z-122)/83))+
+        1.5*Math.exp(-sq((x+40)/19)-sq((z-213)/56)))*greenWeight*teeWeight;
+      y-=.30*Math.exp(-sq((x-15)/14)-sq((z-229)/8))*greenWeight;
+      y+=.075*Math.exp(-sq((z-250)/4)-sq((x-11)/10))*(1-greenWeight);
+    }
     if(course.dunes){
       // Rounded wind-shaped outer ridges, not invisible vertical obstacles.
       // The lee-side fairway is sheltered by modest smooth terrain flanks.
@@ -171,7 +197,7 @@ export function modelFor(course=COURSE){
       const bank=shoreDistance(x,z);
       // A smooth dry bank descends to a horizontal water surface. No
       // artificial gradient/roll force is applied inside the river.
-      y=course.waterLevel+(y-course.waterLevel)*smooth(bank/4.5);
+      y=course.waterLevel+(y-course.waterLevel)*smooth(bank/(course.alder?9.7:4.5));
     }
     return y;
   }

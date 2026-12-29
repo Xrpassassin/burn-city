@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import {createFlightTrace} from './flight-trace.mjs';
 import {COURSE,CYPRESS_HOLLOW,modelFor,BALL_RADIUS} from './course.mjs';
-import {courseGroundArt,artTreeProfile,crownRadius,cypressTreeProfile,cypressCrownVertex,valleyTerrainAxes,duneTussocks} from './course-art.mjs';
+import {courseGroundArt,artTreeProfile,crownRadius,cypressTreeProfile,cypressCrownVertex,valleyTerrainAxes,duneTussocks,alderTerrainAxes} from './course-art.mjs';
 const V=(x,y,z)=>new THREE.Vector3(x,y,z);
 const mat=(color,roughness=.85)=>new THREE.MeshStandardMaterial({color,roughness});
 const colors={tee:0x739452,fairway:0x528c47,green:0x77a95d,rough:0x536747,sand:0xc8b38a,water:0x356f81};
@@ -17,8 +17,8 @@ function terrain(art,model,rand){
     const color=new THREE.Color(colors[lie]).multiplyScalar(light);
     for(const p of [a,b,c]){pts.push(p[0],heightAt(...p),p[1]);color.toArray(cols,cols.length);if(art)uvs.push((p[0]-minX)/(maxX-minX),(p[1]-minZ)/(maxZ-minZ))}
   };
-  if(course.valley){
-    const {x:xs,z:zs}=valleyTerrainAxes(course);
+  if(course.valley||course.alder){
+    const {x:xs,z:zs}=course.alder?alderTerrainAxes(course):valleyTerrainAxes(course);
     for(let i=0;i<xs.length-1;i++)for(let j=0;j<zs.length-1;j++){
       const x=xs[i],X=xs[i+1],z=zs[j],Z=zs[j+1];
       tri([x,z],[x,Z],[X,z]);tri([X,z],[x,Z],[X,Z]);
@@ -58,7 +58,7 @@ function trees(scene,art,model,rand,cypress=false){
   const {course,heightAt,surfaceAt}=model;
   const trunks=[],canopies=[];
   const bounds=course.bounds,legacy=course===COURSE;
-  for(let i=0;i<(course.dunes?22:course.valley?106:84);i++){let sign=i%2===0?1:-1,x=sign*(27+rand()*15),z=-7+rand()*160,h=3.3+rand()*5;
+  for(let i=0;i<(course.dunes?22:course.valley?106:course.alder?92:84);i++){let sign=i%2===0?1:-1,x=sign*(27+rand()*15),z=-7+rand()*160,h=3.3+rand()*5;
     if(!legacy){x=sign>0?bounds.maxX-3-(x-27):bounds.minX+3-(x+27);z=bounds.minZ+5+(z+7)/160*(bounds.maxZ-bounds.minZ-10);}
     if(i>72){x=-34+rand()*68;z=151+rand()*5;if(!legacy){x=(bounds.minX+bounds.maxX)/2+x/68*(bounds.maxX-bounds.minX-10);z=bounds.maxZ-7+z-151;}}
     if(course.valley&&i>=84){
@@ -67,7 +67,9 @@ function trees(scene,art,model,rand,cypress=false){
       z=175+(i-84)*6.8;
     }
     if(course.drop&&i>=64&&i<73){x=(i%2===0?-1:1)*(28+rand()*5);z=113+(i-64)*4.2;}
+    if(course.alder&&i===0){x=course.guide.x;z=course.guide.z;h=9.5;}
     if(surfaceAt(x,z)!=='rough')continue;
+    if(course.alder&&![-2.4,0,2.4].every(dx=>[-2.4,0,2.4].every(dz=>surfaceAt(x+dx,z+dz)==='rough')))continue;
     if(course.dunes)h=1.5+rand()*2.7;
     const y=heightAt(x,z),s=.85+rand()*.6;
     trunks.push({x,y:y+h*.35,z,s,h});
@@ -117,7 +119,7 @@ export function makeScene({art=false,course=COURSE,cypressGrove=true}={}){
   const scene=new THREE.Scene();scene.background=new THREE.Color(0xabc5cc);scene.fog=new THREE.Fog(0xabc5cc,120,410);
   scene.add(new THREE.HemisphereLight(0xe4f0ff,0xa99c7d,2.35));const sun=new THREE.DirectionalLight(0xffe1b6,2.4);sun.position.set(-40,55,-26);scene.add(sun);
   const base=new THREE.Mesh(new THREE.PlaneGeometry(640,650),mat(course.dunes?0x8b8054:0x516b4b));base.rotation.x=-Math.PI/2;base.position.set(0,course.baseY??-.9,course===COURSE?70:(course.bounds.minZ+course.bounds.maxZ)/2);scene.add(base);
-  const ground=terrain(art,model,rand);scene.add(ground);const foliage=trees(scene,art,model,rand,art&&course===CYPRESS_HOLLOW&&cypressGrove);
+  const ground=terrain(art,model,rand);scene.add(ground);const foliage=trees(scene,art,model,rand,art&&(course.alder||course===CYPRESS_HOLLOW&&cypressGrove));
   if(course.dunes){
     duneGrass(scene,course);
     // Links-course aiming stake on the rough saddle, not a second flag/cup.
@@ -127,7 +129,7 @@ export function makeScene({art=false,course=COURSE,cypressGrove=true}={}){
     for(let i=0;i<6;i++){o.position.set(g.x,gy+.135+i*.27,g.z);o.updateMatrix();stake.setMatrixAt(i,o.matrix);stake.setColorAt(i,new THREE.Color(i%2?0x25251e:0xf5e5b0));}
     stake.name='golf-dune-aiming-stake';stake.instanceMatrix.needsUpdate=true;scene.add(stake);
   }
-  const hills=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,1),mat(course.dunes?0x998d72:course.valley?0x697f86:0x687c77),17),d=new THREE.Object3D();
+  const hills=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,1),mat(course.dunes?0x998d72:course.valley?0x697f86:course.alder?0x546e66:0x687c77),17),d=new THREE.Object3D();
   for(let i=0;i<17;i++){const angle=(i/17)*Math.PI*2;d.position.set(Math.cos(angle)*190,-12,(course===COURSE?70:(course.bounds.minZ+course.bounds.maxZ)/2)+Math.sin(angle)*(course.valley?310:190));d.scale.set(42+rand()*42,23+rand()*27,38+rand()*22);d.rotation.y=rand()*Math.PI;d.updateMatrix();hills.setMatrixAt(i,d.matrix)}scene.add(hills);
   const pin=course.pin,py=heightAt(pin.x,pin.z);
   const cup=addMesh(scene,new THREE.CircleGeometry(.105,32),new THREE.MeshBasicMaterial({color:0x131c18}),[pin.x,py+.013,pin.z]);cup.rotation.x=-Math.PI/2;

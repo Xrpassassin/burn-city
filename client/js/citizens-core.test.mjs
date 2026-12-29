@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { validateCitizen, activeEntry, resolvePlace, pickNear, minutesOf, placeOk, budgetFor, sharedResidentRequired, sharedResidentRow, sharedResidentChatAvailable, sharedResidentReceipt, citizenRenderYaw, sharedResidentInteractable } from './citizens-core.mjs';
+import { validateCitizen, activeEntry, resolvePlace, pickNear, minutesOf, placeOk, budgetFor, sharedResidentRequired, sharedResidentRow, sharedResidentChatAvailable, citizenChatActivity, sharedResidentReceipt, citizenRenderYaw, sharedResidentInteractable } from './citizens-core.mjs';
 const root = new URL('../', import.meta.url);
 const models = JSON.parse(readFileSync(new URL('assets/citizens/models.json', root)));
 const ids = models.models.map(m => m.id);
@@ -154,4 +154,22 @@ console.log('citizens-core ok:', ids.length, 'models,', idx.citizens.length, 'li
   assert.equal(sharedResidentRow([[...row.slice(0,9),'return']],id)?.[9],'return');
   const hold=[...row.slice(0,5),0,...row.slice(6,9),'check'];assert.equal(sharedResidentRow([hold],id),hold);
   for(const bad of [row.slice(0,9),[...row.slice(0,9),'unknown'],[...row.slice(0,8),0,'approach'],[...row.slice(0,9),'check'],['dex',...row.slice(1)]])assert.equal(sharedResidentRow([bad],bad[0]),null,'invalid municipal visit state');
+}
+
+
+// Dialogue and real-world tag share the exact accepted actor activity;
+// local profiles never substitute a schedule for a stale shared receipt.
+{
+  const row=['dex',4,0,55,0,1,9,'normal','aion-routine',1,'role-preference'];
+  const actor={authorityBound:true,hidden:false,sharedResidentRevision:9,sharedLifeActivity:'Mapping the plaza',lifeTarget:{activity:'Getting breakfast'},entry:{activity:'Home for the evening'}};
+  assert.equal(citizenChatActivity('dex',actor,[row],true),'Mapping the plaza');
+  assert.equal(citizenChatActivity('dex',actor,[[...row.slice(0,6),10,...row.slice(7)]],true),'','new receipt not yet rendered');
+  assert.equal(citizenChatActivity('dex',actor,null,true),'','missing required row');
+  assert.equal(citizenChatActivity('dex',{...actor,authorityBound:false},[row],true),'');
+  assert.equal(citizenChatActivity('dex',{...actor,hidden:true},[row],true),'');
+  assert.equal(citizenChatActivity('dex',actor,[[...row.slice(0,7),'startled']],true),'','paused shared actor');
+  assert.equal(citizenChatActivity('calloway',actor,[row],true),'','row identity mismatch');
+  assert.equal(citizenChatActivity('dex',actor,null,false),'Getting breakfast','confirmed local fallback');
+  assert.equal(citizenChatActivity('maya',{entry:{activity:'Home for the evening'}},[row],true),'Home for the evening');
+  assert.equal(citizenChatActivity('maya',null,null,false),'');
 }

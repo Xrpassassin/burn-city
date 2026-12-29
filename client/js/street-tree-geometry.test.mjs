@@ -9,6 +9,7 @@ const hooks=registerHooks({
   }
 });
 const {buildCityTreeGeometry}=await import('./street-tree-geometry.mjs');
+const THREE=await import('three');
 const counts=new Map();
 for(const kind of ['oak','willow'])for(const low of [true,false]){
   const g=buildCityTreeGeometry({kind,low});
@@ -25,6 +26,18 @@ for(const kind of ['oak','willow'])for(const low of [true,false]){
   // Branching shade trees stay lean: well under PR #767's 3,900 desktop / 1,500 mobile triangles.
   if(low)assert(triangleCount>=150&&triangleCount<=350,'mobile tree triangle budget: '+triangleCount);
   else assert(triangleCount>=300&&triangleCount<=750,'desktop tree triangle budget: '+triangleCount);
+  const site=buildCityTreeGeometry({kind,low,site:true});site.computeBoundingBox();
+  for(const k of ['x','y','z']){
+    assert.ok(site.boundingBox.min[k]>=g.boundingBox.min[k]-1e-6&&site.boundingBox.max[k]<=g.boundingBox.max[k]+1e-6,'site canopy stays within prior visual envelope');
+  }
+  assert.ok(site.attributes.position.array.every(Number.isFinite)&&site.attributes.normal.array.every(Number.isFinite));
+  const ts=site.attributes.position.count/3;
+  assert.equal(ts,low?340:694,'planted canopy complexity exact');
+  assert.ok(ts<=(low?350:750),'planted tree cap '+ts);
+  const sp=site.attributes.position,a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
+  for(let i=0;i<sp.count;i+=3){a.fromBufferAttribute(sp,i);b.fromBufferAttribute(sp,i+1).sub(a);c.fromBufferAttribute(sp,i+2).sub(a);assert.ok(b.cross(c).lengthSq()>1e-12,'nondegenerate constrained site canopy');}
+  console.log('site canopy triangles',kind,low,ts);
+  site.dispose();
   g.dispose();
 }
 for(const kind of ['oak','willow'])assert(counts.get(kind+true)<counts.get(kind+false)*.6);

@@ -9,11 +9,12 @@ import { emberFurnitureEnabled, furniturePalette, planterSoil, foliageShade, NAT
 import { layoutShops, shopPropFootprints } from './cityprops-core.mjs';
 import { buildCityTreeGeometry, makeCityTreeMaterial } from './street-tree-geometry.mjs';
 import {mailboxCapEnabled,buildStreetMailbox} from './street-mailbox-art.mjs';
+import {streetTorchEnabled,buildStreetTorch} from './street-torch-art.mjs';
 import {streetPorticoEnabled,streetPorticoIndex,buildStreetPorticoGeometry,buildStreetPorticoGlass,streetPorticoMaterial} from './street-portico-art.mjs';
 
 const SIDE = 5.3;   // just outside the sidewalk edge (asphalt ±2.5 m, curb, sidewalk to 4.8 m where pedestrians walk)
 // Read the scene once it is ready, rather than during early module evaluation.
-let FURNITURE_ART=false, MAIL_CAP=false, COL=furniturePalette(false);
+let FURNITURE_ART=false, MAIL_CAP=false, TORCH_ART=false, TORCH_LOW=false, COL=furniturePalette(false);
 
 function colored(g, hex, foliage = false) {
   g = g.index ? g.toNonIndexed() : g; const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3);
@@ -44,7 +45,7 @@ const MODELS = {
   bin: () => merge([cyl(.3, .26, .9, 0, .45, 0, COL.dark, 12), cyl(.32, .32, .08, 0, .93, 0, COL.steel, 12), cyl(.305, .305, .05, 0, .7, 0, COL.orange, 12)]),
   hydrant: () => merge([cyl(.16, .2, .62, 0, .31, 0, COL.red, 10), ball(.17, 0, .65, 0, COL.red, 1), colored(new THREE.CylinderGeometry(.07, .07, .42, 8).rotateZ(Math.PI / 2).translate(0, .42, 0), COL.steel), cyl(.21, .21, .05, 0, .05, 0, COL.dark, 10)]),
   rack: () => merge([...[-.7, -.23, .23, .7].map(x => colored(new THREE.TorusGeometry(.3, .03, 6, 12, Math.PI).translate(x, .08, 0), COL.steel)), box(1.7, .04, .04, 0, .38, 0, COL.steel)]),
-  lamp: () => merge([cyl(.09, .14, 4.2, 0, 2.1, 0, COL.metal, 8), box(.03, 3, .05, 0, 2.2, -.1, COL.cyan), cyl(.22, .26, .25, 0, .12, 0, COL.dark, 8), cyl(.32, .16, .22, 0, 4.3, 0, COL.dark, 10), cyl(.34, .34, .04, 0, 4.41, 0, COL.orange, 10)]),
+  lamp: () => TORCH_ART?buildStreetTorch(THREE,TORCH_LOW,FURNITURE_ART):merge([cyl(.09, .14, 4.2, 0, 2.1, 0, COL.metal, 8), box(.03, 3, .05, 0, 2.2, -.1, COL.cyan), cyl(.22, .26, .25, 0, .12, 0, COL.dark, 8), cyl(.32, .16, .22, 0, 4.3, 0, COL.dark, 10), cyl(.34, .34, .04, 0, 4.41, 0, COL.orange, 10)]),
   shelterGlass: () => merge([colored(new THREE.SphereGeometry(1, 16, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(2.2, .55, 1.05).translate(0, 2.66, .2), COL.glass), box(4, 2.2, .05, 0, 1.3, 1.05, COL.glass)]),
   shelter: () => merge([box(4.2, .12, 1.8, 0, 2.6, .2, COL.steel),
     box(.08, 2.6, .08, -1.95, 1.3, .9, COL.metal), box(.08, 2.6, .08, 1.95, 1.3, .9, COL.metal), box(3.4, .08, .5, 0, .48, .65, COL.wood), box(.06, .48, .4, -1.5, .24, .65, COL.metal), box(.06, .48, .4, 1.5, .24, .65, COL.metal), box(4.2, .05, .05, 0, 2.53, -.68, COL.orange)]),
@@ -79,9 +80,10 @@ function distToStreet(st, x, z, skip) {
 function build() {
   FURNITURE_ART=emberFurnitureEnabled(new URLSearchParams(location.search),window.__cityScene);
   MAIL_CAP=mailboxCapEnabled(new URLSearchParams(location.search),window.__cityScene);
+  TORCH_ART=streetTorchEnabled(new URLSearchParams(location.search),window.__cityScene);
   COL=furniturePalette(FURNITURE_ART);
   const c = window.__city, S = c.S, st = c.streets, SK = window.__skate;
-  const tier = (c.TIER || 'medium'); const spacing = tier === 'high' ? 16 : tier === 'low' ? 30 : 21;
+  const tier = (c.TIER || 'medium'); TORCH_LOW=tier==='low'; const spacing = tier === 'high' ? 16 : tier === 'low' ? 30 : 21;
   const lists = {}; Object.keys(MODELS).forEach(k => lists[k] = []); const flames = [];
   const taken = [];   // placed footprints {x,z,r}
   const PI = window.__props && window.__props.items;

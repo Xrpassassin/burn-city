@@ -38,3 +38,82 @@ export function fishingPierEdgeParts(enabled) {
   }
   return pieces;
 }
+
+// Original public fishing-pier finish. Explicit older harbor palette/rail
+// comparisons retain their exact models unless the complete site is requested.
+export function fishingPierSiteEnabled(query,city){
+ return city==='xrpl'&&query.get('emberpier')!=='0'&&
+   (!(query.has('emberharbor')||query.has('emberpierrails'))||query.get('emberpier')==='1');
+}
+export const FISHING_PIER_ENVELOPE=Object.freeze({minX:-2.125,maxX:2.125,minY:-.8,maxY:2.05,minZ:-2.45,maxZ:21.55});
+const DECK_TONES=[0xb09a7b,0x9c8e76,0xb8a180,0xa69a85,0x9e8569,0xb1a18a,0xa18d75,0xbba78a,0x988a75];
+const pierHash=(i,j)=>{const n=Math.sin((i+1)*127.1+(j+1)*311.7)*43758.5453;return n-Math.floor(n);};
+// All dimensions are local metres. The old solid walls have precisely the
+// same outer envelope as these open rails. The deck still ends at the same
+// points; neither shore entrance nor lake-facing tip gets an end rail.
+export function fishingPierSitePlan(low=false){
+ const e=FISHING_PIER_ENVELOPE,planks=[],piles=[],beams=[],rails=[],fasteners=[];
+ const count=low?110:120,span=(e.maxZ-e.minZ)/count,gap=.008;
+ for(let i=0;i<count;i++){
+  const a=e.minZ+i*span+(i===0?0:gap/2),b=e.minZ+(i+1)*span-(i===count-1?0:gap/2);
+  planks.push({w:4.2,h:.18,d:b-a,x:0,y:1.1,z:(a+b)/2,role:'plank',i});
+  if(i%(low?2:1)===0)for(const x of [-1.77,1.77])fasteners.push({x,z:(a+b)/2,y:1.1907,i});
+ }
+ for(const x of [-1.9,1.9]){
+  for(let z=0;z<22;z+=5){
+   // Round timbers fit inside the old square support's .35m footprint.
+   piles.push({r:.175,h:2.12,x,y:.26,z,role:'woodpile'});
+   piles.push({r:.175,h:.08,x,y:1.36,z,role:'pilecap'});
+  }
+  beams.push({w:.24,h:.25,d:24,x,y:.905,z:9.55,role:'beam'});
+ }
+ // Transverse ties over the same five paired pile stations, entirely below
+ // the established deck top. Darker timber reads as real structural framing.
+ for(let z=0;z<22;z+=5)beams.push({w:3.95,h:.21,d:.23,x:0,y:.825,z,role:'beam'});
+ for(const x of [-2.05,2.05]){
+  for(let i=0;i<10;i++){
+   const z=-.92+21.84*i/9;
+   rails.push({w:.12,h:.83,d:.13,x,y:1.565,z,role:'post',i});
+  }
+  rails.push({w:.15,h:.07,d:22,x,y:2.015,z:10,role:'handrail'});
+  rails.push({w:.052,h:.052,d:22,x,y:1.72,z:10,role:'rail'});
+  rails.push({w:.052,h:.052,d:22,x,y:1.43,z:10,role:'rail'});
+ }
+ return {planks,piles,beams,rails,fasteners};
+}
+export function buildFishingPierSite(THREE,merge,low=false){
+ const plan=fishingPierSitePlan(low),parts=[];
+ // Opaque vertex hues and restrained edge/end-grain variation. There is
+ // no texture or animated shader, and the whole pier remains one mesh.
+ const shades={beam:0x796750,woodpile:0x77664f,pilecap:0x626c6a,post:0x4d5758,
+   handrail:0x687475,rail:0x616769,fastener:0x716654};
+ const put=(g,role,i=0)=>{
+  const p=g.attributes.position,n=g.attributes.normal,c=new THREE.Color(role==='plank'?DECK_TONES[i%DECK_TONES.length]:shades[role]);
+  const out=new Float32Array(p.count*3),wet=new THREE.Color(0x393b34);
+  const tint=new THREE.Color();
+  for(let k=0;k<p.count;k++){
+   const x=p.getX(k),y=p.getY(k),z=p.getZ(k),ny=n.getY(k);
+   let gain=ny>.5?1.07:ny<-.5?.56:.79;
+   tint.copy(c);
+   if(role==='plank'){
+    // Subtle coarse longitudinal timber grain, plus changing per-board
+    // weathering. Actual narrow gaps form the dominant readable seams.
+    gain*=.94+.08*pierHash(i,3)+.045*Math.sin(x*3.4+i*.81)+.022*Math.sin(z*17+x*.8);
+    if(Math.abs(n.getX(k))>.5)gain*=.84;
+   }else if(role==='woodpile'){
+    const dry=THREE.MathUtils.smoothstep(y,-.2,.7);tint.copy(wet).lerp(c,dry);
+    gain*=.91+.13*pierHash(i,k%8);
+   }else if(role==='post'||role==='handrail'||role==='rail'){
+    gain*=ny>.5?1.08:.93;
+   }else gain*=.94+.10*pierHash(i,2);
+   out.set([tint.r*gain,tint.g*gain,tint.b*gain],k*3);
+  }
+  g.setAttribute('color',new THREE.BufferAttribute(out,3));parts.push(g);
+ };
+ for(const o of plan.planks)put(new THREE.BoxGeometry(o.w,o.h,o.d,low?2:3,1,1).translate(o.x,o.y,o.z),o.role,o.i);
+ for(const [i,o] of plan.piles.entries())put(new THREE.CylinderGeometry(o.r,o.r,o.h,low?8:10).translate(o.x,o.y,o.z),o.role,i);
+ for(const [i,o] of [...plan.beams,...plan.rails].entries())put(new THREE.BoxGeometry(o.w,o.h,o.d).translate(o.x,o.y,o.z),o.role,i);
+ for(const o of plan.fasteners)put(new THREE.PlaneGeometry(.024,.024).rotateX(-Math.PI/2).translate(o.x,o.y,o.z),'fastener',o.i);
+ try{const g=merge(parts);g.computeBoundingBox();g.computeBoundingSphere();return g;}
+ finally{parts.forEach(g=>g.dispose());}
+}

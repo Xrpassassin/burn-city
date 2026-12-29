@@ -54,3 +54,63 @@ test('airy posts and handrails stay entirely within the old fishing edge envelop
   const c=rail.attributes.color;assert.ok([...c.array].every(v=>Number.isFinite(v)&&v>0&&v<=1));
   assert.ok(c.getZ(0)>c.getX(0),'restrained cool marine-gray rail differs from warm wood');
 });
+
+import {registerHooks} from 'node:module';
+import {fishingPierSiteEnabled,fishingPierSitePlan,buildFishingPierSite,FISHING_PIER_ENVELOPE} from './dock-timber.mjs';
+const hook=registerHooks({resolve(specifier,context,next){if(specifier==='three')return next(new URL('../vendor/three/build/three.module.min.js',import.meta.url).href,context);return next(specifier,context);}});
+const {mergeGeometries}=await import('../vendor/three/examples/jsm/utils/BufferGeometryUtils.js');
+hook.deregister();
+test('whole fishing-pier finish defaults only in XRPL with exact old-preview rollback',()=>{
+ assert.equal(fishingPierSiteEnabled(new URLSearchParams(),'xrpl'),true);
+ assert.equal(fishingPierSiteEnabled(new URLSearchParams('emberpier=0'),'xrpl'),false);
+ for(const q of ['emberharbor=0','emberharbor=1','emberpierrails=0','emberpierrails=1','embervista=1&emberharbor=1&emberpierrails=1'])
+  assert.equal(fishingPierSiteEnabled(new URLSearchParams(q),'xrpl'),false,'preserve authored old harbor A/B');
+ assert.equal(fishingPierSiteEnabled(new URLSearchParams('emberharbor=1&emberpier=1'),'xrpl'),true);
+ assert.equal(fishingPierSiteEnabled(new URLSearchParams('emberpier=1'),'sui'),false);
+});
+test('new boards occupy the old deck exactly, rails clear both end accesses, and below-deck ties/piles stay inside envelope',()=>{
+ const e=FISHING_PIER_ENVELOPE,eps=1e-6,near=(a,b)=>assert.ok(Math.abs(a-b)<eps,a+' != '+b);
+ for(const low of [true,false]){
+  const p=fishingPierSitePlan(low);assert.equal(p.planks.length,low?110:120);
+  near(p.planks[0].z-p.planks[0].d/2,e.minZ);
+  near(p.planks.at(-1).z+p.planks.at(-1).d/2,e.maxZ);
+  for(let i=0;i<p.planks.length;i++){
+   const a=p.planks[i];near(a.w,4.2);near(a.y+a.h/2,1.19);near(a.y-a.h/2,1.01);
+   if(i){const b=p.planks[i-1];near(a.z-a.d/2-(b.z+b.d/2),.008);}
+  }
+  assert.equal(p.piles.length,20);assert.ok(p.piles.every(x=>x.r===.175&&Math.abs(x.x)===1.9&&[0,5,10,15,20].includes(x.z)));
+  for(const x of [-1.9,1.9])for(const z of [0,5,10,15,20]){const group=p.piles.filter(a=>a.x===x&&a.z===z);near(Math.min(...group.map(a=>a.y-a.h/2)),-.8);near(Math.max(...group.map(a=>a.y+a.h/2)),1.4);}
+  assert.ok(p.beams.every(a=>a.y+a.h/2<=1.031&&Math.abs(a.x)+a.w/2<=2.1+eps&&a.z-a.d/2>=e.minZ-eps&&a.z+a.d/2<=e.maxZ+eps));
+  assert.equal(p.rails.length,26);
+  for(const a of p.rails){assert.ok(a.x-a.w/2>=Math.sign(a.x)*2.05-.075-eps&&a.x+a.w/2<=Math.sign(a.x)*2.05+.075+eps);assert.ok(a.y-a.h/2>=1.15-eps&&a.y+a.h/2<=2.05+eps&&a.z-a.d/2>=-1-eps&&a.z+a.d/2<=21+eps);}
+  for(const x of [-2.05,2.05]){
+   const a=p.rails.filter(r=>r.x===x),volume=a.reduce((n,r)=>n+r.w*r.h*r.d,0);
+   assert.equal(a.filter(r=>r.role==='post').length,10);assert.equal(a.filter(r=>r.role==='handrail').length,1);assert.equal(a.filter(r=>r.role==='rail').length,2);
+   assert.ok(volume<.25*(.15*.9*22),'open rail replaces the prior opaque edge, with no end barrier');
+  }
+  assert.ok(p.fasteners.every(a=>Math.abs(a.x)<2.1&&a.z>e.minZ&&a.z<e.maxZ&&a.y<1.192));
+ }
+});
+test('actual Three merged civic pier geometry has exact old outer bounds and a bounded single draw',()=>{
+ const old=[];
+ for(let z=-2;z<22;z+=1.1)old.push(new THREE.BoxGeometry(4.2,.18,.9).translate(0,1.1,z));
+ for(const x of [-1.9,1.9])for(let z=0;z<22;z+=5)old.push(new THREE.BoxGeometry(.35,2.2,.35).translate(x,.3,z));
+ for(const [w,h,d,x,y,z] of fishingPierEdgeParts(false))old.push(new THREE.BoxGeometry(w,h,d).translate(x,y,z));
+ const prior=mergeGeometries(old);prior.computeBoundingBox();old.forEach(g=>g.dispose());
+ for(const low of [true,false]){
+  const g=buildFishingPierSite(THREE,mergeGeometries,low),t=g.index.count/3,b=g.boundingBox;
+  for(const axis of ['x','y','z'])for(const key of ['min','max'])assert.ok(Math.abs(b[key][axis]-prior.boundingBox[key][axis])<1e-5,'actual prior visual envelope');
+  for(const k of ['position','normal','uv','color'])assert.ok(g.attributes[k].array.every(Number.isFinite));
+  assert.equal(g.attributes.color.count,g.attributes.position.count);
+  assert.ok(new Set([...g.attributes.color.array].map(n=>n.toFixed(4))).size>100,'subtle varied weathering rather than a flat single shade');
+  const second=buildFishingPierSite(THREE,mergeGeometries,low);
+  for(const k of ['position','normal','uv','color'])assert.deepEqual(g.attributes[k].array,second.attributes[k].array);
+  assert.deepEqual(g.index.array,second.index.array);
+  const pos=g.attributes.position,a=new THREE.Vector3(),v=new THREE.Vector3(),w=new THREE.Vector3();
+  for(let i=0;i<g.index.count;i+=3){a.fromBufferAttribute(pos,g.index.getX(i));v.fromBufferAttribute(pos,g.index.getX(i+1)).sub(a);w.fromBufferAttribute(pos,g.index.getX(i+2)).sub(a);assert.ok(v.cross(w).lengthSq()>1e-15,'no degenerate actual face');}
+  console.log('whole fishing pier triangles',low,t,'legacy',prior.index.count/3,'vertex bytes',g.attributes.color.array.byteLength);
+  assert.ok(t<=(low?5100:7600),'single-pier bounded triangle count');
+  g.dispose();second.dispose();
+ }
+ prior.dispose();
+});

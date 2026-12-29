@@ -7,6 +7,7 @@ on:
       - 'client/js/boat.js'
       - 'client/js/dock-timber*'
       - 'scripts/harbor-timber-browser.mjs'
+      - 'scripts/fishing-pier-site-browser.mjs'
       - 'client/js/walk-in-shop-*.mjs'
       - 'client/js/walk-in-shop.mjs'
       - 'client/js/shop-fitout*.mjs'
@@ -26,17 +27,46 @@ jobs:
       matrix:
         smoke: [fishing-feel-browser, walk-in-shop-browser, main-street-walk-in-browser, tackle-shop-street-browser, harbor-timber-browser]
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: ${{ matrix.smoke == 'harbor-timber-browser' && 28 || 12 }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test client/js/fishing-feedback.test.mjs client/js/fishing-rules.test.mjs client/js/walk-in-shop-core.test.mjs client/js/shop-fitouts.test.mjs client/js/dock-timber.test.mjs
+      - run: node --test client/js/fishing-feedback.test.mjs client/js/fishing-rules.test.mjs client/js/walk-in-shop-core.test.mjs client/js/shop-fitouts.test.mjs client/js/dock-timber.test.mjs client/js/street-prop-art.test.mjs
+      - if: matrix.smoke == 'harbor-timber-browser'
+        name: Check whether whole public pier proof applies
+        id: pier_proof
+        run: |
+          paths=$(git diff --name-only HEAD^1 HEAD)
+          if printf '%s\n' "$paths" | grep -Eq '^(client/js/dock-timber|client/js/fish\.js|scripts/fishing-pier-site-browser\.mjs|\.github/workflows/fishing-feel\.yml)'; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          fi
       - run: |
           npm install --no-save --ignore-scripts playwright@1.56.1
           npx playwright install --with-deps chromium
-      - run: |
+      - env:
+          PIER_PROOF: ${{ steps.pier_proof.outputs.run }}
+          SMOKE: ${{ matrix.smoke }}
+        run: |
           python3 -m http.server 8080 --bind 127.0.0.1 --directory client >/tmp/fishing-feel-http.log 2>&1 &
           for i in $(seq 1 15); do curl -fsS http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
           node scripts/${{ matrix.smoke }}.mjs http://127.0.0.1:8080
+          if [ "$SMOKE" = harbor-timber-browser ] && [ "$PIER_PROOF" = true ]; then
+            # Separate browser processes and temp storage for both real device pairs.
+            for device in desktop phone; do
+              tmp=$(mktemp -d "$RUNNER_TEMP/pier-$device.XXXXXX")
+              TMPDIR="$tmp" TMP="$tmp" TEMP="$tmp" PIER_DEVICE="$device" PIER_SHOTS=pier-native-output node scripts/fishing-pier-site-browser.mjs http://127.0.0.1:8080
+              rm -rf "$tmp"
+            done
+          fi
+      - if: always() && matrix.smoke == 'harbor-timber-browser' && steps.pier_proof.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fishing-pier-native
+          path: pier-native-output/
+          if-no-files-found: ignore

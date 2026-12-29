@@ -1,3 +1,4 @@
+import {pocketCourtyardMaterial} from './street-prop-art.mjs';
 import {disposeEstateSurfaceMaterial} from './estates-material-fidelity.mjs';
 import {estateFreeStyle} from './estate-free-style-options.mjs';
 import { renderEstateHouses } from './estates-house-design.mjs';
@@ -112,6 +113,82 @@ function ring(THREE,parent,id,p,inner,outer,color) {
   const mesh=new THREE.Mesh(new THREE.RingGeometry(inner,outer,96),material(THREE,color));
   mesh.name=id; place(mesh,p); mesh.rotation.x=-Math.PI/2; parent.add(mesh); return mesh;
 }
+// The existing public lookout, not a future transit entrance. Keep the
+// deck's exact top and entire original horizontal rail collider footprint.
+// A single static vertex-colored mesh has no added world/physics state.
+export function estatesOverlookTerraceEnabled(query){return query.get('estateoverlook')!=='0';}
+export function estatesOverlookTerracePlan(item){
+  const {position:p,dimensions:d}=item,w=d.width,l=d.depth,top=p.y+.1+d.height/2;
+  if(item.id!=='lake-overlook'||w!==9||l!==6||d.height!==.25)throw new TypeError('Existing lake overlook footprint only');
+  const parts=[],put=(role,x,y,z,sx,sy,sz,color)=>parts.push({role,x,y,z,sx,sy,sz,color});
+  // Slate-tinted seams sit below the warm limestone surface. Neither an
+  // extra step nor a new walkable surface is registered.
+  const grout=0x726e64,edge=0xbbad91,base=0x9c927d,rail=0x59554b,baseH=d.height-.025;
+  put('deck-base',0,top-d.height+baseH/2,0,w,baseH,l,base);
+  put('joint-bed',0,top-.025,0,w,.012,l,grout);
+  const border=.24,insideW=w-2*border,insideL=l-2*border,gap=.012;
+  put('coping',0,top-.0125,-l/2+border/2,w,.025,border,edge);
+  put('coping',0,top-.0125,l/2-border/2,w,.025,border,edge);
+  for(const side of [-1,1])put('coping',side*(w/2-border/2),top-.0125,0,border,.025,insideL,edge);
+  const palette=[0xb9ae97,0xc1b29b,0xc9bba3,0xb6ab99,0xc4b8a1,0xb5a88e,0xcbbea5],rows=7,step=insideL/rows;
+  for(let j=0;j<rows;j++){
+    const z=-insideL/2+(j+.5)*step;let x=-insideW/2,i=0;
+    // Aligned staggered ashlar joints, alternating smaller end pieces.
+    while(x<insideW/2-1e-6){
+      const len=Math.min(j%2&&i===0?.64:(i+j)%3===0?1.08:1.30,insideW/2-x);
+      const col=palette[(i*3+j*5)%palette.length];
+      put('paver',x+len/2,top-.0125,z,Math.max(.035,len-gap),.025,step-gap,col);x+=len;i++;
+    }
+  }
+  // Existing side collider x=±4.35, width .18, full depth6. Front
+  // collider z=2.88, thickness .18, width9. Rail members align inside
+  // these footprints, leaving the entire north entrance unchanged.
+  const yTop=top+1.05,postBase=top+.11,postH=.83;
+  for(const side of [-1,1]){
+    const x=side*(w/2-.15);
+    put('rail-plinth',x,top+.055,-.09,.18,.11,l-.18,edge);
+    put('handrail',x,yTop-.045,-.09,.145,.09,l-.18,rail);
+    put('lower-rail',x,postBase+.045,-.09,.10,.07,l-.18,rail);
+    for(let i=0;i<13;i++)put('baluster',x,postBase+postH/2,-2.67+i*5.36/12,.082,postH,.082,rail);
+    put('stone-post',x,top+.48,-l/2+.09,.18,.96,.18,edge);
+    put('stone-cap',x,yTop-.055,-l/2+.09,.18,.11,.18,0xc4b69a);
+  }
+  const front=l/2-.12;
+  put('rail-plinth',0,top+.055,front,w,.11,.18,edge);
+  put('handrail',0,yTop-.045,front,w,.09,.145,rail);
+  put('lower-rail',0,postBase+.045,front,w,.07,.10,rail);
+  for(let i=0;i<19;i++)put('baluster',-3.95+i*7.9/18,postBase+postH/2,front,.082,postH,.082,rail);
+  for(const side of [-1,0,1]){
+    put('stone-post',side*(w/2-.15),top+.48,front,.18,.96,.18,edge);
+    put('stone-cap',side*(w/2-.15),yTop-.055,front,.18,.11,.18,0xc4b69a);
+  }
+  return {parts,top};
+}
+export const ESTATES_OVERLOOK_DAYLIGHT_GRADE=.62;
+export function makeEstatesOverlookTerrace(THREE,item,lighting=globalThis.__city?.U){
+  const {parts}=estatesOverlookTerracePlan(item),pos=[],normal=[],colors=[],idx=[];
+  for(const p of parts){
+    const g=new THREE.BoxGeometry(p.sx,p.sy,p.sz);g.translate(p.x,p.y-item.position.y,p.z);
+    const a=g.attributes.position,n=g.attributes.normal,base=pos.length/3,c=new THREE.Color(p.color);
+    for(let i=0;i<a.count;i++){
+      pos.push(a.getX(i),a.getY(i),a.getZ(i));normal.push(n.getX(i),n.getY(i),n.getZ(i));
+      const ny=n.getY(i),shade=ny>.5?1:ny<-.5?.68:p.role==='paver'?.87:.88;
+      colors.push(c.r*shade,c.g*shade,c.b*shade);
+    }
+    for(const k of g.index.array)idx.push(k+base);g.dispose();
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(normal,3));g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));g.setIndex(idx);
+  g.computeBoundingBox();g.computeBoundingSphere();
+  // The already-reviewed city matte surface grade uses actual shared day
+  // and storm uniforms; no extra light, emissive, texture or global change.
+  // At night the grade is exactly zero and storm attenuation is unchanged.
+  const mat=lighting?.day&&lighting?.storm?pocketCourtyardMaterial(THREE,lighting):new THREE.MeshStandardMaterial({vertexColors:true,roughness:.86,metalness:.04});
+  mat.roughness=.86;mat.metalness=.04;mat.envMapIntensity=1;
+  if(mat.userData.pocketCourtGrade)mat.userData.pocketCourtGrade.value=ESTATES_OVERLOOK_DAYLIGHT_GRADE;
+  const mesh=new THREE.Mesh(g,mat);
+  mesh.name=item.id+'-terrace';place(mesh,item.position);return mesh;
+}
 function addLandmark(THREE,parent,item) {
   const {x,y,z}=item.position,d=item.dimensions,style=item.style;
   const made=[];
@@ -128,6 +205,9 @@ function addLandmark(THREE,parent,item) {
     made.push(box(THREE,parent,item.id+'-plaza-marker',{x,y:y+.42,z},1.4,.65,1.4,0x354750));
     for(const sx of [-1,1]) made.push(box(THREE,parent,item.id+'-bench-'+sx,{x:x+sx*4,y:y+.32,z:z+2.5},2.8,.35,.75,0x765034));
   } else if(style==='overlook') {
+    if(item.id==='lake-overlook'&&d.width===9&&d.depth===6&&d.height===.25&&typeof THREE.BufferGeometry==='function'&&typeof THREE.Float32BufferAttribute==='function'&&typeof THREE.Color==='function'&&estatesOverlookTerraceEnabled(new URLSearchParams(globalThis.location?.search||''))){
+      const terrace=makeEstatesOverlookTerrace(THREE,item);parent.add(terrace);return [terrace];
+    }
     made.push(box(THREE,parent,item.id+'-deck',{x,y:y+.1,z},d.width,d.height,d.depth,0x77766e));
     for(const side of [-1,1]) {
       made.push(box(THREE,parent,item.id+'-rail-'+side,{x:x+side*(d.width/2-.15),y:y+1.0,z},.18,1.5,d.depth,0x52636a));

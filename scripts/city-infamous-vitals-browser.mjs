@@ -15,6 +15,7 @@ try{
   await context.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),socket=>socket.close());
   const page=await context.newPage(),errors=[],events=[],kits=[];let self=null;
   page.on('pageerror',error=>errors.push(error.message));
+  page.on('console',msg=>{if(msg.text().startsWith('Awaiting actual HUD paint:'))console.log(name,msg.text());});
   page.on('websocket',ws=>ws.on('framereceived',({payload})=>{
    try{const m=JSON.parse(payload);if(m.t==='w')self=m.id;
     if(m.t==='wanted'&&m.id===self)events.push(m);
@@ -23,7 +24,7 @@ try{
   }));
   const press=locator=>touch?locator.tap():locator.click();
   const active=()=>page.evaluate(()=>window.__cityWanted?.active===true);
-  const inspect=()=>page.evaluate(()=>{
+  const sample=(requireHit=false)=>{
    const panel=document.querySelector('.bc-wanted-panel'),gauges=panel.querySelector('.bc-wanted-gauges');
    const box=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom};};
    const visible=e=>e&&!e.closest('[hidden]')&&getComputedStyle(e).visibility==='visible'&&e.getClientRects().length>0;
@@ -48,9 +49,20 @@ try{
    const hudButtons=[...panel.querySelectorAll('button')].filter(visible).map(e=>({name:e.getAttribute('aria-label')||e.textContent.trim(),...box(e)}));
    const textFits=[...panel.querySelectorAll('.bc-infamous-title,.bc-wanted-status,.bc-wanted-ammo')].filter(visible).every(e=>{const a=e.getBoundingClientRect(),r=new Range();r.selectNodeContents(e);return [...r.getClientRects()].filter(b=>b.width>0).every(b=>b.left>=a.left-.5&&b.right<=a.right+.5&&b.top>=p.y-2&&b.bottom<=p.bottom+2);});
    const scope=document.querySelector('#infamousScope'),reticle=scope&&!scope.hidden?{x:innerWidth/2,y:innerHeight/2,above:+getComputedStyle(panel).zIndex>+getComputedStyle(scope).zIndex}:null;
+   const kit=window.__cityWanted.gearState().gear;
+   if(requireHit){
+    // A wanted-kit receipt can precede the next HUD paint. Return the exact
+    // sampled frame, not a later evaluate that may straddle another receipt.
+    if(!(vitals[1]?.actual<50&&kit?.armor<50))return false;
+    if(requireHit===true&&vitals[2]?.actual!==kit.armor){
+     console.log('Awaiting actual HUD paint: armor bar '+vitals[2]?.actual+' / kit '+kit.armor);
+     return false;
+    }
+   }
    return {active:panel.dataset.active,roam:panel.dataset.roam,panel:p,centerClear:!intersects(p,center)&&hudButtons.every(b=>!intersects(b,center)),hudButtons,textFits,reticle,vitals,problems,controls:controls.map(e=>e.id||e.getAttribute('aria-label')||e.textContent.trim()),
-    kit:window.__cityWanted.gearState().gear,status:panel.querySelector('.bc-wanted-status').textContent,draws:window.__city.R.info.render.calls};
-  });
+    kit,status:panel.querySelector('.bc-wanted-status').textContent,draws:window.__city.R.info.render.calls};
+  };
+  const inspect=()=>page.evaluate(sample);
   function verify(state){
    assert.equal(state.active,'true');assert.equal(state.roam,'true');assert.ok(state.draws>0);assert.equal(state.vitals.length,3);assert.ok(state.kit&&Number.isFinite(state.kit.armor));
    assert.deepEqual(state.vitals.map(v=>v.name),['Health','Shield','Body armor']);
@@ -86,8 +98,7 @@ try{
    await press(page.getByRole('button',{name:'Pulse sidearm',exact:true}));
    await page.getByRole('button',{name:'Fire',exact:true}).waitFor();
    // A real server pulse and subsequent rendered progress values must agree.
-   await page.waitForFunction(()=>document.querySelector('progress[aria-label="Shield"]').value<50&&window.__cityWanted.gearState().gear?.armor<50,null,{timeout:30000});
-   const hit=await inspect();verify(hit);
+   const hit=await page.waitForFunction(sample,baseline?"baseline":true,{timeout:30000}).then(h=>h.jsonValue());verify(hit);
    assert.ok(hit.controls.includes('Fire'),'real Fire target visible');
    assert.equal(hit.kit.armorWorn,true);
    const shield=hit.vitals[1].actual,armor=hit.kit.armor;

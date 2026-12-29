@@ -9,9 +9,21 @@ import {writeFile,mkdir,mkdtemp} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { buildFightLayout } from '../client/js/city-layout-core.mjs';
+const require=createRequire(import.meta.url),{roadTest}=require('../server/city-carjack.js');
 const origin=new URL(process.argv[2]||'http://127.0.0.1:8382').origin, label='candidate', view=process.argv[3]||'desktop';
 assert.equal(new URL(origin).hostname,'127.0.0.1','isolated local server only');
 assert.ok(['desktop','portrait','landscape'].includes(view),'known viewport');
+// The local preview's committed map is the same authoritative source used by
+// the room's road guard. Some client-only road extensions are not in it.
+const status=await fetch(origin+'/api/eco').then(r=>r.json());
+assert.equal(status.fixture,'committed-city-snapshot');
+assert.equal(status.ok,true);
+const served=await fetch(origin+'/data.js').then(r=>{assert.ok(r.ok);return r.text();});
+const layout=buildFightLayout(JSON.parse(served.slice(served.indexOf('{'),served.lastIndexOf('}')+1)));
+assert.ok(layout.streets.length>0,'committed authority streets');
+const mappedRoad=roadTest(layout);
 const mobile=view!=='desktop', viewport=mobile?(view==='portrait'?{width:390,height:844}:{width:568,height:320}):{width:960,height:640};
 const executablePath=process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
 const browser=await chromium.launch({...(executablePath?{executablePath}:{}),args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
@@ -46,19 +58,24 @@ const touchNow=async selector=>{const pt=checkHit(await nativeHit(selector),sele
 // queue advances. Read the existing signal planner and actual traffic state;
 // never hold, freeze, retime, spawn, or move an ambient car in the fixture.
 async function installNaturalStopProbe(){
- await p.evaluate(async()=>{
+ await p.waitForFunction(v=>window.__cityWanted?.layoutV===v,layout.v,{timeout:15000});
+ await p.evaluate(async streets=>{
    const K=await import('/js/carjack-core.mjs'),TC=await import('/js/traffic-core.mjs');
    const c=window.__city;
    window.__hudNaturalStop=(id,minRed=4)=>{
      const S=window.__traffic.sim(),a=S.cars.find(a=>a.i===id),l=a?.lane,n=a?.next,J=n?.J>=0?S.G.juncs[n.J]:null;
-     if(!a?.on||a.v>.2||a.wait<.1||l?.kind!=='road'||a.commit||a.lc||a.jackHeld||n?.kind!=='conn'||n.in!==l||n.move==='R'||!J?.signal||!S.holdPlan(a))return null;
+     if(!a?.on||a.v>.2||a.wait<.1||l?.kind!=='road'||a.commit||a.lc||a.jackHeld||n?.kind!=='conn'||n.in!==l||n.move==='R'||!J?.signal)return null;
+     const plan=S.holdPlan(a);if(!plan)return null;
+     const mappedDistance=Math.min(...streets.map(s=>TC.distToStreet(s,+plan.x.toFixed(2),+plan.z.toFixed(2))));
+     // Keep a small margin within the unchanged server's <6m road predicate.
+     if(!(mappedDistance<5.75))return null;
      const now=performance.now()/1000;
      const red=t=>{const state=TC.signalState(J.off,t,n.grp);return n.move==='L'?state.left==='r':state.thru==='r';};
      let remaining=0;while(remaining<=24&&red(now+remaining))remaining+=.1;
      if(remaining-.1<minRed)return null;
      const d=K.doorPoint(a);
      if(c.groundAt(d.x,d.z,.45)>=.3||Math.hypot(d.x,d.z)>=300||c.colliders.some(o=>o.h>.05&&Math.hypot(d.x-o.x,d.z-o.z)<o.r+.45))return null;
-     return {id:a.i,x:a.x,z:a.z,v:a.v,wait:a.wait,door:d,type:a.type,lane:l.id,junction:J.id,move:n.move,remaining:remaining-.1};
+     return {id:a.i,x:a.x,z:a.z,v:a.v,wait:a.wait,door:d,type:a.type,lane:l.id,junction:J.id,move:n.move,remaining:remaining-.1,mappedDistance,plan:{x:+plan.x.toFixed(2),z:+plan.z.toFixed(2)}};
    };
    window.__hudPlaceStopped=()=>{
      if(window.__cityWanted.active||window.__traffic.loaners.active)throw Error('passive fixture only');
@@ -70,7 +87,7 @@ async function installNaturalStopProbe(){
      p.set(d.x,0,d.z);c.P.vel.set(0,0,0);c.avatar.position.copy(p);c.input.yp.yaw=Math.atan2(d.x-car.x,d.z-car.z);c.input.yp.pitch=.05;c.C.position.set(d.x,3,d.z);
      return {count:valid.length,car,door:d};
    };
- });
+ },layout.streets);
 }
 async function initialJack(){
  report.approaches=[];
@@ -140,6 +157,8 @@ try{
  assert.equal(report.firstInput.near.id,report.fixture.car.id,'initial native action reaches the real chosen traffic car');
  assert.ok(report.firstInput.stop?.id===report.fixture.car.id&&report.firstInput.stop.remaining>=1&&report.firstInput.stop.v<=.2,'same naturally stopped target remains red at genuine native input');
  assert.equal(firstRequest.length,1,'one real initial request, no input retry');
+ assert.ok(mappedRoad(firstRequest[0][1]),'actual reported stop is accepted by the unchanged committed road predicate');
+ assert.ok(report.firstInput.stop.mappedDistance<5.75,'genuine input is still on a supported mapped street');
  assert.equal(report.firstReceipt?.rq,firstRequest[0][1].rq,'matched authoritative grant for the real request');
  assert.ok(report.firstGrant?.id&&report.firstGrant.mode!=='empty','actual first theft of NPC traffic');
  if(mobile)await touchNow('#tUse');else await p.keyboard.press('KeyE');

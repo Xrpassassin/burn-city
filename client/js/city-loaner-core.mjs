@@ -100,6 +100,11 @@ export function stepLoaner(car,dt,throttle,steer,hit) {
  return false;
 }
 
+// The existing exit speed restriction is also the HUD's readiness cue.
+// Forward or reverse: the actual exit action remains locked above 1 m/s.
+export const loanerNeedsBrake = speed => Math.abs(speed)>1;
+export const loanerExitLabel = car => (loanerNeedsBrake(car.speed)?'Brake to exit ':'Exit ')+car.spec.name;
+
 // Keep collision-free exits slightly past the chassis, then behind/front.
 export function loanerExit(car, clear) {
  const x=Math.sin(car.yaw),z=Math.cos(car.yaw), w=car.spec.width*.5+1;

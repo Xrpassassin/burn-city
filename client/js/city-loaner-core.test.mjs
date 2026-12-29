@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {LOANERS,chooseRecallBay,loanerExit,poseClear,boxContact,stepLoaner,CHASE_CAM,chaseCamBack,fitChaseCam,easeChaseCam,chaseCamHeight,chaseCamReach} from './city-loaner-core.mjs';
+import {LOANERS,chooseRecallBay,loanerExit,loanerNeedsBrake,loanerExitLabel,poseClear,boxContact,stepLoaner,CHASE_CAM,chaseCamBack,fitChaseCam,easeChaseCam,chaseCamHeight,chaseCamReach} from './city-loaner-core.mjs';
 const free=()=>false;
 const newCar=(spec=LOANERS[0],patch={})=>({spec,x:0,z:0,yaw:0,speed:0,body:spec.body,...patch});
 const run=(car,d=30,throttle=1,steer=0,hit=free)=>{
@@ -31,6 +31,16 @@ test('checks full chassis and substeps at speed against a thin barrier; hard imp
  const body=car.body;car.speed=.8;
  assert.equal(stepLoaner(car,.1,1,0,hit),true);
  assert.equal(car.body,body);
+});
+test('moving exit cue agrees with the exact unchanged forward/reverse brake threshold',()=>{
+ const car=newCar();
+ for(const speed of [0,.5,-.5,1,-1]){
+  car.speed=speed;assert.equal(loanerNeedsBrake(speed),false);assert.equal(loanerExitLabel(car),'Exit Comet hatchback');
+ }
+ for(const speed of [1.00001,-1.00001,3,-3,car.spec.max]){
+  car.speed=speed;assert.equal(loanerNeedsBrake(speed),true);assert.equal(loanerExitLabel(car),'Brake to exit Comet hatchback');
+ }
+ assert.equal(loanerExitLabel({...car,spec:LOANERS[3],speed:1.1}),'Brake to exit Forge pickup');
 });
 test('disabled vehicle stops, exit never chooses a blocked point',()=>{
  const car=newCar(LOANERS[3],{body:0});

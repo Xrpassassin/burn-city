@@ -35,3 +35,35 @@ export function fleeTarget(x, z, threats, now, out = {}) {
   out.x = x + ux * CROWD.run; out.z = z + uz * CROWD.run; out.yaw = Math.atan2(ux, uz); out.kind = best.kind; out.panic = 1 - bestK;
   return out;
 }
+
+// Cosmetic panic posture, never a movement target. The same small root angle
+// is applied to near and distant people; only nearby rigs add arm/head beats.
+// A burst reacts once per continuous episode (ordinary wanted proximity and
+// cruisers just make a citizen hurry). Movement/authority are unchanged.
+const burstKind = k => k === 'shot' || k === 'blast' || k === 'carjack' || k === 'assault';
+const clamp01 = n => Math.min(1, Math.max(0, Number.isFinite(n) ? n : 0));
+const blend = (from, target, rate, dt) => from + (target - from) * (1 - Math.exp(-rate * dt));
+export function clearCrowdPanicPose(a) { delete a.crowdPanicPose; }
+export function stepCrowdPanicPose(a, fleeing, dt) {
+  const active = !!fleeing, burst = active && burstKind(fleeing.kind);
+  if (!active && !a.crowdPanicPose) return null;
+  const p = a.crowdPanicPose || (a.crowdPanicPose = { hurry:0, flinch:0, root:0, age:0, cooldown:0, burst:false,
+    variant:Number.isInteger(a.crowdSlot) ? ((Math.abs(a.crowdSlot)*37)%97)/96 : clamp01(((a.pace||1)-.92)/.16) });
+  dt = Math.min(.1, Math.max(0, Number.isFinite(dt) ? dt : 0));
+  p.cooldown = Math.max(0, p.cooldown - dt);
+  if (burst && !p.burst && p.cooldown === 0) { p.age = -.025 - .13*p.variant; p.cooldown = 1.4; }
+  p.burst = burst;
+  p.age = Math.min(1.4, p.age + dt);
+  const intensity = active ? clamp01(fleeing.panic) : 0;
+  // Fast visible flinch settling in under a second, with restrained
+  // acceleration lean that follows existing actual gait speed, not threat alone.
+  const beat = Math.sin(Math.PI * clamp01(p.age / .82)) ** 2;
+  const flinchGoal = burst && p.cooldown > .45 ? beat * (.45 + .55 * intensity) : 0;
+  const speed = clamp01((Math.max(0, a.v || 0) - .55) / 3.2);
+  const hurryGoal = active ? (.45 + .55 * intensity) * (.85+.15*p.variant) * speed : 0;
+  p.flinch = blend(p.flinch, flinchGoal, burst ? 15 : 8, dt);
+  p.hurry = blend(p.hurry, hurryGoal, active ? 9 : 4.5+p.variant, dt);
+  p.root = .075 * p.hurry - .05 * p.flinch;
+  if (!active && p.flinch < .002 && p.hurry < .002 && p.cooldown === 0) { clearCrowdPanicPose(a); return null; }
+  return p;
+}

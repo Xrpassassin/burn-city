@@ -51,7 +51,9 @@ export function makeLifeLayer(THREE) {
     const yaw = a.chatYaw ?? a.yaw;
     // Shared reaction/meeting and native chat poses own the rig first. Blend
     // background affect away while they are active; no double arm gestures.
-    const primary=a.sharedSocialMeeting||a.scuffling||(a.chatW||0)>.01||(a.sharedReactionW||0)>.01||(a.sharedDutyW||0)>.01||(a.sharedIncidentW||0)>.01||(a.sharedObserveW||0)>.01||(a.sharedSupportW||0)>.01||(a.sharedWitnessW||0)>.01;
+    const crowdPose=a.crowdPanicPose;
+    const crowdReact=(crowdPose?.hurry||0)+(crowdPose?.flinch||0)>.01;
+    const primary=crowdReact||a.sharedSocialMeeting||a.scuffling||(a.chatW||0)>.01||(a.sharedReactionW||0)>.01||(a.sharedDutyW||0)>.01||(a.sharedIncidentW||0)>.01||(a.sharedObserveW||0)>.01||(a.sharedSupportW||0)>.01||(a.sharedWitnessW||0)>.01;
     const affect=stepNpcAffect(a,affectNow,dt,!primary)?.values;
     if(a.sharedSocialMeeting){
       // The two server-owned residents face each other at the checked
@@ -127,6 +129,20 @@ export function makeLifeLayer(THREE) {
       const sway = Math.sin(t * 7) * .22;
       if (s.protectedArm !== 'L') { turn(B.upperarmL, right, .65 + sway); turn(B.forearmL, right, .7); }
       if (s.protectedArm !== 'R') { turn(B.upperarmR, right, .65 - sway); turn(B.forearmR, right, .7); }
+      return;
+    }
+    const crowdChatFade=(1-Math.max(0,Math.min(1,a.chatW||0)))**2;
+    if(crowdReact&&crowdChatFade>.001){
+      // Existing rig only; brief protective forearms on a real burst,
+      // then an ordinary hurried gait. Keep keys/occupied hands intact.
+      s.root.updateMatrixWorld(true);right.set(-Math.cos(yaw),0,Math.sin(yaw));
+      const flinch=crowdPose.flinch*crowdChatFade,hurry=crowdPose.hurry*crowdChatFade;
+      a.look=ease(a.look,0,8,dt);a.pitch=ease(a.pitch,0,8,dt);
+      turn(B.neck,right,.09*flinch-.06*hurry);turn(B.head,right,.08*flinch-.045*hurry);
+      if(!s.handsBusy){
+        if(s.protectedArm!=='L'){turn(B.upperarmL,right,.43*flinch);turn(B.forearmL,right,.76*flinch+.12*hurry);}
+        if(s.protectedArm!=='R'){turn(B.upperarmR,right,.43*flinch);turn(B.forearmR,right,.76*flinch+.12*hurry);}
+      }
       return;
     }
     const w = a.idleW * (1 - (a.chatW || 0))*(1-(affect?.[5]||0)), h = a.habit;

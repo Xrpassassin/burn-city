@@ -86,6 +86,7 @@ const BT = require('./blacktide'), Homefront = require('./homefront'), Homefront
 const Ithren = require('./ithren');   // Dawnmere presence shards; isolated from rooms.tron / rooms.zombie (no findRoom, no ranked)
 const homefrontOverworld = require('./homefront-overworld').createOverworld({ store: require('./homefront-store').shared });
 const homefrontGuests = HomefrontGuest.createGuestHandler({ overworld: homefrontOverworld });
+const homefrontWar = require('./homefront-war').createHomefrontWar(); homefrontWar.start();
 setInterval(() => homefrontGuests.sweep(), 60000).unref();
 const Jetpack = require('./jetpack');
 const Wardrobe = require('./avatar-wardrobe'), RaccoonCompanion = require('./raccoon-companion'), ChickenCompanion = require('./chicken-companion');
@@ -277,6 +278,7 @@ const server = http.createServer(async (req, res) => {
       if(await handler(req,res,url,{json,body,who,gate,ip}))return;
     }
     // Shared world authority; temporary guests retain disposable personal saves.
+    if (url.pathname.startsWith('/api/homefront/war/')) { if (await homefrontWar.handleHttp(req, res, url, { json, gate, ip, body })) return; }
     if (url.pathname === '/api/homefront/guest' || url.pathname.startsWith('/api/homefront/guest/')) {
       if (await homefrontGuests.handle(req, res, url, { json, gate, ip, body })) return;
     }
@@ -893,6 +895,7 @@ wss.on('connection', (ws, req) => {
   if (url.searchParams.get('mode') === 'flight') return FlightLobby.attach(ws, url);
   if (url.searchParams.get('mode') === 'ithren') return Ithren.attach(ws, url);
   if (url.searchParams.get('mode') === 'space') { const acct = Pay.checkToken(url.searchParams.get('token'))?.acct || null; return SpaceMmo.attach(ws, url, { ident: { acct, guest: url.searchParams.get('guest'), ip: wip }, pvp: SpaceWarPvp, tagOf: async id => { const g = await spaceGofRuntime; return g ? g.tagOf(id) : ''; }, flairOf: (id, cb) => id.acct ? require('./flair').tier(id.acct, cb) : 0, escortsOf: id => require('./space-escorts').of(id.acct) }); }
+  if (url.searchParams.get('mode') === 'homefront-war') return homefrontWar.attachWs(ws, url);
   const mode = url.searchParams.get('mode') === 'zombie' ? 'zombie' : 'tron';
   const pass = Pay.checkToken(url.searchParams.get('token'));   // optional sign-in: free play either way
   const want = (url.searchParams.get('look') || '').split(',').filter(Boolean), own = pass ? Pay.owned(pass.acct) : [], look = {};
@@ -1095,7 +1098,7 @@ AegisClips.start({ online: () => City.count() });
 Cams.start();   // YouTube live-cam refresh: no-op unless YT_API_KEY / Youtube_API is set   // no-op unless AEGIS_CLIPS=1
 server.listen(C.PORT, () => console.log(`burn-city-game :${C.PORT} free=true shop=on dryRun=${C.DRY_RUN} net=${C.NETWORK}`));
 // Homefront saves are cached in memory and written on a short timer; write them out before Fly stops the machine (SIGINT on deploy) or on SIGTERM.
-for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { try { Homefront.flush(); } catch (e) { console.error('[homefront] flush on', sig, 'failed', e?.message); } requestAudit.close(); try { require('./auth-sessions').close(); } catch {} process.exit(0); });
+for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { try { Homefront.flush(); homefrontWar.flush(); } catch (e) { console.error('[homefront] flush on', sig, 'failed', e?.message); } requestAudit.close(); try { require('./auth-sessions').close(); } catch {} process.exit(0); });
 Launchpad.start();
 Eco.start();
 AmmLock.start(Eco);

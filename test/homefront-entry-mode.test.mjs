@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 // Exercise the actual inline page handler, not a synthetic route copy.
-const html = readFileSync(new URL('../client/arena/homefront.html', import.meta.url), 'utf8');
+const html = readFileSync(new URL('../client/arena/homefront-classic.html', import.meta.url), 'utf8');
 const start = html.indexOf('async function worldAction(path,payload){');
 const end = html.indexOf('\nfunction startGraveyardWorld()', start);
 assert(start >= 0 && end > start, 'Homefront inline world action must be found');

@@ -100,7 +100,7 @@ assert.equal(S.siegeMemberModel({ id: 'x', brute: true }), 'human', 'brutes: the
 assert.ok(new Set(Array.from({ length: 40 }, (_, i) => S.siegeMemberModel({ id: 'm' + i }))).size === 2, 'regulars mix thin + human');
 assert.match(siege, /if \(hordeEnabled\(\)\) \{/); assert.match(siege, /box fallback/);
 assert.match(siege, /bodies\.visible = heads\.visible = false;/, 'boxes hidden only once the horde is ready');
-assert.match(readFileSync(new URL('./homefront.html', import.meta.url), 'utf8'), /createSiegeView\(THREE,scene,\{coarse:matchMedia\('\(pointer: coarse\)'\)\.matches,renderer,camera\}\)/);
+assert.match(readFileSync(new URL('./homefront-classic.html', import.meta.url), 'utf8'), /createSiegeView\(THREE,scene,\{coarse:matchMedia\('\(pointer: coarse\)'\)\.matches,renderer,camera\}\)/);
 { // siege horde in node: 30 members + 2 guards -> 3 draws, walkers walk, members at the wall attack
   const sm = await H.loadHordeModels(THREE, S.SIEGE_HORDE_MODELS, { lod: 'lo', capacity: 36, fetchFn, loadTexture: async () => null });
   const w = H.createHordeWriter(THREE, sm), mo = H.createHordeMotion(); w.begin();

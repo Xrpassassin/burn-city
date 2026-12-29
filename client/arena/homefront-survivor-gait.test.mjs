@@ -1,7 +1,7 @@
 // Homefront refuge survivors walk (NPC walking part 2): loads the real survivor.glb, fits it to 1.65 m like
-// homefront.html's fittedAsset, measures the Walk clip's ground speed and checks the planted feet barely slide at the
+// homefront-classic.html's fittedAsset, measures the Walk clip's ground speed and checks the planted feet barely slide at the
 // survivors' 1.1-1.34 m/s (vs timeScale 1 before); crossfades never restart a clip; turns are eased and rate-limited;
-// homefront.html is wired and keeps the old path behind ?gait=classic.
+// homefront-classic.html is wired and keeps the old path behind ?gait=classic.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -67,8 +67,8 @@ for (const v of [1.1, 1.22, 1.34]) {
   assert.ok(SG.easeYaw(3.0, -3.0, 1 / 60) > 3.0, 'turns the short way across +-pi');
   let z = 0; for (let i = 0; i < 120; i++) z = SG.easeYaw(z, 1.2, 1 / 60); assert.ok(Math.abs(z - 1.2) < 1e-3, 'settles on the target'); }
 
-// wiring in homefront.html, old path intact behind ?gait=classic
-{ const html = readFileSync(new URL('./homefront.html', import.meta.url), 'utf8');
+// wiring in homefront-classic.html, old path intact behind ?gait=classic
+{ const html = readFileSync(new URL('./homefront-classic.html', import.meta.url), 'utf8');
   assert.match(html, /import \* as SG from '\.\/homefront-survivor-gait\.mjs';/);
   assert.match(html, /if\(SG\.on&&actor\.walkAction&&actor\.idleAction\)\{actor\.moving=moving;actor\.working=working;SG\.blendSurvivor\(actor,dt,moving,working\)\}else if\(actor\.moving!==moving\|\|actor\.working!==working\)/, 'blend wired, classic switch kept');
   assert.match(html, /actor\.walkAction\.reset\(\)\.fadeIn\(\.15\)\.play\(\)/, 'classic reset path still there for ?gait=classic');

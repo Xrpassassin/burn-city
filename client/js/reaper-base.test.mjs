@@ -131,7 +131,7 @@ assert.match(read('../arena/index.html'),  /panel: false, model \}\)/, 'Tron NFT
 { const hf = read('../arena/homefront-community-art.mjs');
   assert.match(hf, /model:walker\?\.userData\?\.avatarSkin\?\.model/, 'Homefront NFT look uses the walker body');
   assert.match(hf, /avatarSkin\.model!=='gas-mask-guy'\)return false;/, 'licensed survivor only replaces an explicit Gas Mask Guy'); }
-assert.match(read('../arena/homefront.html'), /avatarSkin\?\.model==='hover-mage'\);/, 'Homefront refuge: no box backpack on the mage');
+assert.match(read('../arena/homefront-classic.html'), /avatarSkin\?\.model==='hover-mage'\);/, 'Homefront refuge: no box backpack on the mage');
 { const bt = read('../blacktide/blacktide.js');
   assert.match(bt, /model: getPlayerModel\(\)/); assert.doesNotMatch(bt, /mountAvatar:mountDefaultPlayerAvatar/, 'Blacktide helm/shore/tavern use the player body'); }
 assert.match(read('./tower-interior.js'), /getPlayerModel\(\) !== 'gas-mask-guy'/, 'tower interior: no Gas Mask Guy first-person body for mage players');

@@ -6,6 +6,7 @@ primary_region = "lax"
   DATA_DIR = "/data"
   DRY_RUN = "false"
   BURN_JOB_IN_SERVER = "true"
+  HOMEFRONT_PUBLIC = "1"
   SOCIAL_TOKENS = "IMM:rH1znLFaK7wtmDGRSu4WPEqHCuofuJHdHP,XRPYRO:rHqQ84DqPBbd5dRmhGAHrQ7eW3DCkbR9va,BUDZY:r9WdD3QspvnQSR71kmcffNDFyjPV2pdTdU"
 
 [mounts]

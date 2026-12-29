@@ -12,7 +12,7 @@ assert.ok(pts.every(p => p.x >= 0 && p.x <= 88 && p.y >= 0 && p.y <= 88), 'far p
 assert.deepEqual(minimapPoints({ players: [] }), [], 'no self → no points');
 assert.ok(HUD_TABS.includes('build') && NOT_MANAGED.includes('buildPanel'));
 
-const html = fs.readFileSync(new URL('./homefront.html', import.meta.url), 'utf8');
+const html = fs.readFileSync(new URL('./homefront-classic.html', import.meta.url), 'utf8');
 const hud = fs.readFileSync(new URL('./homefront-hud.mjs', import.meta.url), 'utf8');
 assert.ok(html.includes('body:not(.rpg-mode-workshop) #buildPanel{display:none!important}'), 'page hides the build panel outside workshop mode');
 assert.ok(/getElementById\('buildPanel'\)\?\.classList\.toggle\('hf-tab-off', mode !== 'workshop'\)/.test(hud), 'HUD hides the build panel outside workshop mode');

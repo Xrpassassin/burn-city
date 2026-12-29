@@ -1,0 +1,797 @@
+'use strict';
+// Homefront: Zombie War — Persistent 72-hour multi-sector zombie frontline war server.
+// Combines WHOLEHOG frontline war + Fallout 4 personal defendable Homefront settlements
+// (recruitable/assignable survivors & siege waves) + DayZ scavenging & Vehicle Blueprints
+// + Live PvP + Drivable/Flyable Vehicles (Truck, Bike, Car, Tank, Aircraft).
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const WAR_DURATION_MS = 72 * 3600 * 1000;
+const MAX_FORTIFICATIONS = 48;
+const MAX_CRATERS = 40;
+const MAX_ZOMBIES = 28;
+const MAX_TRUCK_CRATES = 4;
+
+const FORT_COSTS = Object.freeze({
+  sandbag: 25,
+  wire: 20,
+  trench: 35,
+  ammo: 30,
+  guardpost: 40,
+  artillery: 50,
+});
+
+const FORT_HP = Object.freeze({
+  sandbag: 260,
+  wire: 180,
+  trench: 420,
+  ammo: 200,
+  guardpost: 320,
+  artillery: 380,
+});
+
+const VEHICLE_COSTS = Object.freeze({
+  truck: 0,
+  bike: 60,
+  car: 95,
+  tank: 160,
+  aircraft: 200,
+});
+
+const SECTOR_TEMPLATES = [
+  { id: 'A', name: 'Rear Depot',          x: -120, z: 0,   radius: 26, capture: 100, owner: 'human',     supply: 400 },
+  { id: 'B', name: 'Wheatfield Trenches', x: -55,  z: -22, radius: 26, capture: 82,  owner: 'human',     supply: 140 },
+  { id: 'C', name: 'Poppy Ridge Outpost', x: 5,    z: 24,  radius: 26, capture: 48,  owner: 'contested', supply: 80  },
+  { id: 'D', name: 'Ashchurch Square',    x: 68,   z: -12, radius: 28, capture: 16,  owner: 'zombie',    supply: 30  },
+  { id: 'E', name: 'Infected Citadel',    x: 132,  z: 10,  radius: 28, capture: 0,   owner: 'zombie',    supply: 0   },
+];
+
+const DESTRUCTIBLE_ROOFS = [
+  { id: 'ash-church',  x: 68,  z: -26, r: 10 },
+  { id: 'ash-inn',     x: 54,  z: -4,  r: 8  },
+  { id: 'ash-bakery',  x: 80,  z: -2,  r: 8  },
+  { id: 'ash-barn',    x: 66,  z: 8,   r: 9  },
+  { id: 'ash-cottage', x: 52,  z: -22, r: 7  },
+  { id: 'cit-keep',    x: 130, z: 12,  r: 11 },
+  { id: 'cit-gate',    x: 114, z: 6,   r: 8  },
+];
+
+const ZOMBIE_TYPES = [
+  { type: 'shambler', hp: 85,  speed: 3.1, dmg: 14, weight: 42 },
+  { type: 'sprinter', hp: 60,  speed: 5.8, dmg: 12, weight: 26 },
+  { type: 'brute',    hp: 260, speed: 2.3, dmg: 28, weight: 14 },
+  { type: 'spitter',  hp: 75,  speed: 3.4, dmg: 18, weight: 10 },
+  { type: 'breaker',  hp: 340, speed: 2.5, dmg: 42, weight: 8  },
+];
+
+function ownerForCapture(c) {
+  if (c >= 70) return 'human';
+  if (c <= 30) return 'zombie';
+  return 'contested';
+}
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function dist2(ax, az, bx, bz) { const dx = ax - bx, dz = az - bz; return dx * dx + dz * dz; }
+
+function pickZombieType(rand = Math.random) {
+  let r = rand() * 100;
+  for (const zt of ZOMBIE_TYPES) {
+    r -= zt.weight;
+    if (r <= 0) return zt;
+  }
+  return ZOMBIE_TYPES[0];
+}
+
+function createFreshWar(warNumber = 1, now = Date.now(), history = []) {
+  return {
+    version: 1,
+    warNumber,
+    startedAt: now,
+    endsAt: now + WAR_DURATION_MS,
+    kills: 0,
+    revives: 0,
+    shellsFired: 0,
+    cratesDelivered: 0,
+    sectors: SECTOR_TEMPLATES.map(s => ({ ...s })),
+    stockpiles: {
+      depotMaterials: 600,
+      frontMaterials: 175,
+      artilleryShells: 16,
+    },
+    truck: {
+      x: -108,
+      z: 10,
+      rotY: 0,
+      speed: 0,
+      driverId: null,
+      crates: ['supply', 'shell'],
+    },
+    vehicles: [
+      { id: 'v-bike-0', type: 'bike', x: -102, y: 0, z: -8, rotY: 0.4, hp: 140, maxHp: 140, driverId: null },
+    ],
+    artillery: {
+      x: 10,
+      z: 28,
+      yaw: -0.55,
+      pitch: 0.42,
+      shells: 10,
+      gunnerId: null,
+      lastFireAt: 0,
+    },
+    fortifications: [
+      { id: 'f-init-1', type: 'sandbag', x: -50, z: -18, rotY: 0.15, hp: 260, maxHp: 260, owner: 'garrison', builtAt: now },
+      { id: 'f-init-2', type: 'sandbag', x: -49, z: -26, rotY: -0.1, hp: 260, maxHp: 260, owner: 'garrison', builtAt: now },
+      { id: 'f-init-3', type: 'wire',    x: -42, z: -22, rotY: 0.0,  hp: 180, maxHp: 180, owner: 'garrison', builtAt: now },
+      { id: 'f-init-4', type: 'ammo',    x: -60, z: -20, rotY: 0.0,  hp: 200, maxHp: 200, owner: 'garrison', builtAt: now },
+    ],
+    destroyedRoofs: [],
+    craters: [
+      { x: -18, z: 4, r: 4.5 },
+      { x: 24,  z: 8, r: 5.2 },
+      { x: 42,  z: -6, r: 4.8 },
+    ],
+    settlements: {},
+    worldLoot: [
+      { id: 'l-1',  kind: 'food',        x: -44, z: -24, takenAt: 0 },
+      { id: 'l-2',  kind: 'ammo',        x: -36, z: -12, takenAt: 0 },
+      { id: 'l-3',  kind: 'water',       x: 2,   z: 20,  takenAt: 0 },
+      { id: 'l-4',  kind: 'materials',   x: 14,  z: 16,  takenAt: 0 },
+      { id: 'l-5',  kind: 'medkit',      x: 54,  z: -10, takenAt: 0 },
+      { id: 'l-6',  kind: 'ammo',        x: 68,  z: -18, takenAt: 0 },
+      { id: 'l-7',  kind: 'food',        x: 78,  z: -8,  takenAt: 0 },
+      { id: 'l-8',  kind: 'materials',   x: 64,  z: 2,   takenAt: 0 },
+      { id: 'l-9',  kind: 'shells',      x: 84,  z: 4,   takenAt: 0 },
+      { id: 'l-10', kind: 'medkit',      x: 116, z: 2,   takenAt: 0 },
+      { id: 'l-11', kind: 'materials',   x: 126, z: 16,  takenAt: 0 },
+      { id: 'l-12', kind: 'water',       x: 50,  z: -26, takenAt: 0 },
+      { id: 'bp-1', kind: 'bp_bike',     x: -40, z: -18, takenAt: 0 },
+      { id: 'bp-2', kind: 'bp_car',      x: 12,  z: 20,  takenAt: 0 },
+      { id: 'bp-3', kind: 'bp_tank',     x: 72,  z: -14, takenAt: 0 },
+      { id: 'bp-4', kind: 'bp_aircraft', x: 124, z: 8,   takenAt: 0 },
+    ],
+    strandedSurvivors: [
+      { id: 'str-1', name: 'Cpl. Reyes',  x: -34, z: -32, rescued: false },
+      { id: 'str-2', name: 'Dr. Lin',     x: 18,  z: 34,  rescued: false },
+      { id: 'str-3', name: 'Sapper Cole', x: 60,  z: -16, rescued: false },
+      { id: 'str-4', name: 'Scout Vance', x: 86,  z: 10,  rescued: false },
+    ],
+    history: history.slice(-5),
+  };
+}
+
+function createHomefrontWar({ dataDir } = {}) {
+  const resolvedDir = dataDir || process.env.DATA_DIR || (fs.existsSync('/data') ? '/data' : path.join(__dirname, '..', 'data'));
+  const filePath = path.join(resolvedDir, 'homefront-war.json');
+
+  let state = loadState();
+  let dirty = false;
+  let saveTimer = null;
+  let zombieSeq = 1;
+  let fortSeq = 1;
+  let playerSeq = 1;
+
+  const players = new Map();
+  const zombies = new Map();
+
+  function loadState() {
+    try {
+      if (fs.existsSync(filePath)) {
+        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        if (parsed && parsed.version === 1 && Array.isArray(parsed.sectors) && parsed.sectors.length === 5) {
+          parsed.truck.driverId = null;
+          parsed.artillery.gunnerId = null;
+          for (const v of (parsed.vehicles || [])) v.driverId = null;
+          return parsed;
+        }
+      }
+    } catch (err) {
+      console.error('[homefront-war] load failed, starting fresh war:', err?.message);
+    }
+    return createFreshWar(1, Date.now(), []);
+  }
+
+  function scheduleSave() {
+    dirty = true;
+    if (saveTimer) return;
+    saveTimer = setTimeout(() => { saveTimer = null; flush(); }, 1500);
+    if (saveTimer.unref) saveTimer.unref();
+  }
+
+  function flush() {
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+    if (!dirty) return;
+    dirty = false;
+    try {
+      fs.mkdirSync(resolvedDir, { recursive: true });
+      const tmp = filePath + '.tmp';
+      const copy = {
+        ...state,
+        truck: { ...state.truck, driverId: null },
+        artillery: { ...state.artillery, gunnerId: null },
+        vehicles: (state.vehicles || []).map(v => ({ ...v, driverId: null })),
+      };
+      fs.writeFileSync(tmp, JSON.stringify(copy), 'utf8');
+      fs.renameSync(tmp, filePath);
+    } catch (err) {
+      console.error('[homefront-war] flush failed:', err?.message);
+    }
+  }
+
+  function getSettlement(ownerKey = 'default') {
+    const key = String(ownerKey || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'default';
+    if (!state.settlements) state.settlements = {};
+    if (!state.settlements[key]) {
+      state.settlements[key] = {
+        owner: key,
+        name: 'Homefront Outpost',
+        defenseRating: 25,
+        siegeWave: 1,
+        food: 85,
+        water: 85,
+        materials: 175,
+        pvpKills: 0,
+        unlockedBlueprints: ['truck', 'bike'],
+        survivors: [
+          { id: 's-1', name: 'Pvt. Miller', role: 'guard',     hp: 100, x: -112, z: -6 },
+          { id: 's-2', name: 'Doc Morales', role: 'medic',     hp: 100, x: -116, z: 5  },
+          { id: 's-3', name: 'Eng. Briggs', role: 'scavenger', hp: 100, x: -122, z: -2 },
+        ],
+      };
+      scheduleSave();
+    }
+    return state.settlements[key];
+  }
+
+  function broadcast(msg, excludeId = null) {
+    const raw = JSON.stringify(msg);
+    for (const p of players.values()) {
+      if (excludeId && p.id === excludeId) continue;
+      if (p.ws && p.ws.readyState === 1) {
+        try { p.ws.send(raw); } catch {}
+      }
+    }
+  }
+
+  function spawnZombieNear(sector, forcedType = null) {
+    if (zombies.size >= MAX_ZOMBIES) return null;
+    const zt = forcedType ? (ZOMBIE_TYPES.find(t => t.type === forcedType) || ZOMBIE_TYPES[0]) : pickZombieType();
+    const ang = Math.random() * Math.PI * 2;
+    const rad = 6 + Math.random() * 18;
+    const id = 'z' + (zombieSeq++);
+    const z = {
+      id,
+      type: zt.type,
+      x: clamp(sector.x + Math.cos(ang) * rad, -155, 165),
+      z: clamp(sector.z + Math.sin(ang) * rad, -110, 110),
+      yaw: Math.PI,
+      hp: zt.hp,
+      maxHp: zt.hp,
+      speed: zt.speed,
+      dmg: zt.dmg,
+      spottedUntil: 0,
+    };
+    zombies.set(id, z);
+    return z;
+  }
+
+  function seedInitialZombies() {
+    const contested = state.sectors.filter(s => s.owner !== 'human');
+    const targets = contested.length ? contested : [state.sectors[3], state.sectors[4]];
+    for (let i = 0; i < 16; i++) spawnZombieNear(targets[i % targets.length]);
+  }
+  seedInitialZombies();
+
+  function publicState(ownerKey = 'default') {
+    const now = Date.now();
+    return {
+      warNumber: state.warNumber,
+      startedAt: state.startedAt,
+      endsAt: state.endsAt,
+      remainingMs: Math.max(0, state.endsAt - now),
+      kills: state.kills,
+      revives: state.revives,
+      shellsFired: state.shellsFired,
+      cratesDelivered: state.cratesDelivered,
+      sectors: state.sectors,
+      stockpiles: state.stockpiles,
+      truck: state.truck,
+      vehicles: state.vehicles || [],
+      artillery: state.artillery,
+      fortifications: state.fortifications,
+      destroyedRoofs: state.destroyedRoofs,
+      craters: state.craters,
+      settlement: getSettlement(ownerKey),
+      worldLoot: (state.worldLoot || []).filter(l => !l.takenAt || now - l.takenAt > 90000),
+      strandedSurvivors: (state.strandedSurvivors || []).filter(s => !s.rescued),
+      history: state.history,
+      playersOnline: players.size,
+      zombies: [...zombies.values()].map(z => ({
+        id: z.id, type: z.type, x: +z.x.toFixed(1), z: +z.z.toFixed(1),
+        yaw: +z.yaw.toFixed(2), hp: z.hp, maxHp: z.maxHp, spotted: z.spottedUntil > now,
+      })),
+    };
+  }
+
+  function checkWarRollover(now = Date.now()) {
+    const allHuman = state.sectors.every(s => s.capture >= 99);
+    const allZombie = state.sectors.every(s => s.capture <= 1);
+    const expired = now >= state.endsAt;
+    if (!allHuman && !allZombie && !expired) return false;
+
+    const humanSectors = state.sectors.filter(s => s.owner === 'human').length;
+    const outcome = allHuman ? 'human_victory' : allZombie ? 'zombie_overrun' : (humanSectors >= 3 ? 'human_hold' : 'stalemate');
+    const summary = {
+      warNumber: state.warNumber,
+      outcome,
+      startedAt: state.startedAt,
+      endedAt: now,
+      kills: state.kills,
+      revives: state.revives,
+      shellsFired: state.shellsFired,
+      cratesDelivered: state.cratesDelivered,
+      humanSectors,
+    };
+    const prevSettlements = state.settlements || {};
+    state = createFreshWar(state.warNumber + 1, now, [...(state.history || []), summary].slice(-5));
+    state.settlements = prevSettlements; // personal Homefronts carry over across wars!
+    zombies.clear();
+    seedInitialZombies();
+    scheduleSave();
+    broadcast({ t: 'war_roll', summary, war: publicState() });
+    return true;
+  }
+
+  function applyAction(action, actor = 'soldier', now = Date.now()) {
+    if (!action || typeof action !== 'object') return { ok: false, error: 'bad_action' };
+    const type = String(action.type || '');
+
+    if (type === 'build') {
+      const ftype = String(action.fortType || '');
+      const cost = FORT_COSTS[ftype];
+      if (!cost) return { ok: false, error: 'invalid_fort_type' };
+      if (state.fortifications.length >= MAX_FORTIFICATIONS) return { ok: false, error: 'fort_limit' };
+      const x = clamp(Number(action.x) || 0, -160, 160);
+      const z = clamp(Number(action.z) || 0, -110, 110);
+      const rotY = Number(action.rotY) || 0;
+      if (state.stockpiles.frontMaterials < cost) return { ok: false, error: 'insufficient_materials', needed: cost, have: state.stockpiles.frontMaterials };
+      state.stockpiles.frontMaterials -= cost;
+      const fort = {
+        id: 'f-' + (fortSeq++) + '-' + crypto.randomBytes(2).toString('hex'),
+        type: ftype,
+        x: +x.toFixed(2),
+        z: +z.toFixed(2),
+        rotY: +rotY.toFixed(3),
+        hp: FORT_HP[ftype],
+        maxHp: FORT_HP[ftype],
+        owner: String(actor).slice(0, 24),
+        builtAt: now,
+      };
+      state.fortifications.push(fort);
+      scheduleSave();
+      broadcast({ t: 'fort_add', fort, stockpiles: state.stockpiles });
+      return { ok: true, fort, stockpiles: state.stockpiles };
+    }
+
+    if (type === 'load_crate') {
+      const kind = action.kind === 'shell' ? 'shell' : 'supply';
+      if (state.truck.crates.length >= MAX_TRUCK_CRATES) return { ok: false, error: 'truck_full' };
+      if (kind === 'supply') {
+        if (state.stockpiles.depotMaterials < 50) return { ok: false, error: 'depot_empty' };
+        state.stockpiles.depotMaterials -= 50;
+      }
+      state.truck.crates.push(kind);
+      scheduleSave();
+      broadcast({ t: 'truck', truck: state.truck, stockpiles: state.stockpiles });
+      return { ok: true, truck: state.truck, stockpiles: state.stockpiles };
+    }
+
+    if (type === 'unload_crate') {
+      if (!state.truck.crates.length) return { ok: false, error: 'truck_empty' };
+      const kind = state.truck.crates.pop();
+      scheduleSave();
+      broadcast({ t: 'truck', truck: state.truck });
+      return { ok: true, kind, truck: state.truck };
+    }
+
+    if (type === 'deliver_crate') {
+      const kind = action.kind === 'shell' ? 'shell' : 'supply';
+      if (kind === 'shell') {
+        state.artillery.shells = Math.min(30, state.artillery.shells + 4);
+        state.stockpiles.artilleryShells += 4;
+      } else {
+        state.stockpiles.frontMaterials = Math.min(999, state.stockpiles.frontMaterials + 75);
+      }
+      state.cratesDelivered += 1;
+      scheduleSave();
+      broadcast({ t: 'stock', stockpiles: state.stockpiles, artillery: state.artillery, cratesDelivered: state.cratesDelivered });
+      return { ok: true, stockpiles: state.stockpiles, artillery: state.artillery };
+    }
+
+    if (type === 'fire_artillery') {
+      if (now - state.artillery.lastFireAt < 1800) return { ok: false, error: 'reloading' };
+      if (state.artillery.shells <= 0) return { ok: false, error: 'no_shells' };
+      const tx = clamp(Number(action.tx) || 68, -160, 165);
+      const tz = clamp(Number(action.tz) || -12, -110, 110);
+      const yaw = Number(action.yaw) || state.artillery.yaw;
+      const pitch = clamp(Number(action.pitch) || state.artillery.pitch, 0.15, 1.1);
+      state.artillery.shells -= 1;
+      state.artillery.yaw = +yaw.toFixed(3);
+      state.artillery.pitch = +pitch.toFixed(3);
+      state.artillery.lastFireAt = now;
+      state.shellsFired += 1;
+
+      const blastR = 14;
+      let killed = 0;
+      for (const [zid, z] of zombies) {
+        if (dist2(z.x, z.z, tx, tz) <= blastR * blastR) {
+          zombies.delete(zid);
+          killed++;
+          state.kills++;
+        }
+      }
+      const newlyDestroyed = [];
+      for (const roof of DESTRUCTIBLE_ROOFS) {
+        if (state.destroyedRoofs.includes(roof.id)) continue;
+        if (dist2(roof.x, roof.z, tx, tz) <= (blastR + roof.r) * (blastR + roof.r)) {
+          state.destroyedRoofs.push(roof.id);
+          newlyDestroyed.push(roof.id);
+        }
+      }
+      const crater = { x: +tx.toFixed(1), z: +tz.toFixed(1), r: 5.5 };
+      state.craters.push(crater);
+      if (state.craters.length > MAX_CRATERS) state.craters.shift();
+
+      for (const s of state.sectors) {
+        if (dist2(s.x, s.z, tx, tz) <= (s.radius + blastR) * (s.radius + blastR)) {
+          s.capture = clamp(s.capture + 6 + killed * 2, 0, 100);
+          s.owner = ownerForCapture(s.capture);
+        }
+      }
+      scheduleSave();
+      broadcast({
+        t: 'arty_boom', tx: +tx.toFixed(1), tz: +tz.toFixed(1),
+        yaw: state.artillery.yaw, pitch: state.artillery.pitch,
+        shells: state.artillery.shells, killed, newlyDestroyed, crater, sectors: state.sectors,
+      });
+      checkWarRollover(now);
+      return { ok: true, tx, tz, killed, newlyDestroyed, shells: state.artillery.shells };
+    }
+
+    if (type === 'zombie_hit') {
+      const zid = String(action.id || '');
+      const dmg = clamp(Number(action.dmg) || 25, 1, 500);
+      const z = zombies.get(zid);
+      if (!z) return { ok: false, error: 'not_found' };
+      z.hp -= dmg;
+      let killed = false;
+      if (z.hp <= 0) {
+        killed = true;
+        zombies.delete(zid);
+        state.kills += 1;
+        for (const s of state.sectors) {
+          if (dist2(s.x, s.z, z.x, z.z) <= (s.radius + 12) * (s.radius + 12)) {
+            s.capture = clamp(s.capture + 2.5, 0, 100);
+            s.owner = ownerForCapture(s.capture);
+          }
+        }
+        scheduleSave();
+        checkWarRollover(now);
+      }
+      broadcast({ t: 'z_hit', id: zid, hp: Math.max(0, z.hp), killed, kills: state.kills });
+      return { ok: true, killed, hp: Math.max(0, z.hp) };
+    }
+
+    if (type === 'spot_flare') {
+      const fx = clamp(Number(action.x) || 0, -165, 165);
+      const fz = clamp(Number(action.z) || 0, -110, 110);
+      const spotted = [];
+      for (const z of zombies.values()) {
+        if (dist2(z.x, z.z, fx, fz) <= 45 * 45) { z.spottedUntil = now + 15000; spotted.push(z.id); }
+      }
+      broadcast({ t: 'flare', x: fx, z: fz, spotted });
+      return { ok: true, spotted };
+    }
+
+    if (type === 'revive') {
+      state.revives += 1;
+      const targetId = String(action.targetId || '');
+      const tp = players.get(targetId);
+      if (tp) { tp.downed = false; tp.hp = 65; }
+      scheduleSave();
+      broadcast({ t: 'revive', targetId, revives: state.revives, by: actor });
+      return { ok: true, revives: state.revives };
+    }
+
+    if (type === 'recruit_survivor') {
+      const st = getSettlement(action.owner || actor);
+      const sid = String(action.survivorId || '');
+      const stranded = (state.strandedSurvivors || []).find(s => s.id === sid && !s.rescued);
+      if (!stranded) return { ok: false, error: 'not_found' };
+      if (st.survivors.length >= 8) return { ok: false, error: 'settlement_full' };
+      stranded.rescued = true;
+      const role = ['guard', 'scavenger', 'medic', 'artillery'].includes(action.role) ? action.role : 'guard';
+      const recruited = {
+        id: 's-' + (st.survivors.length + 1) + '-' + crypto.randomBytes(2).toString('hex'),
+        name: stranded.name,
+        role,
+        hp: 100,
+        x: -114 + (Math.random() - 0.5) * 14,
+        z: (Math.random() - 0.5) * 16,
+      };
+      st.survivors.push(recruited);
+      st.defenseRating = Math.min(200, st.defenseRating + (role === 'guard' ? 15 : 8));
+      scheduleSave();
+      broadcast({ t: 'survivor_recruited', strandedId: sid, recruited, settlement: st });
+      return { ok: true, recruited, settlement: st };
+    }
+
+    if (type === 'assign_survivor') {
+      const st = getSettlement(action.owner || actor);
+      const sid = String(action.survivorId || '');
+      const role = String(action.role || 'guard');
+      if (!['guard', 'scavenger', 'medic', 'artillery'].includes(role)) return { ok: false, error: 'bad_role' };
+      const sv = st.survivors.find(s => s.id === sid);
+      if (!sv) return { ok: false, error: 'not_found' };
+      sv.role = role;
+      st.defenseRating = 20 + st.survivors.filter(s => s.role === 'guard').length * 15 + state.fortifications.length * 4;
+      scheduleSave();
+      return { ok: true, survivor: sv, settlement: st };
+    }
+
+    if (type === 'scavenge_loot') {
+      const st = getSettlement(action.owner || actor);
+      const lid = String(action.lootId || '');
+      const item = (state.worldLoot || []).find(l => l.id === lid);
+      if (!item || (item.takenAt && now - item.takenAt <= 90000)) return { ok: false, error: 'loot_gone' };
+      item.takenAt = now;
+      if (item.kind === 'materials') {
+        state.stockpiles.frontMaterials = Math.min(999, state.stockpiles.frontMaterials + 40);
+        st.materials = Math.min(999, (st.materials || 0) + 40);
+      } else if (item.kind === 'shells') {
+        state.artillery.shells = Math.min(30, state.artillery.shells + 3);
+      } else if (item.kind === 'food') {
+        st.food = Math.min(100, st.food + 25);
+      } else if (item.kind === 'water') {
+        st.water = Math.min(100, st.water + 25);
+      } else if (item.kind.startsWith('bp_')) {
+        const vType = item.kind.slice(3);
+        if (!st.unlockedBlueprints) st.unlockedBlueprints = ['truck', 'bike'];
+        if (!st.unlockedBlueprints.includes(vType)) st.unlockedBlueprints.push(vType);
+      }
+      scheduleSave();
+      broadcast({ t: 'loot_taken', id: lid, kind: item.kind, stockpiles: state.stockpiles, artillery: state.artillery });
+      return { ok: true, kind: item.kind, stockpiles: state.stockpiles, settlement: st };
+    }
+
+    if (type === 'trigger_siege') {
+      const st = getSettlement(action.owner || actor);
+      st.siegeWave = (st.siegeWave || 1) + 1;
+      const spawned = [];
+      for (let i = 0; i < Math.min(8, 3 + st.siegeWave); i++) {
+        const z = spawnZombieNear({ x: -86, z: (Math.random() - 0.5) * 34 });
+        if (z) spawned.push(z);
+      }
+      scheduleSave();
+      broadcast({ t: 'siege_wave', wave: st.siegeWave, count: spawned.length });
+      return { ok: true, wave: st.siegeWave, spawned: spawned.length };
+    }
+
+    if (type === 'build_vehicle') {
+      const st = getSettlement(action.owner || actor);
+      const vType = String(action.vehicleType || '');
+      const cost = VEHICLE_COSTS[vType];
+      if (cost === undefined || vType === 'truck') return { ok: false, error: 'invalid_vehicle' };
+      const unlocked = st.unlockedBlueprints || ['truck', 'bike'];
+      if (!unlocked.includes(vType)) return { ok: false, error: 'blueprint_locked', vehicleType: vType };
+      if (state.stockpiles.frontMaterials < cost) return { ok: false, error: 'insufficient_materials', needed: cost, have: state.stockpiles.frontMaterials };
+      if (!state.vehicles) state.vehicles = [];
+      if (state.vehicles.length >= 10) state.vehicles.shift();
+      state.stockpiles.frontMaterials -= cost;
+      const maxHp = vType === 'tank' ? 500 : vType === 'car' ? 280 : vType === 'aircraft' ? 240 : 140;
+      const veh = {
+        id: 'v-' + vType + '-' + crypto.randomBytes(2).toString('hex'),
+        type: vType,
+        x: clamp(Number(action.x) || -106, -158, 158),
+        y: Number(action.y) || 0,
+        z: clamp(Number(action.z) || -12, -108, 108),
+        rotY: Number(action.rotY) || 0,
+        hp: maxHp,
+        maxHp,
+        driverId: null,
+        owner: String(actor).slice(0, 24),
+      };
+      state.vehicles.push(veh);
+      scheduleSave();
+      broadcast({ t: 'veh_add', vehicle: veh, stockpiles: state.stockpiles });
+      return { ok: true, vehicle: veh, stockpiles: state.stockpiles };
+    }
+
+    if (type === 'pvp_hit') {
+      const targetId = String(action.targetId || '');
+      const dmg = clamp(Number(action.dmg) || 25, 1, 200);
+      const tp = players.get(targetId);
+      if (!tp) return { ok: false, error: 'target_not_found' };
+      if (tp.x < -98) return { ok: false, error: 'safe_zone' };
+      tp.hp = Math.max(0, (tp.hp || 100) - dmg);
+      let killed = false;
+      if (tp.hp <= 0) {
+        killed = true;
+        tp.downed = true;
+        const st = getSettlement(action.owner || actor);
+        st.pvpKills = (st.pvpKills || 0) + 1;
+        scheduleSave();
+      }
+      broadcast({ t: 'pvp_hit', targetId, by: actor, hp: tp.hp, killed });
+      return { ok: true, targetId, hp: tp.hp, killed };
+    }
+
+    return { ok: false, error: 'unknown_action' };
+  }
+
+  function tick(now = Date.now()) {
+    checkWarRollover(now);
+
+    if (state.stockpiles.depotMaterials < 600) {
+      state.stockpiles.depotMaterials = Math.min(600, state.stockpiles.depotMaterials + 1);
+    }
+
+    if (players.size > 0 && zombies.size < 20) {
+      const spawnSectors = state.sectors.filter(s => s.owner !== 'human');
+      const pick = spawnSectors.length ? spawnSectors[Math.floor(Math.random() * spawnSectors.length)] : state.sectors[4];
+      spawnZombieNear(pick);
+    }
+
+    const dt = 0.5;
+    const pList = [...players.values()].filter(p => !p.downed);
+    for (const z of zombies.values()) {
+      let tx = -55, tz = -22, bestD2 = Infinity;
+      for (const p of pList) {
+        const d2 = dist2(z.x, z.z, p.x, p.z);
+        if (d2 < bestD2 && d2 < 85 * 85) { bestD2 = d2; tx = p.x; tz = p.z; }
+      }
+      if (bestD2 === Infinity) {
+        const targetSec = state.sectors.find(s => s.owner === 'contested') || state.sectors[1];
+        tx = targetSec.x; tz = targetSec.z;
+      }
+      const dx = tx - z.x, dz = tz - z.z;
+      const d = Math.hypot(dx, dz) || 1;
+      if (d > 1.8) {
+        z.x = clamp(z.x + (dx / d) * z.speed * dt, -155, 165);
+        z.z = clamp(z.z + (dz / d) * z.speed * dt, -110, 110);
+        z.yaw = Math.atan2(dx, dz);
+      }
+      for (let i = state.fortifications.length - 1; i >= 0; i--) {
+        const f = state.fortifications[i];
+        if (dist2(z.x, z.z, f.x, f.z) < 9) {
+          f.hp -= (z.type === 'breaker' ? 18 : 4);
+          if (f.hp <= 0) {
+            state.fortifications.splice(i, 1);
+            broadcast({ t: 'fort_del', id: f.id });
+            scheduleSave();
+          }
+          break;
+        }
+      }
+    }
+
+    if (players.size > 0) {
+      let changed = false;
+      for (const s of state.sectors) {
+        let humans = 0, zeds = 0;
+        const r2 = s.radius * s.radius;
+        for (const p of pList) if (dist2(p.x, p.z, s.x, s.z) <= r2) humans++;
+        for (const z of zombies.values()) if (dist2(z.x, z.z, s.x, s.z) <= r2) zeds++;
+        if (humans > 0 || zeds > 0) {
+          const prev = s.capture;
+          s.capture = clamp(+(s.capture + humans * 1.4 - zeds * 0.25).toFixed(1), 0, 100);
+          s.owner = ownerForCapture(s.capture);
+          if (Math.abs(s.capture - prev) >= 0.5) changed = true;
+        }
+      }
+      if (changed) scheduleSave();
+      broadcast({
+        t: 'snap',
+        s: state.sectors.map(s => [s.id, Math.round(s.capture), s.owner[0]]),
+        tr: [+state.truck.x.toFixed(1), +state.truck.z.toFixed(1), +state.truck.rotY.toFixed(2), state.truck.driverId, state.truck.crates],
+        z: [...zombies.values()].map(z => [z.id, z.type[0], +z.x.toFixed(1), +z.z.toFixed(1), +z.yaw.toFixed(2), z.hp, z.spottedUntil > now ? 1 : 0]),
+        p: [...players.values()].map(p => [p.id, p.cls[0], +p.x.toFixed(1), +p.y.toFixed(1), +p.z.toFixed(1), +p.yaw.toFixed(2), p.downed ? 1 : 0, p.carrying ? p.carrying[0] : '']),
+      });
+    }
+  }
+
+  let tickTimer = null;
+  function start() {
+    if (tickTimer) return;
+    tickTimer = setInterval(() => tick(), 500);
+    if (tickTimer.unref) tickTimer.unref();
+  }
+  function stop() {
+    if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+  }
+
+  function attachWs(ws, url) {
+    const id = 'p' + (playerSeq++);
+    const name = String(url.searchParams.get('name') || ('Soldier-' + id)).slice(0, 18);
+    const owner = url.searchParams.get('owner') || name;
+    const p = {
+      id, ws, name, cls: 'rifleman',
+      x: -115, y: 1.7, z: 0, yaw: Math.PI / 2, pitch: 0,
+      hp: 100, downed: false, carrying: null, lastSeen: Date.now(),
+    };
+    players.set(id, p);
+    try { ws.send(JSON.stringify({ t: 'init', id, war: publicState(owner) })); } catch {}
+
+    ws.on('message', raw => {
+      if (raw.length > 512) return;
+      let m;
+      try { m = JSON.parse(String(raw)); } catch { return; }
+      p.lastSeen = Date.now();
+      if (m.t === 'mv') {
+        p.x = clamp(Number(m.x) || p.x, -165, 165);
+        p.y = clamp(Number(m.y) || p.y, -4, 95);
+        p.z = clamp(Number(m.z) || p.z, -115, 115);
+        p.yaw = Number(m.yaw) || 0;
+        p.pitch = Number(m.pitch) || 0;
+        if (m.cls && ['rifleman', 'engineer', 'scout', 'medic'].includes(m.cls)) p.cls = m.cls;
+        if (typeof m.downed === 'boolean') p.downed = m.downed;
+        if (m.carrying === null || m.carrying === 'supply' || m.carrying === 'shell') p.carrying = m.carrying;
+      } else if (m.t === 'shot') {
+        broadcast({ t: 'shot', id, fx: m.fx, fy: m.fy, fz: m.fz, tx: m.tx, ty: m.ty, tz: m.tz }, id);
+      } else if (m.t === 'truck_mv') {
+        if (!state.truck.driverId || state.truck.driverId === id) {
+          state.truck.driverId = id;
+          state.truck.x = clamp(Number(m.x) || state.truck.x, -160, 160);
+          state.truck.z = clamp(Number(m.z) || state.truck.z, -110, 110);
+          state.truck.rotY = Number(m.rotY) || 0;
+          state.truck.speed = clamp(Number(m.sp) || 0, -12, 22);
+        }
+      } else if (m.t === 'truck_exit') {
+        if (state.truck.driverId === id) { state.truck.driverId = null; state.truck.speed = 0; scheduleSave(); }
+      } else if (m.t === 'veh_mv') {
+        const v = (state.vehicles || []).find(x => x.id === m.id);
+        if (v && (!v.driverId || v.driverId === id)) {
+          v.driverId = id;
+          v.x = clamp(Number(m.x) || v.x, -162, 162);
+          v.y = clamp(Number(m.y) || 0, -5, 95);
+          v.z = clamp(Number(m.z) || v.z, -112, 112);
+          v.rotY = Number(m.rotY) || 0;
+        }
+      } else if (m.t === 'veh_exit') {
+        const v = (state.vehicles || []).find(x => x.id === m.id);
+        if (v && v.driverId === id) { v.driverId = null; scheduleSave(); }
+      } else if (m.t === 'act') {
+        const res = applyAction(m.a, p.name);
+        try { ws.send(JSON.stringify({ t: 'act_res', reqId: m.reqId, res })); } catch {}
+      }
+    });
+
+    ws.on('close', () => {
+      if (state.truck.driverId === id) state.truck.driverId = null;
+      if (state.artillery.gunnerId === id) state.artillery.gunnerId = null;
+      for (const v of (state.vehicles || [])) if (v.driverId === id) v.driverId = null;
+      players.delete(id);
+    });
+  }
+
+  async function handleHttp(req, res, url, { json, gate, ip, body }) {
+    if (url.pathname === '/api/homefront/war/state' && req.method === 'GET') {
+      return json(res, 200, publicState(url.searchParams.get('owner') || 'default'));
+    }
+    if (url.pathname === '/api/homefront/war/action' && req.method === 'POST') {
+      if (gate && gate('hf-war:' + ip, 120, 60000)) return json(res, 429, { error: 'slow_down' });
+      const b = await body();
+      const out = applyAction(b, b?.actor || 'soldier');
+      return json(res, out.ok ? 200 : 400, out);
+    }
+    return false;
+  }
+
+  return {
+    start, stop, flush, tick, attachWs, handleHttp, applyAction, publicState,
+    getState: () => state,
+    FORT_COSTS, VEHICLE_COSTS, DESTRUCTIBLE_ROOFS, WAR_DURATION_MS,
+  };
+}
+
+module.exports = { createHomefrontWar, FORT_COSTS, VEHICLE_COSTS, DESTRUCTIBLE_ROOFS, WAR_DURATION_MS, SECTOR_TEMPLATES };

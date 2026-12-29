@@ -16,7 +16,7 @@ run(j, m, v, 10, {}); assert.equal(m.y, 0); assert.equal(m.onGround, true); asse
 run(j, m, v, 2.5, {}); assert.ok(j.fuel > 0.99, 'refuels on the ground (0.5 tank/s)');
 // Landing on a gun-platform deck height floor.
 m = { y: 3.5, vy: 0, onGround: false }; j = { on: true, fuel: 0.5 }; run(j, m, v, 6, {}, 2.4); assert.equal(m.y, 2.4, 'lands on the deck floor');
-const html = fs.readFileSync(new URL('./homefront.html', import.meta.url), 'utf8');
+const html = fs.readFileSync(new URL('./homefront-classic.html', import.meta.url), 'utf8');
 assert.ok(html.includes("import { createYardJetpack } from './homefront-jetpack.mjs'"));
 assert.ok(html.includes('const jv=!constructionView&&yardJet?yardJet.step('), 'jet is off while building');
 assert.ok(html.includes('yardJet?.setHidden(constructionView)'), 'JET control hidden in build mode');

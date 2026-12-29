@@ -57,7 +57,7 @@ try {
   const guestSource=readFileSync('client/arena/homefront-guest.mjs','utf8');
   assert(!/localStorage\.setItem|sessionStorage/.test(guestSource),
     'a reload does not preserve disposable guest credentials');
-  const html=readFileSync('client/arena/homefront.html','utf8');
+  const html=readFileSync('client/arena/homefront-classic.html','utf8');
   assert(html.includes('await startGuest(API)'), 'unauthenticated visitors start playable guest world');
   assert(html.includes('Connect wallet to save'), 'save boundary clearly presented');
   assert(html.includes('endGuest();location.reload()'),

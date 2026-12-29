@@ -284,7 +284,7 @@ export function createSim({ streets, junctions, cap = 120, seed = 7, minFill = .
     return false;
   }
   function endLC(car) { if (!car.lc) return; const g = car.lc.from.ghosts, k = g.indexOf(car); if (k >= 0) g.splice(k, 1); car.lc = null; }
-  function remove(car) { endLC(car); if (car.mergeInto) { car.mergeInto.wantIn.delete(car); car.mergeInto = null; } const a = car.lane.cars, k = a.indexOf(car); if (k >= 0) a.splice(k, 1); if (car.lane.kind === 'conn') { car.lane.occ = Math.max(0, car.lane.occ - 1); if (LONG(car)) car.lane.big = Math.max(0, (car.lane.big || 0) - 1); } if (car.next && car.commit && car.next.kind === 'conn') { car.next.occ = Math.max(0, car.next.occ - 1); if (LONG(car)) car.next.big = Math.max(0, (car.next.big || 0) - 1); } car.on = false; car.lane = null; car.commit = false; st.active--; st.despawned++; }
+  function remove(car) { endLC(car); if (car.mergeInto) { car.mergeInto.wantIn.delete(car); car.mergeInto = null; } const a = car.lane.cars, k = a.indexOf(car); if (k >= 0) a.splice(k, 1); if (car.lane.kind === 'conn') { car.lane.occ = Math.max(0, car.lane.occ - 1); if (LONG(car)) car.lane.big = Math.max(0, (car.lane.big || 0) - 1); } if (car.next && car.commit && car.next.kind === 'conn') { car.next.occ = Math.max(0, car.next.occ - 1); if (LONG(car)) car.next.big = Math.max(0, (car.next.big || 0) - 1); } car.on = false; car.lane = null; car.commit = false; car.jackHeld = null; car.honkT = 0; st.active--; st.despawned++; }
   let env0 = {}, stamp = 0;
   const sigOK = (J, c, t, car, dist) => {   // may this car enter connector c now (signal only)? true | false | 'yield' (permissive left) | 'rtor'
     if (!J || !J.signal) return true; const s = signalState(J.off, t, c.grp);
@@ -318,8 +318,8 @@ export function createSim({ streets, junctions, cap = 120, seed = 7, minFill = .
     else st.target = cars.length;
     if (!st.init) { st.init = 1; let k = 0; while (st.active < st.target && k++ < cars.length * 3) spawn(true); }
     else { for (let k = 0; k < 2 && st.active < st.target; k++) if (!spawn(false)) break; }
-    for (const c of cars) if (c.on && c.wait > 45 && c.lane.kind === 'road' && (!env.cam || Math.hypot(c.x - env.cam.x, c.z - env.cam.z) > 80)) { remove(c); st.cleared = (st.cleared || 0) + 1; break; }
-    if (st.active > st.target * 1.04 + 1) { for (const c of cars) if (c.on && c.lane.kind === 'road' && (!env.cam || Math.hypot(c.x - env.cam.x, c.z - env.cam.z) > 110)) { remove(c); break; } }
+    for (const c of cars) if (c.on && !c.jackHeld && c.wait > 45 && c.lane.kind === 'road' && (!env.cam || Math.hypot(c.x - env.cam.x, c.z - env.cam.z) > 80)) { remove(c); st.cleared = (st.cleared || 0) + 1; break; }
+    if (st.active > st.target * 1.04 + 1) { for (const c of cars) if (c.on && !c.jackHeld && c.lane.kind === 'road' && (!env.cam || Math.hypot(c.x - env.cam.x, c.z - env.cam.z) > 110)) { remove(c); break; } }
     for (const l of G.lanes) if (l.cars.length > 1) l.cars.sort((a, b) => a.s - b.s);
     const sub = Math.max(1, Math.ceil(dt / .05)), h = dt / sub;
     for (let it = 0; it < sub; it++) { stamp++; for (const l of G.lanes) for (let k = l.cars.length - 1; k >= 0; k--) { const car = l.cars[k]; if (car && car.lane === l && car.stamp !== stamp) { car.stamp = stamp; drive(car, k, h, env, t); } } }
@@ -360,6 +360,7 @@ export function createSim({ streets, junctions, cap = 120, seed = 7, minFill = .
   }
   function drive(car, k, dt, env, t) {
     let l = car.lane; const T = car.T;
+    if (car.jackHeld) { holdStep(car, l, k, dt); return; }
     const sig = laneChange(car, l, dt); if (car.lane !== l) { l = car.lane; k = l.cars.indexOf(car); l.cars.sort((a, b) => a.s - b.s); k = l.cars.indexOf(car); }
     let v0 = l.limit ? l.limit * car.drv * T.v : (l.vmax || 6);
     if (l.kind === 'conn') v0 = Math.min(v0, l.vmax);
@@ -395,13 +396,15 @@ export function createSim({ streets, junctions, cap = 120, seed = 7, minFill = .
         }
       }
     } else if (l.kind === 'conn') { if (l.move === 'L' || l.move === 'U') blink = -1; else if (l.move === 'R') blink = 1; }
-    let pull = 0;
+    let pull = 0, jam = 0;
     if (env.units) for (const u of env.units) {
       const dx = u.x - car.x, dz = u.z - car.z, d = Math.hypot(dx, dz); if (d > 40) continue;
       const fwd = dx * car.hx + dz * car.hz, side = Math.abs(-dx * car.hz + dz * car.hx);
       if (u.siren && d < 36) pull = 1;
-      if (fwd > 0 && fwd < 18 && side < 1.7) { gap = Math.min(gap, fwd - car.len / 2 - (u.len || 5) / 2); dv = car.v; }
+      if (fwd > 0 && fwd < 18 && side < 1.7) { const g = fwd - car.len / 2 - (u.len || 5) / 2; if (g < gap) { gap = g; dv = car.v; } if (u.jack && g < 6) jam = 1; }
     }
+    // stuck behind a jacked / abandoned car: lean on the horn after 1.5 s (one honk per 6 s per car; client plays it)
+    if (jam && car.v < .4) { car.honkT = (car.honkT || 0) + dt; if (car.honkT > 1.5 && t - (car.honkAt ?? -1e9) > 6) { car.honkAt = t; st.honks = (st.honks || 0) + 1; } } else car.honkT = 0;
     if (env.player) { const dx = env.player.x - car.x, dz = env.player.z - car.z, fwd = dx * car.hx + dz * car.hz, side = Math.abs(-dx * car.hz + dz * car.hx); if (fwd > 0 && fwd < 14 && side < 1.7) { gap = Math.min(gap, fwd - car.len / 2 - .8); dv = car.v; } }
     for(const p of env.pedestriansNear?.(car.x,car.z)||[]) { const dx=p.x-car.x,dz=p.z-car.z,fwd=dx*car.hx+dz*car.hz,side=Math.abs(-dx*car.hz+dz*car.hx); if(fwd>0&&fwd<14&&side<1.7){gap=Math.min(gap,fwd-car.len/2-.8);dv=car.v;} }
     if (stopAt < 1e8) { const g2 = stopAt + 2.0; if (g2 < gap) { gap = Math.max(.01, g2); dv = car.v; } }
@@ -454,13 +457,33 @@ export function createSim({ streets, junctions, cap = 120, seed = 7, minFill = .
     }
     st.init = 1;
   }
+  // ---- carjacking (carjack.mjs): a held car brakes at a constant rate to the stop point the jacker reported to the room
+  // server, then is removed when the jack is granted (its slot frees for a later spawn); unhold lets it drive on.
+  const HOLD_DECEL = 6.5, HOLD_MAX = 7;
+  function holdPlan(car) {   // where would this car stop if held now? null when it can't be held (turning, too close to a lane end)
+    const l = car.lane; if (!car.on || !l || l.kind !== 'road' || car.lc || car.commit) return null;
+    const d = Math.min(HOLD_MAX, car.v * car.v / (2 * HOLD_DECEL)), end = l.L - car.len / 2 - .2;
+    if (!l.loop && car.s + d > end) return null;
+    let s = car.s + d; if (l.loop && s > l.L) s -= l.L;
+    const p = lanePoint(l, s, { i: 0 }); return { s, d, x: p.x, z: p.z, yaw: Math.atan2(p.hx, p.hz) };
+  }
+  function hold(car) { const p = holdPlan(car); if (!p) return null; car.jackHeld = { s: car.s + p.d, d: p.d }; st.held = (st.held || 0) + 1; return p; }
+  function unhold(car) { if (car.jackHeld) { car.jackHeld = null; car.lcCool = Math.max(car.lcCool, 3); } }
+  function holdStep(car, l, k, dt) {
+    const rem = car.jackHeld.s - car.s, ahead = l.cars[k + 1];
+    let lim = rem; if (ahead && ahead !== car) lim = Math.min(lim, Math.max(0, (ahead.s < car.s ? ahead.s + l.L : ahead.s) - car.s - (ahead.len + car.len) / 2 - .25));
+    const a = lim > .05 ? Math.min(12, car.v * car.v / (2 * lim)) : 1e3, nv = Math.max(0, car.v - a * dt);
+    let ds = Math.min(Math.max(0, lim), (car.v + nv) / 2 * dt); car.v = lim <= .05 ? 0 : nv; if (car.v < .05 && lim < .3) car.v = 0;
+    car.brake = 1; car.blink = 0; car.wait = car.v < .2 ? car.wait + dt : 0;
+    car.s += ds; if (l.loop && car.s > l.L) { car.s -= l.L; car.jackHeld.s -= l.L; }
+  }
   function reservePreviewLoop(lane) {
     const next=lane&&G.road.includes(lane)&&lane.loop&&lane.sib?.length===1&&lane.outs?.length===1&&lane.outs[0]===lane?lane:null;
     if(next===reservedPreviewLoop)return;
     reservedPreviewLoop=next;
     if(next)for(const car of [...next.cars])remove(car);
   }
-  return { G, cars, st, step, spawn, remove, adopt, lanePoint, reservePreviewLoop };
+  return { G, cars, st, step, spawn, remove, adopt, lanePoint, reservePreviewLoop, holdPlan, hold, unhold };
 }
 
 // ---------------------------------------------------------------- pedestrians at crosswalks

@@ -160,7 +160,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,sharedObstacle,wear=fals
    if(isPublic(active)||pending)cancelPublic(false);
    seatScene?.reset();observedSeat=null;
    for(const v of PUBLIC)v.on=false;
-   available.splice(available.length-PUBLIC.length,PUBLIC.length);
+   for(const v of PUBLIC){const k=available.indexOf(v);if(k>=0)available.splice(k,1);}   // jacked cars (carjack.mjs) may sit after PUBLIC
    syncShowroom.previous=null;curbMounted=false;
   }
   if(confirmation.pending)confirmation.expects(confirmContext(getNear()),performance.now());
@@ -200,7 +200,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,sharedObstacle,wear=fals
   if (!accessible()||!c.P.onGround||Math.abs(cPos.y)>.45||cooldown>0)return null;
   let closest=null, distance=5.8;
   for(const car of available){
-   if(!car.on||(isPublic(car)?car.driver||!nearCityVehicle(cPos,car):window.__cityWanted?.active))continue;
+   if(!car.on||car.jack||(isPublic(car)?car.driver||!nearCityVehicle(cPos,car):window.__cityWanted?.active))continue;   // jacked cars: carjack.mjs's Jack button
    const d=Math.hypot(car.x-cPos.x,car.z-cPos.z);
    if(d<Math.max(4.4,car.spec.len*.5+1.3)&&d<distance){closest=car;distance=d;}
   }
@@ -274,6 +274,12 @@ export function createCityLoaners(c,sim,{wet,peopleNear,sharedObstacle,wear=fals
    pending.animate=!!canAnimate;
   },
   cars:available,
+  // INFAMOUS carjacking (carjack.mjs): server-owned jacked cars join the drawn / solid list; the jacker takes the
+  // seat once the server granted it and the jack animation finished. Release / exit go through the normal 'cv' path.
+  addCar(q){if(!available.includes(q))available.push(q);},
+  dropCar(q){const k=available.indexOf(q);if(k>=0)available.splice(k,1);if(active===q){active=null;entry=null;hud.hidden=true;cooldown=.55;}},
+  takeJacked(q){confirmation.clear();seatScene?.reset();heartbeatBlocked=false;pending=null;entry=null;active=q;c.P.near=null;q.speed=0;cPos.set(q.x,0,q.z);c.P.vel.set(0,0,0);},
+  get activeCar(){return active;},
   get effect(){return effect;},
   get active(){return !!active||!!pending;},
   get label(){

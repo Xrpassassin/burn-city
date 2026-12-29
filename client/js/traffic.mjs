@@ -13,6 +13,7 @@ import {WEST_CURB,WEST_FAR,westCrossingRow,westCrosswalk} from './city-officer-c
 import {MART_CURB,MART_FAR,martVisitRow,martCrosswalk} from './city-officer-mart-visit-core.mjs';
 import {NW_LAYOUT_V,NW_CURB,NW_FAR,nwCrossingRow,nwCrosswalk,nwRenderedGeometry} from './city-officer-nw-crossing-core.mjs';
 import {CITY_CURB_FLEET} from './city-curb-fleet.mjs';
+import {CARJACK,carjackOn} from './carjack-core.mjs';
 import {loadStreetFleetData,streetFleetStyle,streetFleetEnabled,writeConditionVapour,courierWindowMask,courierWindowGLSL} from './traffic-art.mjs';
 import {fleetWearSurface} from './city-vehicle-wear.mjs';
 import { planLink as TC_planLink, BLVD } from './market-boulevard-core.mjs';
@@ -185,7 +186,7 @@ function build() {
   }
 
   // vehicles: one instanced draw; per-instance type + paint; packed so only visible cars are submitted
-  const N = cap + (LOANER_PREVIEW ? 8 : 0) + (CURB_FLEET ? CITY_CURB_FLEET.length + 1 : 0), geo = vehicleGeo(), iType = new THREE.InstancedBufferAttribute(new Float32Array(N), 1); iType.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('iType', iType);
+  const N = cap + (LOANER_PREVIEW ? 8 : 0) + (CURB_FLEET ? CITY_CURB_FLEET.length + 1 + CARJACK.roomCap : 0), geo = vehicleGeo(), iType = new THREE.InstancedBufferAttribute(new Float32Array(N), 1); iType.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('iType', iType);
   const impact = VEHICLE_DAMAGE ? new THREE.InstancedBufferAttribute(new Float32Array(N*4),4).setUsage(THREE.DynamicDrawUsage) : null;
   const footprint = VEHICLE_DAMAGE ? new THREE.InstancedBufferAttribute(new Float32Array(N*2),2).setUsage(THREE.DynamicDrawUsage) : null;
   if(impact){geo.setAttribute('iCrash',impact);geo.setAttribute('iFootprint',footprint);}
@@ -456,6 +457,8 @@ function build() {
    openVehicles.started=true;
    void import('./city-loaners.mjs').then(({createCityLoaners})=>{
     TR.loaners=createCityLoaners(c,()=>sim,{wet:c.isCitySurfaceWet,peopleNear:npcNear,sharedObstacle:baseSharedObstacle,wear:WEAR_PREVIEW,preview:LOANER_PREVIEW,curb:CURB_FLEET});
+    // INFAMOUS carjacking of moving traffic (carjack.mjs, server/city-carjack.js); ?carjack=0 = off.
+    if(CURB_FLEET&&carjackOn(location.search))void import('./carjack.mjs').then(({createCarjack})=>{TR.carjack=window.__carjack=createCarjack(c,{sim:()=>sim,loaners:()=>TR.loaners});}).catch(e=>console.warn('carjack',e));
    }).catch(error=>console.warn('Vehicle preview unavailable',error));
   }
   openVehicles();
@@ -537,7 +540,9 @@ function build() {
     const cam = c.C.position, mode = c.getMode && c.getMode(), pl = mode === 'explore' && c.P && c.P.pos ? { x: c.P.pos.x, z: c.P.pos.z } : null;
     for(const [id,p] of npcWalkers)if(performance.now()-p.at>2000)npcWalkers.delete(id);
     npcBuckets.clear();for(const p of npcWalkers.values()){const k=npcCell(p.x,p.z);if(!npcBuckets.has(k))npcBuckets.set(k,[]);npcBuckets.get(k).push(p);}
-    const EV = window.__cityEvents, units = EV && EV.units ? EV.units() : null;
+    const EV = window.__cityEvents, baseUnits = EV && EV.units ? EV.units() : null;
+    TR.carjack?.frame();
+    const jackUnits = TR.carjack?.units(), units = jackUnits?.length ? (baseUnits || []).concat(jackUnits) : baseUnits;
     const reserved=localSharedLane();
     // Reserve only the isolated authored lane from local scenery simulation,
     // not any player/curb car; no overlapping or invisible ambient collider.

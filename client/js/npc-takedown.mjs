@@ -264,7 +264,7 @@ export function makeNpcTakedown({ world = () => window.__city, send = o => windo
     event(m) {
       if (!NPC_TAKEDOWN_ON || !m || !K.validId(m.id)) return;
       if (m.op === 'hit') { const a = resolve(m.id); if (a && m.by !== self()) a.koHit = performance.now(); if (Number.isFinite(m.x)) threats.push({ kind: 'assault', x: m.x, z: m.z, r: ASSAULT_R, until: performance.now() + ASSAULT_MS }); }
-      else if (m.op === 'down') down(m.id, { x: +m.x, z: +m.z, yaw: +m.yaw || 0, q: m.q, m: m.m, by: m.by }, 0);
+      else if (m.op === 'down') { down(m.id, { x: +m.x, z: +m.z, yaw: +m.yaw || 0, q: m.q, m: m.m, by: m.by }, 0); if (/^jd\d/.test(m.id)) window.__carjack?.koDown(m.id); }   // a carjacked driver (carjack.mjs)
       else if (m.op === 'up') { const rec = recs.get(m.id); if (rec) release(rec); }
       else if (m.op === 'busy') notify('BURN CITY MEDICAL is full · ease up for a minute', 'nko:busy');
     },

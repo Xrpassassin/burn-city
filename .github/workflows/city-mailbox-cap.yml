@@ -4,21 +4,23 @@ on:
     paths:
       - 'client/js/streetprops.js'
       - 'client/js/street-mailbox-art*'
+      - 'client/js/street-torch-art*'
       - 'scripts/city-mailbox-cap-browser.mjs'
+      - 'scripts/city-street-torch-browser.mjs'
       - '.github/workflows/city-mailbox-cap.yml'
 permissions:
   contents: read
 jobs:
   mailbox-native:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm ci
-      - run: node --test client/js/street-mailbox-art.test.mjs client/js/street-prop-art.test.mjs
+      - run: node --test client/js/street-mailbox-art.test.mjs client/js/street-prop-art.test.mjs client/js/street-torch-art.test.mjs
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps --only-shell chromium
       - name: Actual existing mailbox rollback, near-ground cap pixels and native sidewalk
@@ -29,6 +31,7 @@ jobs:
           trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
           for i in {1..40}; do curl -fsS http://127.0.0.1:8383/health && break; sleep .3; done
           MAILBOX_SHOTS=/tmp/city-mailbox-shots node scripts/city-mailbox-cap-browser.mjs http://127.0.0.1:8383
+          TORCH_SHOTS=/tmp/city-mailbox-shots/torch node scripts/city-street-torch-browser.mjs http://127.0.0.1:8383
       - uses: actions/upload-artifact@v4
         if: always()
         with:

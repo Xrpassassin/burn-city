@@ -117,7 +117,8 @@ test('seven-hole launch and one-use City return preserve explicit preview and re
  const target=commitCityReturn(storage,base,a.target),url=new URL(target);assert.equal(url.searchParams.get('round'),'7');
  assert.deepEqual(takeGolfCityReturn(storage,url.searchParams,'xrpl'),geo);assert.equal(takeGolfCityReturn(storage,url.searchParams,'xrpl'),null);
  assert.equal(golfLaunchUrl(base+'?golf=1&round=8'),base+'golf/?round=8');
- assert.equal(golfLaunchUrl(base+'?golf=1&round=9'),base+'golf/');
+ assert.equal(golfLaunchUrl(base+'?golf=1&round=9'),base+'golf/?round=9');
+ assert.equal(golfLaunchUrl(base+'?golf=1&round=10'),base+'golf/');
 });
 
 test('eight-hole City launch and format replacement retain one-use real pose without copying city flags',()=>{
@@ -125,5 +126,13 @@ test('eight-hole City launch and format replacement retain one-use real pose wit
  assert.ok(a);const game=new URL(a.target);assert.equal(game.searchParams.get('round'),'8');assert.equal(game.searchParams.get('golfTrip'),tripA);assert.equal(game.searchParams.has('q'),false);assert.equal(game.searchParams.has('unrelated'),false);
  storage.setItem(RETURN_KEY,JSON.stringify(a.record));
  const target=commitCityReturn(storage,base,game.href),url=new URL(target);assert.equal(url.searchParams.get('round'),'8');
+ assert.deepEqual(takeGolfCityReturn(storage,url.searchParams,'xrpl'),geo);assert.equal(takeGolfCityReturn(storage,url.searchParams,'xrpl'),null);
+});
+
+test('nine-hole City launch and format replacement retain one-use real pose without copying city flags',()=>{
+ const storage=memory(),a=prepareGolfLaunch(base+'?golf=1&round=9&q=low&unrelated=1',geo,'xrpl',null,tripA);
+ assert.ok(a);const game=new URL(a.target);assert.equal(game.searchParams.get('round'),'9');assert.equal(game.searchParams.get('golfTrip'),tripA);assert.equal(game.searchParams.has('q'),false);assert.equal(game.searchParams.has('unrelated'),false);
+ storage.setItem(RETURN_KEY,JSON.stringify(a.record));
+ const target=commitCityReturn(storage,base,game.href),url=new URL(target);assert.equal(url.searchParams.get('round'),'9');
  assert.deepEqual(takeGolfCityReturn(storage,url.searchParams,'xrpl'),geo);assert.equal(takeGolfCityReturn(storage,url.searchParams,'xrpl'),null);
 });

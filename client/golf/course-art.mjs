@@ -47,7 +47,7 @@ export function courseGroundArt(course=COURSE){
   // Copper Ridge's narrower second mowing pattern catches slightly more
   // sun; mapped sand has a shallow darker lip at the real lie boundary.
   // The entire effect lives in the existing single terrain texture.
-  if(course.split||course.drop||course.valley||course.dunes){
+  if(course.split||course.drop||course.valley||course.dunes||course.alder){
    if(lie==='fairway'&&fairwayRoute?.(x,z)==='right')light+=.045;
    if(lie==='sand'){
     let edge=0;for(const [di,dj] of [[-1,0],[1,0],[0,-1],[0,1],[-2,0],[2,0],[0,-2],[0,2]]){
@@ -65,6 +65,7 @@ export function courseGroundArt(course=COURSE){
   // the actual playable rough/first-cut/fairway mask entirely intact.
   const c=course.dunes&&lie==='rough'?
     colors.rough.map((v,k)=>mix(v,[146,137,81][k],.48+.16*coarse+.10*Math.sin(z*.11+x*.21))):
+    course.alder&&lie==='rough'?colors.rough.map((v,k)=>mix(v,[53,79,46][k],.32+.06*coarse)):
     colors[lie]||colors.rough;
   for(let k0=0;k0<3;k0++)pixels[k*4+k0]=Math.round(Math.max(0,Math.min(255,mix(c[k0],colors.firstCut[k0],cut)*light)));
   pixels[k*4+3]=255;
@@ -139,4 +140,14 @@ export function duneTussocks(course){
   out.push({x,y:heightAt(x,z),z,scale:.65+hash(i,j+90)*.9,yaw:(hash(i+17,j)-.5)*.9});
  }
  return out.slice(0,250);
+}
+
+// Ninth-only continuous grid axes: preserve mesh accuracy where a real
+// shallow river bank and cup approach meet, spend fewer vertices in distant
+// smooth rough. Shared boundaries prevent cracks/T junctions.
+export function alderTerrainAxes(course){
+ if(!course.alder)throw new TypeError('Alder terrain only');
+ const b=course.bounds;
+ const axis=(min,max,step)=>{const a=[min];while(a.at(-1)<max){const n=a.at(-1);a.push(Math.min(n+step(n),max));}return a;};
+ return {x:axis(b.minX,b.maxX,x=>x>=-55&&x<22?.63:x>=22&&x<44?1.65:3),z:axis(b.minZ,b.maxZ,z=>(z>=44&&z<155||z>=195)?.61:1.6)};
 }

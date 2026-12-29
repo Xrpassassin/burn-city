@@ -29,7 +29,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: node --test client/golf/physics.test.mjs client/golf/wind-readout.test.mjs client/golf/swing.test.mjs client/golf/course-art.test.mjs client/golf/frame-viewport.test.mjs client/golf/round.test.mjs client/golf/return.test.mjs client/golf/hole-map.test.mjs client/golf/slatewater.test.mjs client/golf/saltwind.test.mjs client/js/experience-registry.test.mjs
+      - run: node --test client/golf/physics.test.mjs client/golf/wind-readout.test.mjs client/golf/swing.test.mjs client/golf/course-art.test.mjs client/golf/frame-viewport.test.mjs client/golf/round.test.mjs client/golf/return.test.mjs client/golf/hole-map.test.mjs client/golf/slatewater.test.mjs client/golf/saltwind.test.mjs client/golf/blackalder.test.mjs client/js/experience-registry.test.mjs
       - run: node --experimental-loader ./scripts/golf-three-loader.mjs --test client/golf/flight-trace.test.mjs
       - run: node scripts/golf-rig-test.mjs
       - run: npm install --no-save --package-lock=false playwright@1.56.1
@@ -317,4 +317,64 @@ jobs:
           path: |
             ${{ runner.temp }}/saltwind-native/shots
             ${{ runner.temp }}/saltwind-native/server.log
+          if-no-files-found: ignore
+
+  golf-blackalder-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 2}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Detect changes to the native nine-hole slice
+        id: blackalder
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" != pull_request ]] || git diff --name-only HEAD^1 HEAD | grep -Eq '^(client/golf/|client/js/(movement-games-menu.js|app.js)|scripts/golf-|.github/workflows/golf-practice-preview.yml)'; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.blackalder.outputs.needed == 'true'
+        run: npm ci --ignore-scripts
+      - if: steps.blackalder.outputs.needed == 'true'
+        run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+      - if: steps.blackalder.outputs.needed == 'true'
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Actual Black Alder Reach desktop, portrait and landscape playthroughs
+        if: steps.blackalder.outputs.needed == 'true'
+        env:
+          DRY_RUN: 'true'
+          PORT: '8393'
+          BURN_JOB_IN_SERVER: 'false'
+          XRPL_WSS: ws://127.0.0.1:1
+          ECO_NO_WS: '1'
+          MARKET_HOLOGRAM: '0'
+          CITY_INFAMOUS: '1'
+          CITY_INFAMOUS_STREETS: '1'
+          CITY_INFAMOUS_PULSE: '1'
+          BURN_UNIVERSE_PILOT: '1'
+        run: |
+          mkdir -p "$RUNNER_TEMP/blackalder-native"
+          export TMPDIR="$RUNNER_TEMP/blackalder-native" TMP="$RUNNER_TEMP/blackalder-native" TEMP="$RUNNER_TEMP/blackalder-native"
+          export DATA_DIR=$(mktemp -d "$TMPDIR/data.XXXXXX")
+          guard=./scripts/city-officer-mart-visit-local-only.cjs
+          node --require "$guard" scripts/city-preview-server.cjs >"$TMPDIR/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8393/health >/dev/null
+          for layout in desktop portrait landscape; do
+            LAYOUT="$layout" GOLF_SHOTS="$RUNNER_TEMP/blackalder-native/shots" node --require "$guard" scripts/golf-blackalder-browser.cjs http://127.0.0.1:8393
+          done
+          mkdir -p "$RUNNER_TEMP/blackalder-native/shots/lounge"
+          GOLF_BLACKALDER_SELECTOR=1 WIDTH=568 GOLF_SHOTS="$RUNNER_TEMP/blackalder-native/shots/lounge" node --require "$guard" scripts/golf-vip-browser.mjs http://127.0.0.1:8393
+          kill -0 "$pid"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.blackalder.outputs.needed == 'true'
+        with:
+          name: blackalder-native
+          path: |
+            ${{ runner.temp }}/blackalder-native/shots
+            ${{ runner.temp }}/blackalder-native/server.log
           if-no-files-found: ignore

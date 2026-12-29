@@ -43,6 +43,7 @@ assert(estate.includes('v1:bridgeLength/2+5'), 'city-side walkway reaches the ha
 assert(app.includes('sky.userData.estatesKeep=true'), 'city sky remains visible in Estates');
 assert(app.includes('if(es.inCityIsland?.(x,z))return true'), 'the city-view island blocks physical walking entry');
 assert(app.includes('if(es&&es.inCityIsland?.(x,z))'), 'switching from flight cannot land on the city-view island');
+await import('./estates-arrival.test.mjs');
 const live = await readFile(new URL('./estates-island-live.mjs', import.meta.url), 'utf8');
 // showPanel binds action.run directly as a click listener. An event passed
 // as the destination would leave the arrival curtain up indefinitely.
@@ -58,7 +59,7 @@ assert(live.includes('window.__cityNet?.setPaused(true)'), 'entry pauses city pr
 assert(live.includes('window.__cityNet?.setPaused(false)'), 'exit resumes city presence');
 assert(live.includes('connectPresence(leaseToken,admission.instanceId)'), 'admitted visitors connect to island presence');
 assert(live.includes("exitButton.addEventListener('click',()=>flightSession?endHelicopterFlight(true):secretSession?leaveSecretInterior():leaveIsland())"), 'return button exits active flight or private room before returning to island');
-assert(live.includes("returnToCity(){if(disposed||!active)return false;leaveIsland();return true;}"), 'explicit city exit remains available regardless of mode');
+assert(live.includes("returnToCity(){if(disposed)return false;if(!active)return cancelTrip();leaveIsland();return true;}"), 'explicit city exit remains available regardless of mode');
 assert(live.includes("skyline.name='estates-city-horizon'"), 'island has a city-facing horizon');
 assert(live.includes('stopPresence();'), 'island presence is closed on release');
 assert(live.includes('active=false; root.visible=false; hidePanel(); controllerRef.dispose();'), 'exit hides island and disposes active controller');
@@ -86,3 +87,6 @@ assert(/const VERSION = 'bc-v\d+-/.test(sw), 'service worker cache version is se
 console.log('estates-island-live: host wiring smoke tests passed');
 
 assert(/mountEstatePurchase\(panel,property\.propertyId,\{api:apiBase[,}]/.test(live), 'mapped island lot inspection includes the server-backed purchase panel');
+
+// Exercise the same startup control flow against deferred HTTP read fixtures.
+await import('./estates-startup-reads.test.mjs');

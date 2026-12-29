@@ -98,13 +98,54 @@ function addBridgeArchitecture(THREE, root) {
   root.userData.estatesBridgeMaterials = [stone,rail,glow];
 }
 
+// Only a validated automatic trip waits. Suspend all scheduling while hidden,
+// including an idle turn queued before the tab went into the background.
+export function waitForEstateArrival(ready, signal, host=window) {
+  return new Promise(resolve=>{
+    const doc=host.document;
+    let cancel;
+    function finish(allowed){
+      cancel?.();
+      doc.removeEventListener('visibilitychange',schedule);
+      host.removeEventListener('pagehide',stop);
+      signal.removeEventListener('abort',stop);
+      resolve(allowed);
+    }
+    function stop(){finish(false)}
+    function arrive(){
+      if(signal.aborted)return;
+      if(doc.hidden||!ready())return schedule();
+      finish(true);
+    }
+    function schedule(){
+      cancel?.();cancel=null;
+      if(doc.hidden||signal.aborted)return;
+      if(!ready()){
+        const id=host.requestAnimationFrame(schedule);
+        cancel=()=>host.cancelAnimationFrame(id);
+      }else if(host.requestIdleCallback){
+        const id=host.requestIdleCallback(arrive,{timeout:1000});
+        cancel=()=>host.cancelIdleCallback(id);
+      }else{
+        const id=host.setTimeout(arrive,0);
+        cancel=()=>host.clearTimeout(id);
+      }
+    }
+    if(signal.aborted)return stop();
+    signal.addEventListener('abort',stop);
+    host.addEventListener('pagehide',stop);
+    doc.addEventListener('visibilitychange',schedule);
+    schedule();
+  });
+}
+
 export async function installEstatesIslandLive({
   THREE, scene, player, avatar, camera, getYaw, setYaw, getMode, setMode, buildWalker, poseWalker,
   // Optional look hooks (app.js passes them): a peer's model swap and NFT look, built the same way as city peers.
   setWalkerModel = null, buildNftLook = null, disposeNftLook = null,
   getPitch = () => 0, setPitch = () => {}, domElement = null,
   isInteractPressed = () => false,
-  cityGate = CITY_GATE,
+  cityGate = CITY_GATE, cityRevealed = null,
   onStatus = () => {}
 } = {}) {
   if (!THREE || !scene || !player?.pos || !avatar || !camera || typeof getYaw !== 'function' ||
@@ -124,8 +165,16 @@ export async function installEstatesIslandLive({
   // Resolve property deep links against the same manifest that builds the 3D lots.
   // Never trust query-supplied coordinates or property metadata.
   const requestedPropertyId = new URLSearchParams(location.search).get('estateProperty');
-  const requestedLot = requestedPropertyId ? manifest.lots.find(l => l.propertyId === requestedPropertyId) : null;
-  let targetLot=requestedLot;
+  const linkedLot = requestedPropertyId ? manifest.lots.find(l => l.propertyId === requestedPropertyId) : null;
+  let targetLot=linkedLot;
+  let pendingTrip=linkedLot&&cityRevealed?new AbortController():null;
+  function cancelTrip(){
+    if(!pendingTrip)return false;
+    pendingTrip.abort();
+    pendingTrip=null;
+    if(targetLot===linkedLot)targetLot=null;
+    return true;
+  }
 
   const renderer = createEstatesIslandRenderer({ THREE, scene, manifest });
   const root = renderer.root;
@@ -1243,6 +1292,7 @@ export async function installEstatesIslandLive({
   }
   async function enterIsland(destinationPropertyId=null) {
     if (disposed || active || entering) return false;
+    cancelTrip();
     void refreshAppearance(true);void refreshOwnership(true);void refreshTycoon(true);
     entering=true; hidePanel();
     let admission;
@@ -1451,15 +1501,15 @@ export async function installEstatesIslandLive({
     return true;
   }
   // Public island is rendered at the city offset, with a continuous bridge; the city-side interaction is explicit.
-  if (requestedLot) {
+  if (linkedLot) {
     const hint=document.createElement('aside');
     hint.id='bcEstatePropertyHint';
     hint.style.cssText='position:fixed;right:12px;top:72px;z-index:1100;max-width:min(330px,85vw);padding:12px;border:1px solid #ffbd68aa;border-radius:12px;background:#101925ed;color:#f4e8d6;font:13px/1.45 system-ui';
     const heading=document.createElement('strong');heading.textContent='Estates property location';
     const body=document.createElement('p');
-    body.textContent=requestedLot.address+' · '+requestedLot.district+'. Travel directly to the public approach outside this home.';
-    const travel=document.createElement('button');travel.textContent='Teleport to property';travel.addEventListener('click',()=>void teleportToProperty(requestedLot.propertyId));
-    const close=document.createElement('button');close.textContent='Dismiss';close.addEventListener('click',()=>hint.remove());
+    body.textContent=linkedLot.address+' · '+linkedLot.district+'. Travel directly to the public approach outside this home.';
+    const travel=document.createElement('button');travel.textContent='Teleport to property';travel.addEventListener('click',()=>void teleportToProperty(linkedLot.propertyId));
+    const close=document.createElement('button');close.textContent='Dismiss';close.addEventListener('click',()=>{cancelTrip();hint.remove()});
     hint.append(heading,body,travel,close);document.body.append(hint);
     // Arrival is outside the home; admission and private access remain enforced.
     root.userData.propertyDeepLinkHint=hint;
@@ -1477,10 +1527,11 @@ export async function installEstatesIslandLive({
     tick,
     teleportToProperty,
     frameProperty,
-    returnToCity(){if(disposed||!active)return false;leaveIsland();return true;},
+    returnToCity(){if(disposed)return false;if(!active)return cancelTrip();leaveIsland();return true;},
     enterFromCity(){if(disposed||active||entering)return false;void enterIsland();return true;},
     dispose(){
       if(disposed)return false;
+      cancelTrip();
       if(secretSession)leaveSecretInterior(false);
       if(flightSession)endHelicopterFlight(true,false);
       disposed=true; settlement?.dispose(); yardTray?.close();yardWorld.dispose();expansionRenderer?.dispose();firstPerson.exit(); islandControls(false);releaseLease(); restoreCityScene(); window.__estatesCityPresencePaused=false;window.__cityNet?.setPaused(false); hidePanel(); worldPrompt.dispose(); interiorHud.dispose(); exitButton.remove(); directoryButton.remove(); controllerRef.dispose(); renderer.dispose();secretInterior.dispose();fade.remove();helicopters.dispose();flightHud.remove();window.removeEventListener('keydown',pilotKeyDown);window.removeEventListener('keyup',pilotKeyUp);window.removeEventListener('blur',releasePilotInput);document.removeEventListener('visibilitychange',onPilotVisibility);
@@ -1494,13 +1545,24 @@ export async function installEstatesIslandLive({
     get interiorActive(){return active&&!!secretSession;},
     get manifest(){return manifest;}
   });
+  // Publish manual actions before waiting. A gate click, return or dismissal
+  // consumes the pending trip even if the player then leaves the island.
   window.__estatesIslandLive=api;
+  let requestedLot=linkedLot;
+  if(pendingTrip){
+    const proceed=await waitForEstateArrival(cityRevealed,pendingTrip.signal);
+    if(!proceed||!pendingTrip)requestedLot=null;
+  }
+  pendingTrip=null;
+  if(disposed)return api;
   // Read-only browser diagnostic to distinguish missing deploys from failed scene activation.
   const estateIsland=document.documentElement.dataset.estateIsland||'burn-city-estates-island';
   window.__estatesExpansionDiagnostics=Object.freeze({get stats(){return expansionRenderer?.getStats()??null;},get expansionCount(){return expansionState.expansionCount||0;},get revealMode(){return 'settled_only';},get isPhone(){return expansionIsPhone;}});
   window.__estatesIslandDiagnostics=Object.freeze({build:'estates-entry-20261026-pr300',scene:estateIsland,lake:'continuous-ring',get loaded(){return !disposed},get active(){return active},get visible(){return root.visible}});
   onStatus({state:'ready',catalogProperties:catalog.properties?.length??0,lotAnchors:manifest.lots.length,publicTraversal:true,privateAccess:'permission-gated'});
-  void refreshOwnership(true);
+  // Deep-link entry already starts the public read in enterIsland. Keep
+  // the initial read for ordinary startup and unavailable approaches.
   if(requestedLot)await teleportToProperty(requestedLot.propertyId);
+  if(!lastOwnershipFetch)void refreshOwnership(true);
   return api;
 }

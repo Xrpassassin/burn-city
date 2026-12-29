@@ -546,6 +546,10 @@ export function makeCityWanted({ world, peers, send, self }) {
     paintLeaveButton(drop,standDownPending);
     const showFeedback=now<eventUntil&&!!eventText&&eventText!=='Courier stopping · roadside exchange only';
     const driving=!!window.__traffic?.loaners?.active;
+    // Seated drivers cannot use foot combat/gear. Keep the existing pursuit
+    // state and selected kit, but don't advertise unusable actions.
+    const drivingHud=!!local&&citywide&&driving;
+    if(panel.dataset.driving!==String(drivingHud))panel.dataset.driving=String(drivingHud);
     const courierPhase=!driving&&citywide&&safe()&&w.P?.onGround&&fightSpot(p)&&!window.__npcChatOpen?window.__traffic?.sharedCourierPhase?.(p):null;
     const courierLabel=COURIER_LABELS[courierPhase];
     const courierCue=courierLabel?courierLabel+(local?' · roadside only':' · passive safe'):'';
@@ -565,9 +569,9 @@ export function makeCityWanted({ world, peers, send, self }) {
     if(local)paintHeat(heatReadout,heat,true);
     const evadeMark=INFAMOUS_CLASSIC||!local?'0':String(chase.ev|0);
     if(heatReadout.dataset.evade!==evadeMark)heatReadout.dataset.evade=evadeMark;
-    gauges.hidden=!local; start.hidden=!!local||!nearPost; car.hidden=!!local||!nearCar||!parkedCar||window.__cityCurbCars?.enabled===true; strike.hidden=!local||citywide&&(!fightSpot(p)||!!window.__traffic?.loaners?.active); drop.hidden=!local; gear.hidden=!local;
+    gauges.hidden=!local; start.hidden=!!local||!nearPost; car.hidden=!!local||!nearCar||!parkedCar||window.__cityCurbCars?.enabled===true; strike.hidden=!local||citywide&&(!fightSpot(p)||!!window.__traffic?.loaners?.active); drop.hidden=!local; gear.hidden=!local||drivingHud;
     const cells=activeKit();
-    const charged=!!local&&!!cells&&!!chargedSpec();
+    const charged=!!local&&!drivingHud&&!!cells&&!!chargedSpec();
     ammo.hidden=reload.hidden=!charged;
     aimB.hidden=sightB.hidden=!charged;
     if(charged){const sl=combat.sight==='iron'?'Iron':combat.sight==='dot'?'Dot':combat.sight==='acog'?'4×':'8×';if(sightB.textContent!==sl){sightB.textContent=sl;sightB.setAttribute('aria-label','Sight: '+sl+' · tap to change');}}

@@ -257,7 +257,11 @@ try{
       const problems=[];
       for(const [state,m] of [...states,...compactStates]){
         if(!m.panelShown||m.active!=='true') problems.push(state+': INFAMOUS panel not shown as wanted');
-        if(!m.buttons.includes('Stand down')||!m.buttons.includes('Reload')||(state==='driving'?m.buttons.includes('Fire'):!m.buttons.includes('Fire'))) problems.push(state+': unexpected fight buttons '+JSON.stringify(m.buttons));
+        // Seated controls intentionally omit inoperable combat actions; the
+        // native re-entry regression separately proves selected gear returns on foot.
+        const expectedDriving=m.buttons.length===1&&m.buttons[0]==='Stand down';
+        const expectedFoot=m.buttons.includes('Stand down')&&m.buttons.includes('Reload')&&m.buttons.includes('Fire');
+        if(!(state==='driving'?expectedDriving:expectedFoot)) problems.push(state+': unexpected fight buttons '+JSON.stringify(m.buttons));
         if(!m.useHot||!m.useTappable) problems.push(state+': contextual USE not tappable');
         if(m.promptVisible&&!m.promptTappable)problems.push(state+': context prompt covered');
         const shape=m.hudShape;

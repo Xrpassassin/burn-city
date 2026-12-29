@@ -53,6 +53,7 @@ const VIEWS = [
   { name: 'iphone13', ctx: { ...devices['iPhone 13'] } },          // 390x664
   { name: 'iphone-se', ctx: { ...devices['iPhone SE'] } },          // 320x568
   { name: 'desktop', ctx: { viewport: { width: 1280, height: 800 } } },
+  { name: 'phone-landscape', ctx: {viewport:{width:568,height:320},hasTouch:true,isMobile:true,deviceScaleFactor:1} },
 ];
 const browser = await chromium.launch();
 let failures = 0;
@@ -93,13 +94,28 @@ try {
       assert.match(await page.locator('#npcChat .npcc-who small').textContent(), /Resident · Getting breakfast/);
       const box = await page.locator('#npcChat').boundingBox(), vp = page.viewportSize();
       assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= vp.width + .5 && box.y + box.height <= vp.height + .5, 'sheet fits the viewport ' + JSON.stringify(box));
-      assert.ok(box.height <= vp.height * .6, 'sheet stays compact');
+      assert.ok(v.name==='phone-landscape'?box.height<=vp.height*.7+2.5:box.height<=vp.height*.6,'sheet stays compact');
       const fs = await page.locator('#npcChat input').evaluate(e => parseFloat(getComputedStyle(e).fontSize)); assert.ok(fs >= 16, 'input >=16px (no iOS zoom)');
       await page.evaluate(()=>document.fonts.ready);
       for(const selector of ['.npcc-who b','.npcc-who small','.npcc-log .npcc-m','button[type=submit]']){
         const g=await page.locator('#npcChat '+selector).first().evaluate(e=>{const r=document.createRange();r.selectNodeContents(e);const b=r.getBoundingClientRect();return [b.width,b.height]});
         assert.ok(g[0]>4&&g[1]>4,'chat text must render: '+selector);
       }
+      const starters=page.getByRole('group',{name:'Conversation starters'});
+      assert.equal(await starters.getByRole('button').count(),2,'two concise context drafts only');
+      const visibleStarters=await starters.getByRole('button').evaluateAll(list=>list.map(e=>{
+        const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+        return {w:r.width,h:r.height,hit:e.contains(hit)};
+      }));
+      assert.ok(visibleStarters.every(e=>e.w>=44&&e.h>=44&&e.hit),JSON.stringify(visibleStarters));
+      const greeting=starters.getByRole('button',{name:'Say good morning'});
+      if(touch)await greeting.tap();else await greeting.click();
+      assert.equal(await page.locator('#npcChat input').inputValue(),'How is your morning going?');
+      assert.equal(sent.length,0,'native starter only prepares editable text, never sends');
+      await page.screenshot({path:join(OUT,v.name+'-starter.png')});
+      assert.equal(await starters.getByRole('button',{name:'Ask about the city'}).isDisabled(),true,'native starter cannot overwrite a draft');
+      await page.locator('#npcChat input').fill('');
+      assert.equal(await greeting.isEnabled(),true,'empty draft restores choice');
       await page.locator('#npcChat input').click();
       const before = await page.evaluate(() => window.__gameKeys);
       await page.keyboard.type('Where can I get coffee? wasd');
@@ -109,6 +125,7 @@ try {
       await page.locator('#npcChat .npcc-m.npc', { hasText: 'Hot Beans' }).waitFor({ timeout: 5000 });
       assert.equal(await page.locator('#npcChat .npcc-typing').count(), 0, 'typing indicator removed');
       assert.equal(sent.length, 1); assert.equal(sent[0].npcId, 'maya'); assert.equal(sent[0].text, 'Where can I get coffee? wasd'); assert.ok(Array.isArray(sent[0].history));
+      assert.equal(await starters.count(),0,'first actual message removes the invitation');
       const delivered = page.locator('#npcChat .npcc-m.npc', { hasText: 'Hot Beans' });
       assert.equal(await delivered.count(), 1, 'the delivered reply appears exactly once in the open chat log');
       assert.equal(await delivered.isVisible(), true, 'the single chat reply is visibly rendered');
@@ -178,6 +195,16 @@ try {
       await sharedSheet.waitFor();
       const input=sharedSheet.getByRole('textbox',{name:'Message'}),send=sharedSheet.getByRole('button',{name:'Send',exact:true});
       const draft='Are you all right?';
+      const sharedStarter=sharedSheet.getByRole('button',{name:'Say good morning'});
+      assert.equal(await sharedStarter.isEnabled(),true);
+      await page.evaluate(()=>window.__mockResidentRow('startled',false));
+      if(touch)await sharedStarter.tap();else await sharedStarter.click();
+      await sharedSheet.locator('.npcc-shared-pause').waitFor();
+      assert.equal(await input.inputValue(),'','stale unaccepted shared starter cannot prepare a draft');
+      assert.equal(await sharedSheet.getByRole('group',{name:'Conversation starters'}).isVisible(),false);
+      assert.equal(sent.length,3,'stale starter makes no request');
+      await page.evaluate(()=>window.__mockResidentRow('normal'));
+      assert.equal(await sharedStarter.isEnabled(),true,'normal shared row restores starter');
       await input.fill(draft);
       await page.evaluate(()=>window.__mockResidentRow('startled',false));
       assert.equal(await send.isEnabled(),true,'new packet preceded animation-frame pause');
@@ -203,6 +230,31 @@ try {
       await sharedSheet.waitFor();
       assert.equal(await input.inputValue(),'A second unsent draft');
       assert.equal(sent.length,4,'reconnect draft is not automatically sent');
+      // Rollback removes just the editable invitation from intact chat.
+      await page.goto(ORIGIN+'/__npcchat.html?npcstarters=0');
+      await page.waitForFunction(()=>window.__ready);
+      const [ox,oy]=await page.evaluate(()=>window.__npcAt());
+      if(touch)await page.touchscreen.tap(ox,oy);else await page.mouse.click(ox,oy);
+      await page.locator('#npcChat').waitFor({state:'visible'});
+      assert.equal(await page.getByRole('group',{name:'Conversation starters'}).count(),0);
+      assert.equal(await page.locator('#npcChat input').isEnabled(),true);
+      assert.equal(sent.length,4,'rollback starts no extra request');
+      // With starters enabled again, native Send submits precisely the
+      // manually chosen text, once; no backend path or privilege is added.
+      await page.goto(ORIGIN+'/__npcchat.html');
+      await page.waitForFunction(()=>window.__ready);
+      const [sx,sy]=await page.evaluate(()=>window.__npcAt());
+      if(touch)await page.touchscreen.tap(sx,sy);else await page.mouse.click(sx,sy);
+      await page.locator('#npcChat').waitFor({state:'visible'});
+      const cityStarter=page.getByRole('button',{name:'Ask about the city'});
+      if(touch)await cityStarter.tap();else await cityStarter.click();
+      assert.equal(await page.locator('#npcChat input').inputValue(),'What is happening around the city today?');
+      assert.equal(sent.length,4);
+      if(touch)await page.locator('#npcChat button[type=submit]').tap();else await page.locator('#npcChat button[type=submit]').click();
+      await page.locator('#npcChat .npcc-m.npc',{hasText:'Hot Beans'}).waitFor();
+      assert.equal(sent.length,5);
+      assert.equal(sent[4].npcId,'maya');assert.equal(sent[4].text,'What is happening around the city today?');
+      assert.equal(await page.getByRole('group',{name:'Conversation starters'}).count(),0);
       assert.deepEqual(errors, []);
       console.log('ok', v.name, JSON.stringify({ sheet: { w: Math.round(box.width), h: Math.round(box.height), y: Math.round(box.y) } }));
     } catch (e) { failures++; console.error('FAIL', v.name, e.message); await page.screenshot({ path: join(OUT, v.name + '-fail.png') }).catch(() => {}); }
@@ -210,4 +262,4 @@ try {
   }
 } finally { await browser.close(); }
 if (failures) { console.error(failures + ' view(s) failed'); process.exit(1); }
-console.log('npc-chat browser smoke: tap/click opens the sheet, mocked chat round-trips, keys isolated, Esc/✕ close, drag ignored (iPhone 13, iPhone SE, desktop)');
+console.log('npc-chat browser smoke: tap/click opens the sheet, mocked chat round-trips, keys isolated, Esc/✕ close, drag ignored (iPhone 13, iPhone SE, desktop, short landscape)');

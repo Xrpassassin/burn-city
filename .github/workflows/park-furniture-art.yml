@@ -1,0 +1,73 @@
+name: Public park furniture and native approach
+on:
+  pull_request:
+    paths:
+      - 'client/js/app.js'
+      - 'client/js/park-furniture-art*'
+      - 'client/sw.js'
+      - 'scripts/park-furniture-art-browser.mjs'
+      - 'scripts/city-preview-server.cjs'
+      - 'scripts/city-officer-mart-visit-local-only.cjs'
+      - '.github/workflows/park-furniture-art.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  park-furniture-native:
+    strategy:
+      matrix:
+        view: [desktop, phone]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 2}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: Detect relevant source changes (skip unrelated cache-only releases)
+        id: park
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" != pull_request ]] || git diff --name-only HEAD^1 HEAD | grep -Eq '^(client/js/park-furniture-art|scripts/(park-furniture-art-browser\.mjs|city-preview-server\.cjs|city-officer-mart-visit-local-only\.cjs)|\.github/workflows/park-furniture-art.yml)' || git diff -U0 HEAD^1 HEAD -- client/js/app.js | grep -Eq '^[-+].*(parkFurniture|public-park-|bN=benches|lN=lamps|bm\.setMatrixAt|lpm\.setMatrixAt|window\.__parks|spots\.forEach|benches\.push|lamps\.push)'; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.park.outputs.needed == 'true'
+        run: npm ci --ignore-scripts
+      - if: steps.park.outputs.needed == 'true'
+        run: node --test client/js/park-furniture-art.test.mjs client/js/street-planter-art.test.mjs client/js/street-torch-art.test.mjs client/js/street-prop-art.test.mjs
+      - if: steps.park.outputs.needed == 'true'
+        run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+      - if: steps.park.outputs.needed == 'true'
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Native actual matched park furniture and genuine ground approach
+        if: steps.park.outputs.needed == 'true'
+        env:
+          DRY_RUN: 'true'
+          PORT: '8396'
+          BURN_JOB_IN_SERVER: 'false'
+          XRPL_WSS: ws://127.0.0.1:1
+          ECO_NO_WS: '1'
+          MARKET_HOLOGRAM: '0'
+          BURN_UNIVERSE_PILOT: '1'
+          PARK_DEVICE: ${{ matrix.view }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/park-furniture"
+          export TMPDIR="$RUNNER_TEMP/park-furniture" TMP="$RUNNER_TEMP/park-furniture" TEMP="$RUNNER_TEMP/park-furniture"
+          export DATA_DIR=$(mktemp -d "$TMPDIR/data.XXXXXX")
+          guard=./scripts/city-officer-mart-visit-local-only.cjs
+          node --require "$guard" scripts/city-preview-server.cjs >"$TMPDIR/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8396/health >/dev/null
+          PARK_SHOTS="$RUNNER_TEMP/park-furniture/shots" node --require "$guard" scripts/park-furniture-art-browser.mjs http://127.0.0.1:8396
+          kill -0 "$pid"
+      - if: always() && steps.park.outputs.needed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: park-furniture-${{ matrix.view }}
+          path: |
+            ${{ runner.temp }}/park-furniture/shots
+            ${{ runner.temp }}/park-furniture/server.log
+          if-no-files-found: ignore

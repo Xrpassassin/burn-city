@@ -1071,7 +1071,9 @@ export function installEstateSettlementBuilder(host) {
     if (disposed) return;
     const s = getState();
     if (!s || !s.active) { toggle.hidden = true; if (build.on) void setBuildMode(false); ensureListener(false); interiorLoaded.clear(); updateDebug(); return; }
-    if (!started) { started = true; void loadCatalog().then(() => { void loadWorld(); void loadZoneOrigins(); }); }
+    // The first tick already requests the world below. If it arrives first,
+    // loadCatalog renders the stored zones when the catalog is ready.
+    if (!started) { started = true; void loadCatalog().then(() => { void loadZoneOrigins(); }); }
     void refreshOwners();
     if (Date.now() - lastWorld > 60000) { lastWorld = Date.now(); void loadWorld(); }
     ensureListener(!!s.interior || !s.presenceOpen);

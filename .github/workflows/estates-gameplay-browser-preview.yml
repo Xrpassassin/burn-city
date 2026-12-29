@@ -9,6 +9,8 @@ on:
       - 'client/js/estates-secret-*'
       - 'client/js/app.js'
       - 'scripts/estates-gameplay-browser-preview.mjs'
+      - 'scripts/estates-arrival-browser.mjs'
+      - 'client/js/estates-settlement-builder.mjs'
       - 'scripts/estates-curb-browser.mjs'
       - 'scripts/estates-shared-yard-browser.mjs'
       - 'scripts/estates-yard-copy-browser.mjs'
@@ -23,7 +25,7 @@ permissions:
 jobs:
   visual-smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 28
     strategy:
       fail-fast: false
       matrix:
@@ -62,6 +64,10 @@ jobs:
       - name: Copy and undo yard props on desktop and touch
         if: matrix.browser == 'chromium'
         run: node scripts/estates-yard-copy-browser.mjs
+      - name: Check cold Estates arrival, retry and dismissal
+        if: matrix.browser == 'chromium'
+        timeout-minutes: 8
+        run: node scripts/estates-arrival-browser.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

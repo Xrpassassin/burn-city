@@ -40,7 +40,8 @@ on:
 jobs:
   local-mine:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Preserve the complete native matrix on slower software-rendering runners.
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -110,7 +111,7 @@ jobs:
           if-no-files-found: ignore
 
   # Independent visual matrix: the existing native mine suite already takes
-  # most of its 20-minute budget. Preserve every original test and use an
+  # most of its original 20-minute budget. Preserve every original test and use an
   # isolated runner/server for the additional 21 real rounds.
   mine-visual-defaults-native:
     runs-on: ubuntu-24.04

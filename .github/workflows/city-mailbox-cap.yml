@@ -5,6 +5,9 @@ on:
       - 'client/js/streetprops.js'
       - 'client/js/street-mailbox-art*'
       - 'client/js/street-torch-art*'
+      - 'client/js/street-planter-art*'
+      - 'client/js/street-tree-geometry*'
+      - 'scripts/city-street-planter-browser.mjs'
       - 'scripts/city-mailbox-cap-browser.mjs'
       - 'scripts/city-street-torch-browser.mjs'
       - '.github/workflows/city-mailbox-cap.yml'
@@ -13,17 +16,30 @@ permissions:
 jobs:
   mailbox-native:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm ci
-      - run: node --test client/js/street-mailbox-art.test.mjs client/js/street-prop-art.test.mjs client/js/street-torch-art.test.mjs
+      - run: node --test client/js/street-mailbox-art.test.mjs client/js/street-prop-art.test.mjs client/js/street-torch-art.test.mjs client/js/street-planter-art.test.mjs
+      - name: Check if whole site native proof applies
+        id: planter_proof
+        run: |
+          paths=$(git diff --name-only HEAD^1 HEAD)
+          if printf '%s\n' "$paths" | grep -Eq '^(client/js/street-planter-art|client/js/street-tree-geometry|scripts/city-street-planter-browser\.mjs|\.github/workflows/city-mailbox-cap\.yml)'; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          fi
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps --only-shell chromium
       - name: Actual existing mailbox rollback, near-ground cap pixels and native sidewalk
+        env:
+          PLANTER_PROOF: ${{ steps.planter_proof.outputs.run }}
         run: |
           data=$(mktemp -d)
           DATA_DIR="$data" PORT=8383 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/city-mailbox-server.log 2>&1 &
@@ -32,6 +48,13 @@ jobs:
           for i in {1..40}; do curl -fsS http://127.0.0.1:8383/health && break; sleep .3; done
           MAILBOX_SHOTS=/tmp/city-mailbox-shots node scripts/city-mailbox-cap-browser.mjs http://127.0.0.1:8383
           TORCH_SHOTS=/tmp/city-mailbox-shots/torch node scripts/city-street-torch-browser.mjs http://127.0.0.1:8383
+          if [ "$PLANTER_PROOF" = true ]; then
+            # Fresh Chromium process per device avoids retained renderer
+            # memory between the two native graphics pairs.
+            for device in desktop phone; do
+              PLANTER_DEVICE="$device" PLANTER_SHOTS=/tmp/city-mailbox-shots/planter node scripts/city-street-planter-browser.mjs http://127.0.0.1:8383
+            done
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -10,11 +10,12 @@ import { layoutShops, shopPropFootprints } from './cityprops-core.mjs';
 import { buildCityTreeGeometry, makeCityTreeMaterial } from './street-tree-geometry.mjs';
 import {mailboxCapEnabled,buildStreetMailbox} from './street-mailbox-art.mjs';
 import {streetTorchEnabled,buildStreetTorch} from './street-torch-art.mjs';
+import {streetPlanterEnabled,buildStreetPlanter} from './street-planter-art.mjs';
 import {streetPorticoEnabled,streetPorticoIndex,buildStreetPorticoGeometry,buildStreetPorticoGlass,streetPorticoMaterial} from './street-portico-art.mjs';
 
 const SIDE = 5.3;   // just outside the sidewalk edge (asphalt ±2.5 m, curb, sidewalk to 4.8 m where pedestrians walk)
 // Read the scene once it is ready, rather than during early module evaluation.
-let FURNITURE_ART=false, MAIL_CAP=false, TORCH_ART=false, TORCH_LOW=false, COL=furniturePalette(false);
+let FURNITURE_ART=false, MAIL_CAP=false, TORCH_ART=false, TORCH_LOW=false, PLANTER_ART=false, COL=furniturePalette(false);
 
 function colored(g, hex, foliage = false) {
   g = g.index ? g.toNonIndexed() : g; const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3);
@@ -39,7 +40,7 @@ const MODELS = {
     ...[-.78, .78].flatMap(x => [box(.06, .45, .43, x, .225, 0, COL.metal), box(.055, .29, .055, x, .59, .197, COL.metal), box(.065, .043, .38, x, .63, 0, COL.metal)])
   ]),
   // Planter box only: the branching shade tree is drawn separately (two instanced species) at the same spot.
-  planter: () => merge([box(2.4, .55, 1.2, 0, .275, 0, COL.conc), box(2.2, .06, 1.0, 0, .55, 0, planterSoil(FURNITURE_ART)), box(2.42, .03, .03, 0, .555, -.6, COL.steel), box(2.42, .03, .03, 0, .555, .6, COL.steel)]),
+  planter: () => PLANTER_ART?buildStreetPlanter(THREE,TORCH_LOW):merge([box(2.4, .55, 1.2, 0, .275, 0, COL.conc), box(2.2, .06, 1.0, 0, .55, 0, planterSoil(FURNITURE_ART)), box(2.42, .03, .03, 0, .555, -.6, COL.steel), box(2.42, .03, .03, 0, .555, .6, COL.steel)]),
   // Curbside mailbox: blue box, domed lid, mail slot and label plate on two short legs.
   mail: () => buildStreetMailbox(THREE,merge,MAIL_CAP),
   bin: () => merge([cyl(.3, .26, .9, 0, .45, 0, COL.dark, 12), cyl(.32, .32, .08, 0, .93, 0, COL.steel, 12), cyl(.305, .305, .05, 0, .7, 0, COL.orange, 12)]),
@@ -81,6 +82,7 @@ function build() {
   FURNITURE_ART=emberFurnitureEnabled(new URLSearchParams(location.search),window.__cityScene);
   MAIL_CAP=mailboxCapEnabled(new URLSearchParams(location.search),window.__cityScene);
   TORCH_ART=streetTorchEnabled(new URLSearchParams(location.search),window.__cityScene);
+  PLANTER_ART=streetPlanterEnabled(new URLSearchParams(location.search),window.__cityScene);
   COL=furniturePalette(FURNITURE_ART);
   const c = window.__city, S = c.S, st = c.streets, SK = window.__skate;
   const tier = (c.TIER || 'medium'); TORCH_LOW=tier==='low'; const spacing = tier === 'high' ? 16 : tier === 'low' ? 30 : 21;
@@ -152,6 +154,7 @@ function build() {
   // instanced meshes
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .35, envMapIntensity: 1 });
   const naturalMat=FURNITURE_ART?new THREE.MeshStandardMaterial({vertexColors:true,...NATURAL_FURNITURE_MATERIAL}):mat;
+  const planterMat=PLANTER_ART?pocketCourtyardMaterial(THREE,c.U):null;
   const glassMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .1, metalness: .2, transparent: true, opacity: .45 });
   const grp = new THREE.Group(); grp.name = 'streetprops'; S.add(grp);
   const m4 = new THREE.Matrix4(), qn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3();
@@ -175,7 +178,7 @@ function build() {
     const omit=selected?courtIndex:portico?porticoIndex:-1;
     const L=omit>=0?authored.filter((_,i)=>i!==omit):authored;
     if (!L.length) continue;
-    const im = new THREE.InstancedMesh(MODELS[k](), k === 'shelterGlass' ? glassMat : useNaturalFurnitureMaterial(FURNITURE_ART,k)?naturalMat:mat, L.length);
+    const im = new THREE.InstancedMesh(MODELS[k](), k === 'planter'&&PLANTER_ART?planterMat : k === 'shelterGlass' ? glassMat : useNaturalFurnitureMaterial(FURNITURE_ART,k)?naturalMat:mat, L.length);
     im.name='streetprop-'+k;
     L.forEach((o, i) => { qn.setFromAxisAngle(up, o.yaw); m4.compose(v.set(o.x, 0, o.z), qn, one); im.setMatrixAt(i, m4); });
     im.computeBoundingSphere(); im.castShadow = tier === 'high' && (k === 'planter' || k === 'lamp'); im.receiveShadow = false; grp.add(im);
@@ -188,7 +191,7 @@ function build() {
     for (const [j, kind] of ['oak', 'willow'].entries()) {
       const L = lists.planter.filter(o => Number(hsh(o.x, o.z) > .48) === j);
       if (!L.length) continue;
-      const geo = buildCityTreeGeometry({ kind, low: tier === 'low' });
+      const geo = buildCityTreeGeometry({ kind, low: tier === 'low', site:PLANTER_ART });
       treeTris[kind] = geo.attributes.position.count / 3;
       const im = new THREE.InstancedMesh(geo, treeMat, L.length);
       im.name = 'street-planter-tree-' + kind;

@@ -36,7 +36,7 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
   // our choice is applied from a __preRender hook (right before the draw), only on frames a scene asked for it.
   let avShow = null;
   (window.__preRender ||= []).push(() => { if (avShow != null) { c.avatar.visible = avShow; avShow = null; } });
-  let pending = null, rq = 0, btn = null, btnShown = false, btnHideAt = 0, rigs = null, rigsLoading = null, honkAC = 0, lastHonk = 0;
+  let pending = null, rq = 0, btn = null, btnShown = false, rigs = null, rigsLoading = null, honkAC = 0, lastHonk = 0;
   const stats = { requests: 0, granted: 0, denied: 0, jacks: 0, removedLocal: 0, removedMissing: 0, honks: 0, why: {} };
   const self = () => window.__cityCurbCars?.self ?? null;
   const send = o => window.__citySend?.(o);
@@ -104,14 +104,25 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
     btn.addEventListener('contextmenu', e => e.preventDefault());
     document.body.append(btn); return btn;
   }
+  // Menus can suspend the city's frame loop. Hide immediately on navigation
+  // instead of leaving the previous target tabbable until the city resumes.
+  function setButton(want) {
+    if (want === btnShown) return;
+    btnShown = want; mountButton().hidden = !want;
+  }
+  addEventListener('bc:navigation-open', () => setButton(false));
+  document.addEventListener('visibilitychange', () => { if (document.hidden) setButton(false); });
   addEventListener('keydown', e => {
     if (!CARJACK_ON || e.code !== 'KeyJ' || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.target?.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open]')) return;
     if (press()) e.preventDefault();
   });
-  const onFoot = () => !!(c.getMode?.() === 'explore' && c.P?.pos && c.P.onGround !== false && Math.abs(c.P.pos.y) < .6 && !c.isTour?.() && !window.__fleetShip?.() && !window.__boat?.active
+  const modalOwnsInput = () => document.hidden || window.__bcMenu?.isOpen?.()
+    || document.body.classList.contains('bcMenuOpen') || document.body.classList.contains('moreOpen')
+    || document.querySelector('dialog[open]') || window.__burnTowerOpen || window.__exploreLock?.() || window.__wildsTravelLocked?.();
+  const onFoot = () => !!(!modalOwnsInput() && c.getMode?.() === 'explore' && c.P?.pos && c.P.onGround !== false && Math.abs(c.P.pos.y) < .6 && !c.isTour?.() && !window.__fleetShip?.() && !window.__boat?.active
     && !window.__skate?.active && !loaners()?.active && !window.__estatesIslandLive?.active && !window.__jetThrust && !window.__npcChatOpen && !window.__cityPaused && !window.__cityWanted?.handoff);
   function nearest() {
-    if (!enabled() || !onFoot() || pending || scenes.some(s => s.mine && !s.done)) return null;
+    if (!enabled() || !onFoot() || pending || scenes.some(s => s.mine && !s.done) || exits.some(e => e.mine && !e.done)) return null;
     const p = c.P.pos, S = sim();
     const t = S ? K.nearestJackable(S.cars, p, car => car.lane?.kind === 'road' && !car.commit && !car.lc) : null;
     let best = t ? { kind: 'traffic', car: t, d: Math.hypot(K.doorPoint(t).x - p.x, K.doorPoint(t).z - p.z) } : null;
@@ -126,6 +137,7 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
     const n = nearest(); if (!n) return false;
     const sock = window.__cityNet?.ws; if (!sock || sock.readyState !== 1) { notify('Offline · can’t jack right now'); return true; }
     stats.requests++;
+    setButton(false);
     if (n.kind === 'parked') { pending = { id: n.car.publicId, at: performance.now(), rq: ++rq }; send({ t: 'cj', op: 'jack', id: n.car.publicId, rq }); return true; }
     const S = sim(), car = n.car, plan = S.hold(car);
     if (!plan) { notify('Wait till it’s out of the turn'); return true; }
@@ -247,6 +259,7 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
   // {t:'cj', op:'exit'} when a jacked car is released.
   function startExit(car, mine, to) {
     if (!ANIM_ON || !car?.spec || exits.some(e => e.car === car && !e.done)) return false;
+    if (mine) setButton(false);
     ensureRigs();
     const seat = OCCUPANT_SEATS[styleOf(car)] || OCCUPANT_SEATS[0];
     exits.push({ car, mine, to: to ? { x: to.x, y: to.y ?? 0, z: to.z } : null, seat, t0: performance.now(), door: null, done: false, info: carInfo(car) });
@@ -304,7 +317,7 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
   function frame() {
     const now = performance.now(), dt = Math.min(.25, (now - lastT) / 1000); lastT = now;
     if (!CARJACK_ON) return;
-    if (!enabled()) { if (btnShown) { btnShown = false; mountButton().hidden = true; } if (pending) cancelPending(); return; }
+    if (!enabled()) { setButton(false); if (pending) cancelPending(); return; }
     if (pending && now - pending.at > (pending.granted ? 6000 : 3500)) cancelPending('City busy · try that again');
     // remote cars ease toward the latest snapshot pose (never the one I drive)
     const L = loaners(), mineActive = L?.activeCar;
@@ -320,15 +333,13 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
     stepExits(now);
     stepRunners(now);
     honks(now);
-    const near = nearest(), show = !!near;
-    if (show) btnHideAt = now + 400;
+    const near = nearest();
     // the body in that car loads + warms now (never at jack time)
     if (near?.kind === 'traffic' && ANIM_ON) { ensureRigs(); rigs?.prepare(OCCUPANT_MODELS[planOf(near.car).driver]); }
-    const want = show || (btnShown && now < btnHideAt);
-    if (want !== btnShown) { btnShown = want; mountButton().hidden = !want; }
+    setButton(!!near);
   }
   function welcome(list) { rows(list); }
-  function close() { cancelPending(); for (const car of cars.values()) loaners()?.dropCar(car); cars.clear(); }
+  function close() { setButton(false); cancelPending(); for (const car of cars.values()) loaners()?.dropCar(car); cars.clear(); }
 
   const api = {
     on: CARJACK_ON, anim: ANIM_ON, frame, event, rows, welcome, close, koDown, cars,

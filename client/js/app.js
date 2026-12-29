@@ -75,6 +75,7 @@ import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
 import {BokehPass} from 'three/addons/postprocessing/BokehPass.js';
 import {getBloomComparisonPreset,isBloomComparisonPreset} from './bloom-comparison-presets.mjs';
 import {cityBloomClarityEnabled,cityBloomThreshold} from './city-bloom-clarity.mjs';
+import {parkFurnitureEnabled,parkBenchParts,parkLanternGeometry,parkBenchMaterial,PARK_LANTERN_MATERIAL} from './park-furniture-art.mjs';
 import {civicGroundEnabled,CIVIC_GROUND_GLSL} from './civic-ground.mjs';
 import {mausoleumProfile,columnPlan,makeClassicalColumn,makeClassicalCornice,makeClassicalPlinth,flatMausoleumShaft,mausoleumEntranceDirection,scaleStoneUV,loadMausoleumTextures,loadMausoleumArt,mausoleumBodyMaterial,burnPedimentEnabled,burnPedimentPlan,makeBurnPedimentParts} from './civic-mausoleum.mjs';
 import {companionLowCost,companionFrontDirection,companionColumnPlan,makeCompanionColumn,makeCompanionCornice,makeCompanionPlinth,makeCompanionPediment,companionFill,makeCompanionArt,companionBodyMaterial} from './civic-mausoleum-companions.mjs';
@@ -1754,11 +1755,12 @@ const ESTATE=buildEstate({S,U,pick,anim,nodes:BASE_NODES,low:TIER==='low',avoid:
    if(EMBER_LANDSCAPE)im.setColorAt(n,new THREE.Color(EMBER_FOLIAGE[index%EMBER_FOLIAGE.length]).multiplyScalar(1.6))});
   im.computeBoundingSphere();parkTrees.push(im);
  });
- const bN=benches.length/3,bg=mergeGeometries([new THREE.BoxGeometry(1.8,.1,.5).translate(0,.45,0),new THREE.BoxGeometry(1.8,.5,.08).translate(0,.75,-.22),new THREE.BoxGeometry(.08,.45,.45).translate(-.8,.22,0),new THREE.BoxGeometry(.08,.45,.45).translate(.8,.22,0)]),bm=new THREE.InstancedMesh(bg,new THREE.MeshLambertMaterial({color:0x6a4a2e}),bN);
+ const parkFurniture=parkFurnitureEnabled(Q,planet),parts=parkFurniture?parkBenchParts(THREE):[new THREE.BoxGeometry(1.8,.1,.5).translate(0,.45,0),new THREE.BoxGeometry(1.8,.5,.08).translate(0,.75,-.22),new THREE.BoxGeometry(.08,.45,.45).translate(-.8,.22,0),new THREE.BoxGeometry(.08,.45,.45).translate(.8,.22,0)];
+ const bN=benches.length/3,bg=mergeGeometries(parts),bm=new THREE.InstancedMesh(bg,parkFurniture?parkBenchMaterial(THREE,U):new THREE.MeshLambertMaterial({color:0x6a4a2e}),bN);for(const g of parts)g.dispose();bm.name='public-park-benches';
  for(let i=0;i<bN;i++){_m.compose(_v.set(benches[i*3],0,benches[i*3+1]),_q.setFromEuler(new THREE.Euler(0,benches[i*3+2],0)),_s.set(1,1,1));bm.setMatrixAt(i,_m)}
- const lN=lamps.length/2,lpm=new THREE.InstancedMesh(new THREE.CylinderGeometry(.05,.07,3.4,5).translate(0,1.7,0),new THREE.MeshStandardMaterial({color:0x2a3040,metalness:.7}),lN),lg=[];
+ const lN=lamps.length/2,lpm=new THREE.InstancedMesh(parkFurniture?parkLanternGeometry(THREE,lowT):new THREE.CylinderGeometry(.05,.07,3.4,5).translate(0,1.7,0),new THREE.MeshStandardMaterial(parkFurniture?PARK_LANTERN_MATERIAL:{color:0x2a3040,metalness:.7}),lN),lg=[];lpm.name='public-park-lanterns';
  for(let i=0;i<lN;i++){_m.makeTranslation(lamps[i*2],0,lamps[i*2+1]);lpm.setMatrixAt(i,_m);lg.push(lamps[i*2],3.5,lamps[i*2+1])}
- const lgg=new THREE.BufferGeometry();lgg.setAttribute('position',new THREE.Float32BufferAttribute(lg,3));gm.name='shore-park-grass';tr.name='shore-park-trunks';cr.name='shore-park-canopies';S.add(gm,tr,cr,...parkTrees,bm,lpm,new THREE.Points(lgg,glowMat(0xffd9a0,1.8)));
+ const lgg=new THREE.BufferGeometry();lgg.setAttribute('position',new THREE.Float32BufferAttribute(lg,3));gm.name='shore-park-grass';tr.name='shore-park-trunks';cr.name='shore-park-canopies';const parkGlow=new THREE.Points(lgg,glowMat(0xffd9a0,1.8));parkGlow.name='public-park-lamp-glow';S.add(gm,tr,cr,...parkTrees,bm,lpm,parkGlow);
  window.__parks={grass:grass.length/3,trees:tN,benches:bN,lamps:lN,shadeTrees:parkTrees.reduce((a,m)=>a+m.count,0),treeTris:parkTreeTris};
  const items=[];for(let i=0;i<bN;i++)items.push([benches[i*3],benches[i*3+1],1]);for(let i=0;i<lN;i++)items.push([lamps[i*2],lamps[i*2+1],.2]);for(let i=0;i<grass.length/3;i++)items.push([grass[i*3],grass[i*3+1],0]);window.__props={items,lights:SLp.map(v=>[v.x,v.z])};
  // load-time audit: count anything solid standing on a street/sidewalk or the highway (should be 0)

@@ -1,0 +1,74 @@
+name: Airport tower exterior and native approach
+on:
+  pull_request:
+    paths:
+      - 'client/js/airport.js'
+      - 'client/js/airport-tower-art*'
+      - 'client/js/airport-forecourt*'
+      - 'client/sw.js'
+      - 'scripts/airport-tower-art-browser.mjs'
+      - 'scripts/city-preview-server.cjs'
+      - 'scripts/city-officer-mart-visit-local-only.cjs'
+      - '.github/workflows/airport-tower-art.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  airport-tower-native:
+    strategy:
+      matrix:
+        view: [desktop, mobile]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 2}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: Detect relevant source changes (skip unrelated cache-only releases)
+        id: tower
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" != pull_request ]] || git diff --name-only HEAD^1 HEAD | grep -Eq '^(client/js/airport(\.js|-tower-art|-forecourt)|scripts/(airport-tower-art-browser\.mjs|city-preview-server\.cjs|city-officer-mart-visit-local-only\.cjs)|\.github/workflows/airport-tower-art.yml)'; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.tower.outputs.needed == 'true'
+        run: npm ci --ignore-scripts
+      - if: steps.tower.outputs.needed == 'true'
+        run: node --test client/js/airport-tower-art.test.mjs client/js/airport-forecourt.test.mjs client/js/airport-banner-route.test.mjs
+      - if: steps.tower.outputs.needed == 'true'
+        run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+      - if: steps.tower.outputs.needed == 'true'
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Native actual matched airport exterior and genuine ground approach
+        if: steps.tower.outputs.needed == 'true'
+        env:
+          DRY_RUN: 'true'
+          PORT: '8394'
+          BURN_JOB_IN_SERVER: 'false'
+          XRPL_WSS: ws://127.0.0.1:1
+          ECO_NO_WS: '1'
+          MARKET_HOLOGRAM: '0'
+          BURN_UNIVERSE_PILOT: '1'
+          ATC_VIEW: ${{ matrix.view }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/atc-tower"
+          export TMPDIR="$RUNNER_TEMP/atc-tower" TMP="$RUNNER_TEMP/atc-tower" TEMP="$RUNNER_TEMP/atc-tower"
+          export DATA_DIR=$(mktemp -d "$TMPDIR/data.XXXXXX")
+          guard=./scripts/city-officer-mart-visit-local-only.cjs
+          node --require "$guard" scripts/city-preview-server.cjs >"$TMPDIR/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8394/health >/dev/null
+          ATC_SHOTS="$RUNNER_TEMP/atc-tower/shots" node --require "$guard" scripts/airport-tower-art-browser.mjs http://127.0.0.1:8394
+          kill -0 "$pid"
+      - if: always() && steps.tower.outputs.needed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: airport-tower-${{ matrix.view }}
+          path: |
+            ${{ runner.temp }}/atc-tower/shots
+            ${{ runner.temp }}/atc-tower/server.log
+          if-no-files-found: ignore

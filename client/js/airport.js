@@ -12,6 +12,7 @@ import { attachJobNpc, routeJobNpc, jobEvent, cityNpcNavigation } from './npc-li
 import * as THREE from 'three';
 import { FORECOURT, terminalTrip, yieldsAtCrossing } from './airport-forecourt.mjs';
 import { bannerFlightPose } from './airport-banner-route.mjs';
+import { airportTowerEnabled, airportTowerParts, airportTowerMask, airportTowerMaterial } from './airport-tower-art.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { addRealPerson } from './npc-real-looks.mjs';
 
@@ -235,12 +236,17 @@ function build() {
       }).catch(e => { A.jetwayError = String(e?.message || e); });
   }
   const TW_ = { x: 140, z: -600 };
-  T.push(cyl(3.2, 4.2, 42, TW_.x, 21, TW_.z, 0xd8dde4, 16), cyl(7, 4.2, 4, TW_.x, 44, TW_.z, 0x2a3240, 16), cyl(7.2, 7.2, .6, TW_.x, 50.6, TW_.z, 0x2a3240, 16), cyl(1.6, 1.6, 5, TW_.x, 53, TW_.z, 0xbfc6cf, 10), cyl(3.4, 3.4, .2, TW_.x, 30, TW_.z, 0xff7a1a, 16));
+  const towerArt = airportTowerEnabled(Q,window.__planetCity||'xrpl')?airportTowerParts(THREE,{low}):null;
+  if(towerArt) T.push(...towerArt.solid.map(g=>g.translate(TW_.x,0,TW_.z)));
+  else T.push(cyl(3.2, 4.2, 42, TW_.x, 21, TW_.z, 0xd8dde4, 16), cyl(7, 4.2, 4, TW_.x, 44, TW_.z, 0x2a3240, 16), cyl(7.2, 7.2, .6, TW_.x, 50.6, TW_.z, 0x2a3240, 16), cyl(1.6, 1.6, 5, TW_.x, 53, TW_.z, 0xbfc6cf, 10), cyl(3.4, 3.4, .2, TW_.x, 30, TW_.z, 0xff7a1a, 16));
   T.push(colored(new THREE.CylinderGeometry(1, 1, 60, 20, 1, true, Math.PI / 2, Math.PI).rotateX(Math.PI / 2).scale(36, 22, 1).translate(-220, 0, -615), 0x9aa2ac), box(48, 14, 1, -220, 7, -585, 0x5a6068));   // hangar: 72 x 60 m arch (axis along z), door wall on the north face sized to fit inside the arch
   for (let k = 0; k < 3; k++) T.push(cyl(7, 7, 9, 240 + k * 17, 4.5, -540, 0xe6e8ea, 18), cyl(7.1, 7.1, .5, 240 + k * 17, 8, -540, 0xff7a1a, 18));
-  add(merge(T), mat);
-  // glass: terminal facade (both sides) + tower cab
-  add(merge([box(TERM.w - 6, 8, .3, TERM.x, 6.5, TERM.z + TERM.d / 2 + .2, 0x9fd8ff), box(TERM.w - 6, 8, .3, TERM.x, 6.5, TERM.z - TERM.d / 2 - .2, 0x9fd8ff), cyl(6.8, 6.8, 5.5, TW_.x, 47.6, TW_.z, 0x9fd8ff, 16), ...GATES.filter(gt => gt !== pilotJetway).map(glassJetway)]), glass);
+  const G = [box(TERM.w - 6, 8, .3, TERM.x, 6.5, TERM.z + TERM.d / 2 + .2, 0x9fd8ff), box(TERM.w - 6, 8, .3, TERM.x, 6.5, TERM.z - TERM.d / 2 - .2, 0x9fd8ff), ...(towerArt?towerArt.glass.map(g=>g.translate(TW_.x,0,TW_.z)):[cyl(6.8, 6.8, 5.5, TW_.x, 47.6, TW_.z, 0x9fd8ff, 16)]), ...GATES.filter(gt => gt !== pilotJetway).map(glassJetway)];
+  // Same two merged batches. Only exact new tower subgeometry is marked.
+  // The clone's custom daylight response never touches non-tower vertices.
+  add(merge(towerArt?airportTowerMask(THREE,T,towerArt.solid):T),towerArt?airportTowerMaterial(mat,c.U):mat);
+  add(merge(towerArt?airportTowerMask(THREE,G,towerArt.glass):G),towerArt?airportTowerMaterial(glass,c.U):glass);
+  if(towerArt) for(const g of [...towerArt.solid,...towerArt.glass])g.dispose();
   // terminal sign (shared city atlas)
   if (CL && CL.face) { const sg = CL.face(40, 10, 'sign_term'); sg.translate(TERM.x, 18, TERM.z + TERM.d / 2 + 4.5); grp.add(new THREE.Mesh(sg, CL.signMat)); const s45 = CL.face(.6, .75, 'speed45'); s45.translate(ROAD.x + 7.5, 2.15, ROAD.z0 - 20); grp.add(new THREE.Mesh(s45, CL.signMat)); grp.add(new THREE.Mesh(cyl(.04, .04, 2.5, ROAD.x + 7.5, 1.25, ROAD.z0 - 20.05, 0x8a9098, 6), mat)); }
   // Player-facing expedition kiosk: this is a real interaction point, not an ambient aircraft.

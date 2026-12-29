@@ -1,5 +1,6 @@
 // A lightweight authored golf landscape. Shared metre-based elevation and lies from course.mjs.
 import * as THREE from 'three';
+import {createFlightTrace} from './flight-trace.mjs';
 import {COURSE,CYPRESS_HOLLOW,modelFor,BALL_RADIUS} from './course.mjs';
 import {courseGroundArt,artTreeProfile,crownRadius,cypressTreeProfile,cypressCrownVertex,valleyTerrainAxes} from './course-art.mjs';
 const V=(x,y,z)=>new THREE.Vector3(x,y,z);
@@ -116,6 +117,7 @@ export function makeScene({art=false,course=COURSE,cypressGrove=true}={}){
   const aimGeo=new THREE.BufferGeometry();aimGeo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(2*3),3));
   const aim=new THREE.Line(aimGeo,new THREE.LineDashedMaterial({color:0xffedb4,dashSize:.7,gapSize:.5,transparent:true,opacity:.85}));scene.add(aim);
   const reticle=addMesh(scene,new THREE.RingGeometry(.23,.26,24),new THREE.MeshBasicMaterial({color:0xeacb8e,transparent:true,opacity:.85,side:THREE.DoubleSide}),[0,.02,0]);reticle.rotation.x=-Math.PI/2;
+  const flightTrace=createFlightTrace();scene.add(flightTrace.mesh);
   function updateBall(b,ready,angle){
     ball.position.set(b.x,b.y+.015,b.z);shadow.position.set(b.x,heightAt(b.x,b.z)+.018,b.z);
     shadow.material.opacity=.36/(1+Math.max(0,b.y-heightAt(b.x,b.z))*.45);reticle.visible=ready;aim.visible=ready;
@@ -144,5 +146,5 @@ export function makeScene({art=false,course=COURSE,cypressGrove=true}={}){
     for(const g of geometries)g.dispose();for(const m of materials)m.dispose();for(const t of textures)t.dispose();
     scene.clear();
   }
-  return {scene,ball,updateBall,artSignature,dispose};
+  return {scene,ball,updateBall,flightTrace,artSignature,dispose};
 }

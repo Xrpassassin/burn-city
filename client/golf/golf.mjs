@@ -361,7 +361,8 @@ function frame(now){
     target.set(tracked.x-Math.cos(a)*.35,y+.76,tracked.z+Math.sin(a)*.35);
   }
   if(!renderCount||cameraReset){camera.position.copy(pos);cameraReset=false}else camera.position.lerp(pos,Math.min(1,dt*10+.12));
-  camera.lookAt(target);renderer.render(world.scene,camera);renderCount++;
+  camera.lookAt(target);camera.updateMatrixWorld();
+  world.flightTrace.update(s,camera);renderer.render(world.scene,camera);renderCount++;
 }
 resetInputs();updateUI(true);raf=requestAnimationFrame(frame);
 // Test-only readback, no state mutation or score bypass.
@@ -371,7 +372,7 @@ if(debug){window.__golfDebug=()=>{
     const p=new THREE.Vector3();golfer.rig.bones.Head.getWorldPosition(p);head=view(p);
     feet=['foot_l','foot_r'].map(name=>{golfer.rig.bones[name].getWorldPosition(p);return view(p)});
   }
-  return {courseArt,course:{id:course.id,hole:course.hole,par:course.par,tee:{...course.tee},pin:{...course.pin}},round:activeRound?.snapshot()??null,gpuMemory:{...renderer.info.memory},state:JSON.parse(JSON.stringify(s)),rig:golfer.status,grip:golfer.gripError,renderCount,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,ball:view(world.ball.position),head,feet,renderedViewport:viewport.size,cameraError:camera.position.distanceTo(pos),golferVisible:golfer.holder.visible,ballVisible:world.ball.visible};
+  return {flightTrace:world.flightTrace.snapshot(),courseArt,course:{id:course.id,hole:course.hole,par:course.par,tee:{...course.tee},pin:{...course.pin}},round:activeRound?.snapshot()??null,gpuMemory:{...renderer.info.memory},state:JSON.parse(JSON.stringify(s)),rig:golfer.status,grip:golfer.gripError,renderCount,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,ball:view(world.ball.position),head,feet,renderedViewport:viewport.size,cameraError:camera.position.distanceTo(pos),golferVisible:golfer.holder.visible,ballVisible:world.ball.visible};
 };}
 
 }

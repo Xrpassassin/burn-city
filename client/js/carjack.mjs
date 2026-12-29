@@ -18,7 +18,7 @@ import * as K from './carjack-core.mjs';
 import { fightStreets, layoutVersion } from './city-layout-core.mjs';
 import { distToStreet } from './traffic-core.mjs';
 import { LOANERS } from './city-loaner-core.mjs';
-import { OCCUPANT_MODELS, OCCUPANT_SEATS, occupantPlan, occupantsWire, cleanOccupants } from './traffic-occupants-core.mjs';
+import { OCCUPANT_MODELS, OCCUPANT_SEATS, occupantPlan, occupantsWire, cleanOccupants, jackPassengerSeats } from './traffic-occupants-core.mjs';
 import { streetFleetStyle } from './traffic-art.mjs';
 
 const Q = new URLSearchParams(location.search);
@@ -398,6 +398,14 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
 
   const api = {
     on: CARJACK_ON, anim: ANIM_ON, frame, event, rows, welcome, close, koDown, cars,
+    // Presentation only: the shared car draws its remaining baked passenger
+    // seats until the same scene spawns the existing runners. Never draw a
+    // driver from this plan, even if the animated driver body is delayed.
+    passengerSeats(car) {
+      if (!ANIM_ON || !car?.jack || cars.get(car.publicId) !== car) return null;
+      for (const scene of scenes) { const seats = jackPassengerSeats(scene, car); if (seats?.length) return seats; }
+      return null;
+    },
     // city-loaners.mjs: I just left jacked car `car` for the clear exit point `to` (animation; false = instant)
     exited: (car, to) => startExit(car, true, to),
     // traffic sees jacked / abandoned cars as obstacles (brake behind, honk) except the one I am driving

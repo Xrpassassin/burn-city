@@ -42,7 +42,7 @@ if(shared){
   window.__mockResidentRow=(state,sync=true)=>{
     const row=state?['calloway',0,0,0,0,0,++revision,state]:null;
     window.__citySharedResidents=row?[row]:null;
-    if(sync){actor.hidden=!row;actor.authorityBound=!!row;actor.sharedResidentState=state;m.syncSharedNpcChat(actor,row);}
+    if(sync){actor.hidden=!row;actor.authorityBound=!!row;actor.sharedResidentState=state;actor.sharedResidentRevision=row?.[6];actor.sharedLifeActivity=state==='normal'?'Taking a moment':state==='startled'?'Startled':'';m.syncSharedNpcChat(actor,row);}
   };
   window.__mockResidentRow('normal');
 }
@@ -195,7 +195,10 @@ try {
       await sharedSheet.waitFor();
       const input=sharedSheet.getByRole('textbox',{name:'Message'}),send=sharedSheet.getByRole('button',{name:'Send',exact:true});
       const draft='Are you all right?';
-      const sharedStarter=sharedSheet.getByRole('button',{name:'Say good morning'});
+      const sharedBio=sharedSheet.locator('.npcc-who small');
+      assert.match(await sharedBio.textContent(),/Taking a moment/,'shared accepted activity is displayed');
+      assert.doesNotMatch(await sharedBio.textContent(),/Getting breakfast/,'stale local schedule is not presented as shared activity');
+      const sharedStarter=sharedSheet.getByRole('button',{name:'Say hello'});
       assert.equal(await sharedStarter.isEnabled(),true);
       await page.evaluate(()=>window.__mockResidentRow('startled',false));
       if(touch)await sharedStarter.tap();else await sharedStarter.click();

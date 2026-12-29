@@ -431,7 +431,6 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         a.y=y;a.n??={x,z,yaw};a.n.x=x;a.n.z=z;a.n.yaw=yaw;
         a.sharedResidentRevision=revision;a.sharedResidentState=state;
         a.tag?.classList.toggle('czSharedStartled',a.sharedResidentState==='startled');
-        syncSharedNpcChat(a,social?null:row);
         if(social){
           // A reserved low-tier model may retain a prior local chat/attention
           // overlay. The server's paired facing is the only body orientation.
@@ -452,6 +451,8 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         if(approachVisual)a.sharedHelpApproachVisual={...approachVisual,fromX:oldX};
         else delete a.sharedHelpApproachVisual;
         a.sharedLifeActivity=social?(returnVisual?'Returning to plaza':approachVisual?'Going to check on Dex':sharedSocialActivity(row,sharedId)):sharedId===SHARED_OFFICER.id?(state==='acknowledging'?'Checking on citizen':state==='responding'?({approach:'Walking to reported incident',check:'Checking incident area',return:'Returning to plaza beat'}[row[9]]):sharedOfficerActivity(row)||(moving?'Walking the plaza beat':'Watching the plaza')):withdrawing?(moving?'Leaving the disturbance':'Taking space') :a.sharedResidentState==='startled'?'Startled':state==='observing'?'Noticed a disturbance':state==='reassured'?(row[9]==='npc-help'?'Reassured by Morgan':'Thanks for checking in'):sharedRoutineActivity(row)|| (sharedId==='dex'?(moving?'Mapping the plaza':'Checking the route'):(moving?'Walking downtown':'Taking a moment'));
+        // Chat details and the overhead tag read the same accepted activity.
+        syncSharedNpcChat(a,social?null:row);
         // A held server row can still be approaching on a slow display.
         // Advance real gait by covered distance until the visible body arrives.
         const moved=Math.hypot(a.x-oldX,a.z-oldZ);

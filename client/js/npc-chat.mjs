@@ -1,7 +1,7 @@
 // Talk to City NPCs: tap/click a citizen (or press E / Tap-here next to one) to open a compact chat sheet.
 // Replies come from POST /api/npcs/chat (server/npc-chat.mjs: Gemini free tier / Anthropic when configured, AION-memory fallback
 // otherwise). Kill switches: ?npcchat=0 here, NPC_CHAT=0 on the server. Test hook: ?npcchattest=1 or ?debug=1.
-import { sharedResidentChatAvailable, sharedResidentRow } from './citizens-core.mjs';
+import { citizenChatActivity, sharedResidentChatAvailable, sharedResidentRow } from './citizens-core.mjs';
 import { civicPrecinctChannel } from './civic-precinct-channel.mjs';
 import { civicSupportOffer } from './civic-precinct-chronicle.mjs';
 import { creditsPreviewAvailable } from './city-credits-core.mjs';
@@ -216,11 +216,22 @@ function line(cls, text, ev = null) {
   if (ev) { const t = document.createElement('span'); t.className = 'npcc-ev'; t.textContent = '⚡ Event'; t.title = ev; d.append(t); d.dataset.ev = ev; }
   log.append(d); log.scrollTop = log.scrollHeight; return d;
 }
+function chatActivity(npc){
+  return citizenChatActivity(npc?.id,npc?.agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled);
+}
+function renderBio(){
+  if(!current||!sheet)return false;
+  const profile=current.agent?.mind?.profile;
+  const detail=[profile?.job||roleLabel(current.role),profile?.hobby&&'Hobby: '+profile.hobby,chatActivity(current)].filter(Boolean).join(' · ');
+  const bio=sheet.querySelector('.npcc-who small');
+  if(bio.textContent===detail)return false;
+  bio.textContent=detail;bio.title=detail;return true;
+}
 // Use only the selected citizen's authored profile/activity and existing
 // accepted affect display. These are editable conversation drafts, never
 // assertions about the NPC, world events, or automatic API/audio requests.
 function starterChoices(npc) {
-  const a=npc?.agent,profile=a?.mind?.profile,activity=String(a?.lifeTarget?.activity||a?.entry?.activity||'');
+  const a=npc?.agent,profile=a?.mind?.profile,activity=String(chatActivity(npc));
   const mood=npcAffectChatLabel(a);
   const first=['Mood: Frightened','Mood: Uneasy'].includes(mood)?['Check in','Are you doing all right?']:
     mood==='Mood: Angry'?['Ask about space','Would you like some space?']:
@@ -334,12 +345,7 @@ export function openNpcChat(npc) {
   }
   current = { id: npc.id, name: npc.name || 'Citizen', role: npc.role, agent: npc.agent };
   sheet.querySelector('.npcc-who b').textContent = current.name;
-  const act = npc.agent?.lifeTarget?.activity || npc.agent?.entry?.activity;
-  const profile = current.agent?.mind?.profile;
-  const detail = [profile?.job || roleLabel(current.role), profile?.hobby && 'Hobby: ' + profile.hobby, act].filter(Boolean).join(' · ');
-  const bio = sheet.querySelector('.npcc-who small');
-  bio.textContent = detail;
-  bio.title = detail;
+  renderBio();
   try { window.__stationEvents?.close?.(); window.__flightRelease?.(); } catch { /* optional modules */ }
   resetConfrontation();
   confrontation.hidden=!window.__cityWanted?.canProvoke(current);
@@ -380,7 +386,7 @@ export function syncSharedNpcChat(agent,row) {
   if(!row){closeNpcChat({preserveDraft:true});return;}
   const available=sharedResidentChatAvailable(current.id,agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled);
   const pause=!available;
-  if(sharedPaused===pause){renderSupport();renderAffect();return;}
+  if(sharedPaused===pause){if(renderBio()){renderStarters();repositionChatGear();}renderSupport();renderAffect();return;}
   if(pause)stopNpcVoice();
   sharedPaused=pause;sheet.dataset.sharedPaused=String(pause);
   const input=sheet.querySelector('input');
@@ -389,7 +395,7 @@ export function syncSharedNpcChat(agent,row) {
   sharedPauseStatus.hidden=!pause;
   resetConfrontation();
   confrontation.hidden=pause||!window.__cityWanted?.canProvoke(current);
-  if(pause&&sheet.contains(document.activeElement))document.activeElement.blur();renderSupport();renderAffect();renderStarters();repositionChatGear();
+  if(pause&&sheet.contains(document.activeElement))document.activeElement.blur();renderBio();renderSupport();renderAffect();renderStarters();repositionChatGear();
 }
 // The room packet can arrive before the next citizen animation frame. Check
 // the same validated availability again at native submit/provoke time.

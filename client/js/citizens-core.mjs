@@ -263,6 +263,16 @@ export function sharedResidentRow(rows, id) {
   return rows.find(r=>Array.isArray(r)&&r.length>=8&&r[0]===id&&r.slice(1,5).every(Number.isFinite)&&
     (r[5]===0||r[5]===1)&&Number.isInteger(r[6])&&r[6]>0&&(SHARED_SOCIAL_IDS.includes(id)?r[7]==='normal'&&((r.length===10&&SOCIAL_STAGES.includes(r[8])&&SOCIAL_PHASES.includes(r[9]))||validSocialDecision(r)||validSocialHelp(r)):(r[7]==='normal'&&(id===SHARED_OFFICER.id?r.length===8||validOfficerRoutine(r)||westCrossingRow(r)||martVisitRow(r)||nwCrossingRow(r):!SHARED_RESIDENT_IDS.includes(id)||r.length===8||validSharedRoutine(r)))||(id===SHARED_OFFICER.id?r[7]==='acknowledging'||(r[7]==='responding'&&r.length===10&&Number.isSafeInteger(r[8])&&r[8]>0&&['approach','check','return'].includes(r[9])&&r[5]===(r[9]==='check'?0:1)):r[7]==='startled'||validSharedWithdrawal(r)||(SHARED_RESIDENT_IDS.includes(id)&&['observing','reassured'].includes(r[7])&&(r.length===9||(id==='dex'&&r[7]==='reassured'&&r.length===11&&r[9]==='npc-help'&&r[10]==='resident-19'&&r[1]===4&&r[2]===0&&r[3]>=54&&r[3]<=55))&&Number.isSafeInteger(r[8])&&r[8]>0&&r[5]===0))))||null;
 }
+// Conversation details use the activity from the exact accepted visible actor.
+// Do not replace a pending/shared actor with an unrelated local schedule.
+export function citizenChatActivity(id, actor, rows, enabled, socialEnabled=false) {
+  if (sharedResidentRequired(id,rows,enabled,socialEnabled)) {
+    const row=sharedResidentRow(rows,id);
+    return row&&actor?.authorityBound&&!actor.hidden&&actor.sharedResidentRevision===row[6]&&sharedResidentChatAvailable(id,actor,rows,enabled,socialEnabled)
+      ? actor.sharedLifeActivity||'' : '';
+  }
+  return actor?.lifeTarget?.activity||actor?.entry?.activity||'';
+}
 export function sharedResidentInteractable(row){return ['normal','observing','reassured'].includes(row?.[7]);}
 export function sharedResidentChatAvailable(id, actor, rows, enabled, socialEnabled=false) {
   if(socialEnabled===true&&(SHARED_SOCIAL_IDS.includes(id)||actor?.sharedSocialId))return false; // observation-only preview, no newly fabricated interaction

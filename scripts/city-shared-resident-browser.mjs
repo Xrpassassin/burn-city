@@ -357,7 +357,20 @@ async function reconnectResident(player,observer,during=null){
   console.log('rejoined authoritative resident',JSON.stringify({before:before.revision,after:after.revision,oldEpoch:old.epoch,newEpoch:fresh.epoch,welcome:fresh.welcome,original:true,count:after.count,visibility:await p.evaluate(()=>window.__residentVisibility)}));
 }
 try{
-  await open(false);await open(true);
+  // Boot the expensive phone city alone first. The already-running desktop
+  // 960×640 SwiftShader scene otherwise competes with the phone's startup
+  // shader compile/first painted frame. Keep both real scenes running and
+  // retain the original desktop-first interaction and reconnect order.
+  await open(true);await open(false);
+  players.sort((a,b)=>Number(a.touch)-Number(b.touch));
+  assert.deepEqual(players.map(p=>p.touch),[false,true]);
+  for(const {p,touch,connections} of players){
+    const ready=await p.evaluate(()=>({socket:window.__cityNet?.ws?.readyState,visible:!document.hidden,room:window.__cityRoom,loader:getComputedStyle(document.querySelector('#loader')).visibility,rows:window.__citySharedResidents?.map(r=>r[0]).sort(),citizens:!!window.__cityCitizens?.ready,onGround:!!window.__city.P.onGround,active:window.__cityWanted?.active}));
+    assert.deepEqual(ready,{socket:1,visible:true,room:'xrpl',loader:'hidden',rows:['calloway','dex'],citizens:true,onGround:true,active:false},'both real city clients are ready before native input');
+    assert.ok(connections.at(-1)?.welcome?.id&&!connections.at(-1).closed,'each socket has its own live server welcome');
+    console.log('native shared clean baseline',JSON.stringify({touch,id:connections.at(-1).welcome.id,...ready}));
+  }
+  assert.notEqual(players[0].connections.at(-1).welcome.id,players[1].connections.at(-1).welcome.id,'two independent room participants');
   await confront(players[0],players[1]);
   await confront(players[1],players[0]);
   if(id==='calloway')await reconnectResident(players[1],players[0]);

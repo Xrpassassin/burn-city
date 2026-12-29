@@ -1,5 +1,5 @@
 import {modelFor,bearing,distance} from './course.mjs';
-import {createPractice} from './physics.mjs';
+import {createPractice,CLUBS} from './physics.mjs';
 
 // Never advance or reconfigure the player's practice or round.
 export function predict(course,{ball,wind},{club,aim,power,spin}){
@@ -89,7 +89,7 @@ export function mountMap(button,read,signal){
   function report(){
     timer=null;
     const {course,state,shot,gesture}=read();
-    if(!open||state.phase!=='ready')return;
+    if(!open||state.phase!=='ready'){button.setAttribute('aria-busy','false');return;}
     const {ball,wind}=state;
     const key=JSON.stringify([course.id,ball.x,ball.y,ball.z,wind.x,wind.z,shot]);
     if(last!==key){
@@ -105,11 +105,17 @@ export function mountMap(button,read,signal){
     const note=gesture?'Nominal straight shot. Your flick changes power, direction and curve.':'Estimated shot.';
     const finish=estimate?.end?' Finish on '+modelFor(course).surfaceAt(estimate.end.x,estimate.end.z)+', '+Number(distance(estimate.end,course.pin).toFixed(1))+' m from pin.':'';
     button.title=note+(course.river?' White ball, red flag, gold first contact, blue finish, red dot marks predicted water contact.':' White ball, red flag, gold first bounce, blue finish.')+' Minimize map.';
-    button.setAttribute('aria-label',button.title+' '+shot.power+'% power. '+carry.textContent+'. '+total.textContent+finish);
+    const club=CLUBS.find(c=>c.id===shot.club)?.label??shot.club;
+    const lie=modelFor(course).surfaceAt(ball.x,ball.z);
+    button.setAttribute('aria-label',button.title+' '+shot.power+'% power. '+carry.textContent+'. '+total.textContent+finish+' Club: '+club+'. Lie: '+lie+'. Aim: '+shot.aim+'°. Spin: '+shot.spin+'.');
+    button.setAttribute('aria-busy','false');
   }
   function update(){
     button.hidden=read().state.phase!=='ready';
-    if(button.hidden||!open)return;
+    if(button.hidden||!open){clearTimeout(timer);timer=null;button.setAttribute('aria-busy','false');return;}
+    // A previously rendered forecast is stale until the coalesced update.
+    // Announce that state rather than claiming the old label is current.
+    button.setAttribute('aria-busy','true');
     if(timer==null)timer=setTimeout(report,80);
   }
   function toggle(){

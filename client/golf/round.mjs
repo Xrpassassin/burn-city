@@ -1,17 +1,18 @@
 // Local-only practice session. This never touches wallet, server,
 // ownership or token storage. The fixed-step practice engine scores every hole.
-import {HOLES,FOUR_HOLES,FIVE_HOLES,SIX_HOLES} from './course.mjs';
+import {HOLES,FOUR_HOLES,FIVE_HOLES,SIX_HOLES,SEVEN_HOLES} from './course.mjs';
 import {createPractice,WINDS} from './physics.mjs';
 export const ROUND_BEST_KEY='bc-golf-round-ember-v1';
 export const ROUND_PAR=HOLES.reduce((n,h)=>n+h.par,0);
 export const ROUND4_BEST_KEY='bc-golf-round-ember-v2-four';
 export const ROUND5_BEST_KEY='bc-golf-round-ember-v3-five';
 export const ROUND6_BEST_KEY='bc-golf-round-ember-v4-six';
-const coursesFor=(extended,five,six)=>six===true?SIX_HOLES:five===true?FIVE_HOLES:extended===true?FOUR_HOLES:HOLES;
-const bestKey=(extended,five,six)=>six===true?ROUND6_BEST_KEY:five===true?ROUND5_BEST_KEY:extended===true?ROUND4_BEST_KEY:ROUND_BEST_KEY;
+export const ROUND7_BEST_KEY='bc-golf-round-ember-v5-seven';
+const coursesFor=(extended,five,six,seven)=>seven===true?SEVEN_HOLES:six===true?SIX_HOLES:five===true?FIVE_HOLES:extended===true?FOUR_HOLES:HOLES;
+const bestKey=(extended,five,six,seven)=>seven===true?ROUND7_BEST_KEY:six===true?ROUND6_BEST_KEY:five===true?ROUND5_BEST_KEY:extended===true?ROUND4_BEST_KEY:ROUND_BEST_KEY;
 const sum=(rows,k)=>rows.reduce((n,row)=>n+row[k],0);
-export function createRound({windOffset=0,extended=false,five=false,six=false}={}){
-  const courses=coursesFor(extended,five,six);
+export function createRound({windOffset=0,extended=false,five=false,six=false,seven=false}={}){
+  const courses=coursesFor(extended,five,six,seven);
   let index=0,game;
   const holes=[],offset=Number.isSafeInteger(windOffset)?((windOffset%WINDS.length)+WINDS.length)%WINDS.length:0;
   const newGame=()=>createPractice({course:courses[index],wind:WINDS[(index+offset)%WINDS.length]});
@@ -36,15 +37,15 @@ export function createRound({windOffset=0,extended=false,five=false,six=false}={
   }
   return Object.freeze({get game(){return game},get course(){return courses[index]},capture,next,snapshot});
 }
-export function readRoundBest(storage,{extended=false,five=false,six=false}={}){
-  const courses=coursesFor(extended,five,six);
-  try{const n=JSON.parse(storage?.getItem(bestKey(extended,five,six))||'null');return Number.isSafeInteger(n)&&n>=courses.length?n:null}catch{return null}
+export function readRoundBest(storage,{extended=false,five=false,six=false,seven=false}={}){
+  const courses=coursesFor(extended,five,six,seven);
+  try{const n=JSON.parse(storage?.getItem(bestKey(extended,five,six,seven))||'null');return Number.isSafeInteger(n)&&n>=courses.length?n:null}catch{return null}
 }
-export function saveRoundBest(storage,score,{extended=false,five=false,six=false}={}){
-  const courses=coursesFor(extended,five,six);
+export function saveRoundBest(storage,score,{extended=false,five=false,six=false,seven=false}={}){
+  const courses=coursesFor(extended,five,six,seven);
   const rows=score?.holes;
   if(!score?.complete||!Array.isArray(rows)||rows.length!==courses.length||!rows.every((r,i)=>r.id===courses[i].id&&r.par===courses[i].par&&Number.isSafeInteger(r.strokes)&&r.strokes>0&&Number.isSafeInteger(r.penalties)&&r.penalties>=0&&r.penalties<r.strokes))return false;
   const total=sum(rows,'strokes');
   if(!Number.isSafeInteger(total)||score.total!==total)return false;
-  try{const old=readRoundBest(storage,{extended,five,six});if(old!==null&&old<=total)return false;storage.setItem(bestKey(extended,five,six),JSON.stringify(total));return true}catch{return false}
+  try{const old=readRoundBest(storage,{extended,five,six,seven});if(old!==null&&old<=total)return false;storage.setItem(bestKey(extended,five,six,seven),JSON.stringify(total));return true}catch{return false}
 }

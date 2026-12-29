@@ -36,7 +36,7 @@ export function golfLaunchUrl(cityHref,trip){
   // into the standalone practice build.
   for(const k of ['round','swing','courseart','compact','cypressgrove']){
     const value=from.searchParams.get(k);
-    if(value==='1'||(k==='round'&&['4','5','6'].includes(value))||(value==='0'&&['courseart','compact','cypressgrove'].includes(k)))target.searchParams.set(k,value);
+    if(value==='1'||(k==='round'&&['4','5','6','7'].includes(value))||(value==='0'&&['courseart','compact','cypressgrove'].includes(k)))target.searchParams.set(k,value);
   }
   if(from.searchParams.has('debug'))target.searchParams.set('debug','1');
   if(validTrip(trip))target.searchParams.set('golfTrip',trip);

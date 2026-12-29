@@ -106,7 +106,7 @@ try{
    if(extended){
     await page.waitForFunction(()=>window.__golfDebug?.().rig==='ready'&&window.__golfDebug().round===null&&window.__golfDebug().state.phase==='ready',null,{timeout:60000});
     const trip=new URL(page.url()).searchParams.get('golfTrip');
-    assert.deepEqual(await format.locator('option').allTextContents(),['1 hole (free)','3 holes (free)','4 holes (free)','5 holes (free)','6 holes (free)']);
+    assert.deepEqual(await format.locator('option').allTextContents(),['1 hole (free)','3 holes (free)','4 holes (free)','5 holes (free)','6 holes (free)','7 holes (free)']);
     assert.ok(await format.isEnabled());
     await format.selectOption(roundFlag);await page.waitForURL(u=>u.searchParams.get('round')===roundFlag&&u.searchParams.get('golfTrip')===trip,{timeout:60000});
     console.log('actual visible free format entry',width,JSON.stringify({tripBound:!!trip,urlRound:Number(roundFlag)}));

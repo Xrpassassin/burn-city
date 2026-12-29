@@ -108,3 +108,13 @@ test('Cypress visual rollback is independently preserved without carrying other 
  assert.equal(golfLaunchUrl(base+'?golf=1&round=5&cypressgrove=invalid'),base+'golf/?round=5');
  assert.equal(golfLaunchUrl(base+'?golf=1&round=6'),base+'golf/?round=6');
 });
+
+
+test('seven-hole launch and one-use City return preserve explicit preview and real pose',()=>{
+ const storage=memory(),a=prepareGolfLaunch(base+'?golf=1&round=7&q=low',geo,'xrpl',null,tripA);
+ assert.ok(a);assert.equal(new URL(a.target).searchParams.get('round'),'7');assert.equal(new URL(a.target).searchParams.get('golfTrip'),tripA);
+ storage.setItem(RETURN_KEY,JSON.stringify(a.record));
+ const target=commitCityReturn(storage,base,a.target),url=new URL(target);assert.equal(url.searchParams.get('round'),'7');
+ assert.deepEqual(takeGolfCityReturn(storage,url.searchParams,'xrpl'),geo);assert.equal(takeGolfCityReturn(storage,url.searchParams,'xrpl'),null);
+ assert.equal(golfLaunchUrl(base+'?golf=1&round=8'),base+'golf/');
+});

@@ -47,7 +47,7 @@ const guest = localRequire('../server/homefront-guest.js').createGuestHandler({ 
 const testState = key => guestMode ? guestStore?.load(key, undefined) : objects.get(key);
 const initialWorld = World.defaultWorld();
 store.save("homefront-world.json", initialWorld);
-const original = await readFile("client/arena/homefront.html", "utf8");
+const original = await readFile("client/arena/homefront-classic.html", "utf8");
 const mime = {
   ".html": "text/html",
   ".js": "text/javascript",

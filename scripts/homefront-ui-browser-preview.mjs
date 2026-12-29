@@ -9,7 +9,7 @@ import { resolve, extname, sep } from 'node:path';
 
 const requirePlaywright = createRequire((process.env.PLAYWRIGHT_DIR || process.cwd()) + '/package.json');
 const { chromium } = requirePlaywright('playwright');
-const sourceHTML = await readFile('client/arena/homefront.html', 'utf8');
+const sourceHTML = await readFile('client/arena/homefront-classic.html', 'utf8');
 const markup = sourceHTML.slice(0, sourceHTML.indexOf('<script type="module">'));
 assert(markup.includes('<div id="game" hidden>'), 'must use actual original Homefront HTML');
 const bootstrap = String.raw`

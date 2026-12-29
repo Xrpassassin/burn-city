@@ -25,7 +25,7 @@ const store = {
 };
 const initialWorld = World.enter(World.defaultWorld(), ACCOUNT, Date.now() - 9000).world;
 store.save('homefront-world.json', initialWorld);
-const original = await readFile('client/arena/homefront.html', 'utf8');
+const original = await readFile('client/arena/homefront-classic.html', 'utf8');
 const markup = original.slice(0, original.indexOf('<script type="module">'));
 assert(markup.includes('id="graveyard3d"') && markup.includes('id="game" hidden'),
   'fixture keeps the original Homefront 3D + UI HTML');

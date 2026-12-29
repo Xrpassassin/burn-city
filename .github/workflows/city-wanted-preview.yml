@@ -17,6 +17,10 @@ on:
       - 'client/js/infamous-hud-fx*'
       - 'client/js/infamous-police*'
       - 'client/js/infamous-crowd*'
+      - 'client/js/citizens.mjs'
+      - 'client/js/citizens-life.mjs'
+      - 'client/js/crowd-panic-*.test.mjs'
+      - 'scripts/city-crowd-panic-browser.mjs'
       - 'client/js/infamous-shared*'
       - 'server/infamous-pursuit*'
       - 'server/infamous-events*'
@@ -90,6 +94,8 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: node --test client/js/notify-lane.test.mjs scripts/city-settings-gear-hold.test.mjs client/js/city-curb-confirm.test.mjs client/js/citizens-core.test.mjs server/city-residents.test.js server/city-pulse.test.js server/city-lancer.test.js server/city-pvp-shop-cover.test.js client/js/city-building-placement.test.mjs client/js/walk-in-shop-core.test.mjs server/city-wanted.test.js server/city-npc-takedown.test.js client/js/npc-takedown-core.test.mjs server/city-carjack.test.js client/js/carjack-core.test.mjs client/js/carjack-context.test.mjs client/js/traffic-occupants-core.test.mjs server/city-blockers.test.js client/js/city-gear-wheel.test.mjs server/city-vehicle-claim.test.js server/city-curb-admission.test.js client/js/city-seat-handoff.test.mjs server/amm-nearby-watch.test.js server/infamous-pursuit.test.js client/js/infamous-pursuit-core.test.mjs client/js/infamous-police-core.test.mjs client/js/infamous-shared-core.test.mjs
+      - name: Crowd reaction timing and actual vendored citizen Walk rigs
+        run: node --test client/js/crowd-panic-pose.test.mjs client/js/crowd-panic-rig.test.mjs client/js/citizens-motion.test.mjs client/js/citizens-witness-gesture.test.mjs client/js/npc-affect-rig.test.mjs
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps chromium
       - run: |
@@ -191,6 +197,30 @@ jobs:
           node scripts/city-pulse-browser.mjs http://127.0.0.1:8382
           PULSE_DESKTOP=1 node scripts/city-pulse-browser.mjs http://127.0.0.1:8382
           node scripts/city-preview-map.mjs http://127.0.0.1:8382
+          kill "$pid"
+          wait "$pid" || true
+          # Each real crowd action starts an isolated room, so prior clients,
+          # shot/cooldown state and the per-IP request budget cannot leak.
+          for scenario in 'desktop candidate' 'landscape candidate' 'landscape rollback'; do
+            read -r view mode <<< "$scenario"
+            data=$(mktemp -d)
+            DATA_DIR="$data" PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_NETWORK=testnet XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >"/tmp/wanted-crowd-$view-$mode.log" 2>&1 &
+            pid=$!
+            for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+            CROWD_SHOTS=/tmp/wanted-crowd-panic node scripts/city-crowd-panic-browser.mjs http://127.0.0.1:8382 "$view" "$mode"
+            kill "$pid"
+            wait "$pid" || true
+            rm -rf "$data"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wanted-crowd-panic-native
+          path: |
+            /tmp/wanted-crowd-panic/
+            /tmp/wanted-crowd-*.log
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Keep the original required check fail-closed while independently running
   # fresh fixture groups, avoiding the previous total-job timeout.

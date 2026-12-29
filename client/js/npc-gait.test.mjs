@@ -35,9 +35,9 @@ assert.match(cz, /const GAIT_ON = Q\.get\('gait'\) !== 'classic'/);
 // conversation heading takes precedence, including a valid zero yaw; all other
 // actors (and the selected actor after release) fall back to their route yaw.
 // A server-confirmed startle overrides the local gaze with the shared heading,
-// as does the shared officer’s authoritative route. Bounded visual recoil is identical in both LODs.
-assert.match(cz, /idleSway\(a, now, _sw\); s\.root\.rotation\.set\(\(a\.scuffling \? Math\.sin\(now \* \.009\) \* \.13 : 0\) \+ _sw\.x - \.18\*\(a\.sharedReactionW\|\|0\), citizenRenderYaw\(a\), a\.lean \+ _sw\.z\)/, 'near LOD keeps sway and route lean with the conversation heading');
-assert.match(cz, /idleSway\(a, now, _sw\); q\.setFromEuler\(eu\.set\(_sw\.x - \.18\*\(a\.sharedReactionW\|\|0\), citizenRenderYaw\(a\), a\.lean \+ _sw\.z\)\)/, 'far LOD keeps sway and route lean with the same heading fallback');
+// as does the shared officer’s authoritative route. Bounded shared recoil and the optional ambient crowd root term are identical in both LODs.
+assert.match(cz, /idleSway\(a, now, _sw\); s\.root\.rotation\.set\(\(a\.scuffling \? Math\.sin\(now \* \.009\) \* \.13 : 0\) \+ _sw\.x - \.18\*\(a\.sharedReactionW\|\|0\) \+ \(a\.crowdPanicPose\?\.root\|\|0\), citizenRenderYaw\(a\), a\.lean \+ _sw\.z\)/, 'near LOD keeps sway and route lean with the conversation heading');
+assert.match(cz, /idleSway\(a, now, _sw\); q\.setFromEuler\(eu\.set\(_sw\.x - \.18\*\(a\.sharedReactionW\|\|0\) \+ \(a\.crowdPanicPose\?\.root\|\|0\), citizenRenderYaw\(a\), a\.lean \+ _sw\.z\)\)/, 'far LOD keeps sway and route lean with the same heading fallback');
 // Exercise the actual shared near/far heading behavior, including a zero
 // conversation yaw, release, authority precedence, and preview-off fallback.
 {

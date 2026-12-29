@@ -79,7 +79,7 @@ test('rate limits: min gap, burst cap, downs per minute', () => {
 test('wiring: citizens draw ko bodies, city routes nko, kill switch, wording never says killed/dead', () => {
   const read = f => readFileSync(new URL(f, import.meta.url), 'utf8');
   const cz = read('./citizens.mjs'), rt = read('./npc-takedown.mjs'), city = read('./city.js'), cw = read('./city-wanted.mjs'), ev = read('./events.js'), sw = read('../sw.js');
-  assert.match(cz, /koView\(a, now\)/); assert.match(cz, /a\.ko\) \{ const k = a\.ko;/); assert.match(cz, /window\.__npcThreats/);
+  assert.match(cz, /koView\(a, now\)/); assert.match(cz, /KO_ON && a\.ko\) \{ clearCrowdPanicPose\(a\); const k = a\.ko; a\.x = k\.x; a\.z = k\.z; a\.y = k\.y \|\| 0; a\.yaw = k\.yaw; a\.v = 0; a\.walkWeight = 0; a\.hidden = !!k\.gone;/); assert.match(cz, /window\.__npcThreats/);
   assert.match(cz, /get\('npctakedown'\) !== '0'/); assert.match(rt, /get\('npctakedown'\) !== '0'/);
   assert.match(city, /m\.t==='nko'\)\{npcKo\.event\(m\)\}/); assert.match(city, /npcKo\.welcome\(m\.npcKo\)/);
   assert.match(cw, /window\.__npcTakedown\?\.attack\?\.\(npcW/);

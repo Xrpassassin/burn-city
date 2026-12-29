@@ -1254,7 +1254,7 @@ export async function installEstatesIslandLive({
       if(disposed){void leaseRequest('leave',{leaseToken:admission.leaseToken},true).catch(()=>{});return;}
     } catch(error) {
       if(!disposed) showPanel('ESTATES CONNECTION FAILED','The island could not be reached. You are still in BURN City.',
-        [{label:'Retry entry',primary:true,run:typeof destinationPropertyId==='string'?()=>teleportToProperty(destinationPropertyId):enterIsland},{label:'Not now',run:hidePanel}]);
+        [{label:'Retry entry',primary:true,run:typeof destinationPropertyId==='string'?()=>teleportToProperty(destinationPropertyId):()=>enterIsland()},{label:'Not now',run:hidePanel}]);
       onStatus({state:'entry-failed',message:String(error?.message||error)});
       return false;
     } finally { entering=false; }
@@ -1360,7 +1360,7 @@ export async function installEstatesIslandLive({
       if(near&&!nearCityGate) {
         nearCityGate=true;
         showPanel('ESTATES ISLAND','Enter the public island neighborhood from the Estates entrance.',
-          [{label:'Enter Estates Island',primary:true,run:enterIsland},{label:'Not now',run:hidePanel}],
+          [{label:'Enter Estates Island',primary:true,run:()=>enterIsland()},{label:'Not now',run:hidePanel}],
           'Explicit entry · public paths · private lots remain permission-controlled.');
       } else if(!near&&nearCityGate) { nearCityGate=false; hidePanel(); }
       if(edge&&near) { enterIsland(); return true; }

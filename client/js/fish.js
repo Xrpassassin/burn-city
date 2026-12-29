@@ -10,8 +10,8 @@ import * as THREE from 'three';
 import { resolveFightTap, journalAchievements, challengeBoard, xpForCatch, anglerProgress, rodUnlockLevel, BOATS, boatById, feedingSpotBonus, SPECIES, SHOP, gearTier as tier, roll, fishRequirements } from './fishing-rules.mjs';
 import { BITE_MS, biteRemaining, lineFeedback } from './fishing-feedback.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { emberHarborEnabled, paintDockTimber, emberPierRailsEnabled, fishingPierEdgeParts, fishingPierSiteEnabled, buildFishingPierSite } from './dock-timber.mjs';
-import { pocketCourtyardMaterial as civicMatteDaylightMaterial } from './street-prop-art.mjs';
+import { emberHarborEnabled, paintDockTimber, emberPierRailsEnabled, fishingPierEdgeParts, fishingPierSiteEnabled, buildFishingPierSite, fishingPierMatteMaterial } from './dock-timber.mjs';
+import { POCKET_COURT_DAYLIGHT_GLSL } from './street-prop-art.mjs';
 const RN = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary'], RC = ['#c8d0dc', '#5aff9a', '#4aa8ff', '#c06bff', '#ffb020'];
 import { trustedServer } from './trusted-server.mjs';   // ?citysrv= only via the shared allowlist (sends the bearer token)
 const Q = new URLSearchParams(location.search), SRV = trustedServer(Q.get('citysrv')), LS = localStorage;
@@ -195,7 +195,7 @@ function build() {
   // Reuse the bounded neutral daytime diffuse grade for the single public
   // pier: the old lake Lambert lighting otherwise turns even warm wood navy.
   // No emissive, scene light, texture or new draw; legacy piers retain Lambert.
-  const material=siteArt?civicMatteDaylightMaterial(THREE,c.U):new THREE.MeshLambertMaterial(harborArt?{color:0xffffff,vertexColors:true}:{color:0x8a6440});
+  const material=siteArt?fishingPierMatteMaterial(THREE,c.U,POCKET_COURT_DAYLIGHT_GLSL):new THREE.MeshLambertMaterial(harborArt?{color:0xffffff,vertexColors:true}:{color:0x8a6440});
   const dm = new THREE.Mesh(geo,material); dm.name='city-fishing-pier';dm.position.copy(base).setY(0); dm.rotation.y = yaw; c.S.add(dm);
   dock = { base, tip: base.clone().addScaledVector(dir, 20).setY(1.2), yaw, dir, side };
   // Moving feeding schools reward anglers who explore the lake rather than casting from one spot.

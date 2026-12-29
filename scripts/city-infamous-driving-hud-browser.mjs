@@ -1,0 +1,119 @@
+// Native INFAMOUS HUD regression on the actual isolated city preview server.
+// Usage: node scripts/city-infamous-driving-hud-browser.mjs http://127.0.0.1:8382 portrait
+// Run each of desktop, portrait and landscape. Set INFAMOUS_HUD_PROOF_DIR for screenshots.
+// One initial passive-only fixture placement beside a real qualifying ambient car
+// avoids making a long city walk a test dependency. All subsequent player actions
+// are real keyboard/touch/gear UI inputs, with real room authority and no mock server.
+import {chromium} from 'playwright';
+import {writeFile,mkdir,mkdtemp} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import assert from 'node:assert/strict';
+const origin=new URL(process.argv[2]||'http://127.0.0.1:8382').origin, label='candidate', view=process.argv[3]||'desktop';
+assert.equal(new URL(origin).hostname,'127.0.0.1','isolated local server only');
+assert.ok(['desktop','portrait','landscape'].includes(view),'known viewport');
+const mobile=view!=='desktop', viewport=mobile?(view==='portrait'?{width:390,height:844}:{width:568,height:320}):{width:960,height:640};
+const executablePath=process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+const browser=await chromium.launch({...(executablePath?{executablePath}:{}),args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
+const screenshotDir=process.env.INFAMOUS_HUD_PROOF_DIR;
+const dir=screenshotDir?join(screenshotDir,view):await mkdtemp(join(tmpdir(),'infamous-driving-hud-'));
+await mkdir(dir,{recursive:true});
+const ctx=await browser.newContext({viewport,hasTouch:mobile,isMobile:mobile,deviceScaleFactor:1,serviceWorkers:'block'});
+await ctx.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),s=>s.close());
+await ctx.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+const p=await ctx.newPage(),ev=[],err=[],report={label,view,viewport,ev,err};
+p.on('pageerror',e=>err.push(e.message));p.on('websocket',ws=>{if(new URL(ws.url()).searchParams.get('mode')!=='city')return;ws.on('framereceived',({payload})=>{try{const m=JSON.parse(payload); if(m.t==='cj'||m.t==='wanted')ev.push(['recv',m]);}catch{}});ws.on('framesent',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='cj')ev.push(['send',m]);else if(m.t==='p'){report.latestPose={x:m.x,y:m.y,z:m.z,md:m.md,at:Date.now()}};}catch{}})});
+const scan=()=>p.evaluate(()=>{const c=window.__city, a=window.__carjack,b=document.querySelector('#carjackBtn');const box=b?.getBoundingClientRect();return{state:a?.state(),near:a?.nearest(),pos:c.P.pos.toArray(),onGround:c.P.onGround,active:window.__traffic?.loaners?.active,car:window.__traffic?.loaners?.activeCar?.publicId,menu:window.__bcMenu?.isOpen(),paused:window.__cityPaused,travel:window.__exploreLock?.(),btn:b?{hidden:b.hidden,disabled:b.disabled,display:getComputedStyle(b).display,txt:b.textContent,x:box.x,y:box.y,w:box.width,h:box.height}:null,wanted:window.__cityWanted?.active};});
+const capture=async(name)=>{report[name]=await scan();if(screenshotDir)await p.screenshot({path:dir+'/'+name+'.png',timeout:90000});console.log(name,JSON.stringify(report[name]));};
+const tap=async(selector)=>{const b=p.locator(selector);if(mobile)await b.tap({timeout:20000});else await b.click({timeout:20000});};
+const touchNow=selector=>p.locator(selector).tap({timeout:20000}); // real trusted touch input; validates hit target
+async function awaitInitialPose(){
+ const pos=(await scan()).pos,until=Date.now()+15000;
+ while(Date.now()<until){
+   const a=report.latestPose;
+   if(a?.md==='w'&&Math.hypot(a.x-pos[0],a.z-pos[2])<.35&&Date.now()-a.at<2000){await p.waitForTimeout(150);return;}
+   await p.waitForTimeout(80);
+ }
+ assert.fail('fresh ordinary presence pose for passive fixture never sent');
+}
+async function placeNear(){
+ // Test-fixture relocation only: choose an actual native idle-ish public ambient car in the real simulation,
+ // from its current rendered position, with legal road and walkable ground. No synthetic car/server action.
+ const out=await p.evaluate(async()=>{const K=await import('/js/carjack-core.mjs'),c=window.__city,S=window.__traffic.sim(),p=c.P.pos;
+    if(window.__cityWanted.active||window.__traffic.loaners.active)throw Error('passive fixture only');
+    const valid=S.cars.filter(a=>a.on&&a.v<=6.8&&S.holdPlan(a)&&a.lane?.kind==='road'&&!a.commit&&!a.lc&&!a.jackHeld).map(a=>({a,d:K.doorPoint(a)})).filter(({d})=>c.groundAt(d.x,d.z,.45)<.3&&Math.hypot(d.x,d.z)<300&&!c.colliders.some(o=>o.h>.05&&Math.hypot(d.x-o.x,d.z-o.z)<o.r+.45)).sort((x,y)=>x.a.v-y.a.v);
+    if(!valid.length)return {count:0,available:S.cars.filter(a=>a.on).map(a=>({v:a.v,x:a.x,z:a.z,l:a.lane?.kind})).slice(0,10)};
+    const {a,d}=valid[0];const lead=Math.min(1.8,a.v*.30);p.set(d.x+Math.sin(d.yaw)*lead,0,d.z+Math.cos(d.yaw)*lead);c.P.vel.set(0,0,0);c.avatar.position.copy(p);c.input.yp.yaw=Math.atan2(d.x-a.x,d.z-a.z);c.input.yp.pitch=.05;c.C.position.set(d.x,3,d.z);
+    return {count:valid.length,car:{x:a.x,z:a.z,v:a.v,yaw:a.yaw,i:a.i,type:a.type},door:d};});
+ if(!out.count)throw Error('no native car '+JSON.stringify(out));
+ await p.waitForFunction(()=>window.__carjack?.nearest()&&document.querySelector('#carjackBtn')&&!document.querySelector('#carjackBtn').hidden,null,{timeout:30000,polling:50});
+ console.log('Placed near native car',JSON.stringify(out));return out;
+}
+try{
+ await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:'0,42,0',q:'low',noguide:'1',traffictest:'1',carjacktest:'1',traffichour:'17.5',noenv:'1',synccompile:'1',live:'0',noaegis:'1',citysrv:origin}),{waitUntil:'domcontentloaded'});
+ await p.waitForFunction(()=>window.__ready&&window.__traffic?.ready&&window.__carjack?.state()?.enabled&&window.__traffic.stats().streetFleet==='ready'&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:120000,polling:100});
+ await p.waitForTimeout(11000); report.fixture=await placeNear();
+ await capture('near');
+ // Start street crime with normal action on an actual NPC traffic car.
+ await awaitInitialPose();
+ if(!(await scan()).near){report.fixture=await placeNear();await awaitInitialPose();}
+ if(mobile)await touchNow('#carjackBtn');else await p.keyboard.press('KeyJ');
+ await p.waitForFunction(()=>window.__carjack.state().stats.jacks>=1,null,{timeout:20000,polling:100});
+ await p.waitForFunction(()=>window.__traffic.loaners?.activeCar?.jack,null,{timeout:20000,polling:100});
+ const controls=()=>p.evaluate(()=>{
+   const panel=document.querySelector('.bc-wanted-panel'),list=[...panel.querySelectorAll('button')];
+   const visible=e=>!e.hidden&&e.getClientRects().length>0&&getComputedStyle(e).visibility==='visible';
+   const detail=e=>{const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return{name:e.textContent,disabled:e.disabled,rect:[r.x,r.y,r.width,r.height],hit:!!hit&&e.contains(hit)}};
+   const r=panel.getBoundingClientRect();
+   return {active:window.__cityWanted.active,driving:window.__traffic.loaners.active,chosen:window.__cityWanted.gearState().equipped,status:panel.querySelector('.bc-wanted-status').textContent,buttons:list.filter(visible).map(detail),panel:[r.x,r.y,r.width,r.height],aim:window.__cityWanted.combat.manualAds,vitals:[...panel.querySelectorAll('progress')].map(e=>[e.getAttribute('aria-label'),e.value,visible(e)]),use:(()=>{const e=document.querySelector('#tUse');return e?detail(e):null})()};
+ });
+ const shot=async name=>{report[name]=await controls();if(screenshotDir)await p.screenshot({path:dir+'/'+name+'.png',timeout:90000});console.log(name,JSON.stringify(report[name]));};
+ await p.waitForFunction(()=>document.querySelector('.bc-wanted-panel').dataset.driving==='true',null,{timeout:15000});
+ await shot('firstDrive');
+ if(mobile)await touchNow('#tUse');else await p.keyboard.press('KeyE');
+ await p.waitForFunction(()=>!window.__traffic.loaners?.active&&!window.__carjack.state().exits,null,{timeout:20000,polling:100});
+ await p.waitForFunction(()=>window.__cityWanted.active&&window.__carjack.nearest()?.kind==='parked'&&!document.querySelector('#carjackBtn').hidden,null,{timeout:20000,polling:100});
+ // Actual gear wheel equip, wait for server receipt; no debug state mutation.
+ await tap('.bc-wanted-gear');await tap('button:has-text("Pulse sidearm")');
+ await p.waitForFunction(()=>window.__cityWanted.gearState().equipped==='city-pulse'&&!document.querySelector('.bc-wanted-aim')?.hidden,null,{timeout:20000,polling:100});
+ await shot('armedFoot');
+ await p.waitForFunction(()=>window.__carjack.nearest()?.kind==='parked'&&!document.querySelector('#carjackBtn').hidden&&!document.querySelector('dialog[open]'),null,{timeout:20000});
+ // Re-enter the actual previously claimed now parked car with normal Jack.
+ if(mobile)await touchNow('#carjackBtn');else await p.keyboard.press('KeyJ');
+ await p.waitForFunction(()=>window.__traffic.loaners?.activeCar?.jack,null,{timeout:20000,polling:100});
+ await p.waitForFunction(()=>document.querySelector('.bc-wanted-panel').dataset.driving==='true',null,{timeout:15000});
+ await shot('armedDrive');
+ if(mobile)await touchNow('#tUse');else await p.keyboard.press('KeyE');
+ await p.waitForFunction(()=>!window.__traffic.loaners?.active&&!window.__carjack.state().exits,null,{timeout:20000,polling:100});
+ await p.waitForFunction(()=>document.querySelector('.bc-wanted-panel').dataset.driving==='false'&&!document.querySelector('.bc-wanted-aim').hidden,null,{timeout:15000});
+ await shot('returnedFoot');
+ assert.ok(report.firstDrive.active && report.armedDrive.active && report.returnedFoot.active);
+ assert.equal(report.armedDrive.chosen,report.armedFoot.chosen);assert.equal(report.returnedFoot.chosen,report.armedFoot.chosen);
+ assert.equal(report.armedFoot.chosen,'city-pulse');
+ for(const state of [report.armedFoot,report.returnedFoot]){
+   for(const name of ['Gear','Fire','Aim','Iron','Reload','Stand down']){
+     const b=state.buttons.find(b=>b.name===name);
+     assert.ok(b?.hit,name+' restored as actual unobstructed foot control');
+   }
+ }
+ {
+   for(const a of [report.firstDrive,report.armedDrive]){
+     assert.deepEqual(a.buttons.map(x=>x.name),['Stand down']);assert.ok(a.buttons[0].hit);if(mobile)assert.ok(a.buttons[0].rect[2]>=44&&a.buttons[0].rect[3]>=44);assert.ok(a.vitals.slice(0,2).every(x=>x[2]));assert.equal(a.aim,false);if(mobile)assert.ok(a.use.hit);
+   }
+   assert.ok(report.armedDrive.panel[3]<=report.armedFoot.panel[3]+1);
+ }
+ // The existing server releases an abandoned car when Wanted clears.
+ // Third real parked re-entry tests the compact seated Stand down itself.
+ {
+   await p.waitForFunction(()=>window.__carjack.nearest()?.kind==='parked'&&!document.querySelector('#carjackBtn').hidden,null,{timeout:20000});
+   if(mobile)await touchNow('#carjackBtn');else await p.keyboard.press('KeyJ');
+   await p.waitForFunction(()=>window.__traffic.loaners?.activeCar?.jack&&document.querySelector('.bc-wanted-panel').dataset.driving==='true',null,{timeout:20000});
+   await shot('beforeStandDown');assert.ok(report.beforeStandDown.buttons[0].hit);
+ }
+ await tap('.bc-wanted-drop');await p.waitForFunction(()=>!window.__cityWanted.active&&(document.querySelector('.bc-wanted-panel').dataset.active==='false'||document.querySelector('.bc-wanted-panel').hidden),null,{timeout:15000});
+ await shot('passive');assert.equal(report.passive.active,false);assert.equal(err.length,0);
+ assert.ok(ev.some(([a,x])=>a==='recv'&&x.t==='wanted'&&x.why==='leave'&&x.active===false),'real server leave receipt');
+ assert.ok(!report.passive.buttons.some(b=>['Gear','Fire','Aim','Reload','Stand down'].includes(b.name)),'passive controls clear');
+}catch(e){report.error=e.stack;console.error(e);try{await capture('failure')}catch{}}
+finally{await writeFile(dir+'/report.json',JSON.stringify(report,null,2));await browser.close();}
+if(report.error)process.exitCode=1;

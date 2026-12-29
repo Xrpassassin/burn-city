@@ -73,6 +73,7 @@ on:
       - 'scripts/city-infamous-walls-browser.mjs'
       - 'scripts/city-infamous-mobile-hud-browser.mjs'
       - 'scripts/city-infamous-driving-hud-browser.mjs'
+      - 'scripts/city-carjack-reentry-cancel-browser.mjs'
       - 'scripts/city-infamous-vitals-browser.mjs'
       - 'client/js/game-menu.mjs'
 permissions:
@@ -162,6 +163,12 @@ jobs:
           pid=$!
           for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
           node scripts/city-infamous-driving-hud-browser.mjs http://127.0.0.1:8382 landscape
+          kill "$pid"
+          wait "$pid" || true
+          DATA_DIR=$(mktemp -d) PORT=8382 XRPL_NETWORK=testnet DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/wanted-car-reentry.log 2>&1 &
+          pid=$!
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          CARJACK_SHOTS=/tmp/wanted-car-reentry-proof BURN_CITY_TEST_ORIGIN=http://127.0.0.1:8382 node scripts/city-carjack-reentry-cancel-browser.mjs candidate landscape
 
   wanted-pulse-native:
     runs-on: ubuntu-24.04

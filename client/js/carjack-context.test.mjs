@@ -17,7 +17,7 @@ const S={cars:[car],hold:()=>({x:0,z:0,yaw:0}),unhold(){},remove(){}};
 const keys=[],send=[];
 Object.assign(root,{__cityCarjack:{enabled:true},__cityCurbCars:{self:1},__cityNet:{ws:{readyState:1}},__citySend:m=>send.push(m)});
 let api;
-beforeEach(()=>{nodes.clear(); classes.clear(); listeners.clear(); send.length=keys.length=0; doc.hidden=false; pos.set(0,0,0); for(const k of ['__bcMenu','__exploreLock','__wildsTravelLocked','__burnTowerOpen'])delete root[k]; root.__cityCarjack={enabled:true}; root.__preRender=[]; api=createCarjack(c,{sim:()=>S,loaners:()=>L});});
+beforeEach(()=>{doc=new EventTarget(); Object.assign(doc,{hidden:false,body:document.body,head:document.head,querySelector:document.querySelector,createElement:document.createElement});globalThis.document=doc; nodes.clear(); classes.clear(); listeners.clear(); send.length=keys.length=0; doc.hidden=false; pos.set(0,0,0); for(const k of ['__bcMenu','__exploreLock','__wildsTravelLocked','__burnTowerOpen'])delete root[k]; root.__cityCarjack={enabled:true}; root.__preRender=[]; api=createCarjack(c,{sim:()=>S,loaners:()=>L});});
 const on=()=>api.frame(), button=()=>nodes.get('carjackBtn'), inRange=()=>{const d=doorPoint(car);pos.set(d.x,0,d.z);}, key=()=>listeners.get('keydown')({code:'KeyJ',target:null,preventDefault(){keys.push('handled')}});
 test('button reflects exact current target immediately',()=>{inRange();on();assert.equal(button().hidden,false);pos.set(30,0,30);on();assert.equal(button().hidden,true);key();assert.equal(send.length,0);});
 test('navigation hides mounted prompt even when frames suspended; all modal paths block key input',()=>{inRange();on();assert.equal(button().hidden,false);root.__bcMenu={isOpen:()=>true};listeners.get('bc:navigation-open')?.();assert.equal(button().hidden,true);key();on();assert.equal(send.length,0);assert.equal(button().hidden,true);delete root.__bcMenu;on();assert.equal(button().hidden,false);
@@ -33,3 +33,44 @@ test('mine-only exit lock prevents another request until existing exit finishes'
 test('disconnect clears prompt, and permit normal contextual action after welcome',()=>{inRange();on();assert.equal(button().hidden,false);api.close();assert.equal(button().hidden,true);root.__cityCarjack=null;on();assert.equal(button().hidden,true);root.__cityCarjack={enabled:true};on();assert.equal(button().hidden,false);});
 
 test('observer-side door animation does not disable own nearby target',()=>{api.rows([['j2',0,20,20,0,1,0,1]]);inRange();on();api.event({t:'cj',op:'exit',id:'j2',by:2});assert.equal(api.state().exits,1);on();assert.ok(api.nearest());assert.equal(button().hidden,false);});
+
+test('empty parked re-entry uses the existing visual seat transition, without spawning occupants',()=>{
+ api.rows([['j1',0,0,0,0,1,0,1]]);
+ pos.set(1.9,0,.2); on();
+ api.event({t:'cj',op:'jack',id:'j1',by:1,x:0,z:0,yaw:0,ty:1,col:0,mode:'empty',pa:0});
+ api.freeze(.22); on();
+ assert.ok(pos.x>0&&pos.x<1.5,'player moves smoothly toward the original vehicle before being seated');
+ assert.equal(api.state().runners,0,'empty car has no driver or passengers to scatter');
+ assert.equal(api.state().scenes[0].done,false);
+ assert.equal(api.nearest(),null);
+ api.freeze(null);
+});
+
+function startEmpty(by=1){
+ api.rows([['j1',0,0,0,0,1,0,1]]);pos.set(1.9,0,.2);on();
+ api.event({t:'cj',op:'jack',id:'j1',by,x:0,z:0,yaw:0,ty:1,col:0,mode:'empty',pa:0});
+ api.freeze(.22);on();
+}
+test('empty reentry disappears from authoritative snapshot: immediate local pose recovery and no seat',()=>{
+ startEmpty();assert.ok(pos.x<1.5);api.rows([]);
+ assert.equal(api.state().scenes[0].done,true);assert.deepEqual([pos.x,pos.y,pos.z],[1.9,0,.2]);assert.equal(c.avatar.visible,true);
+ assert.equal(api.state().cars.length,0);on();assert.ok(api.nearest());api.freeze(null);
+});
+test('empty reentry reallocated by real snapshot: original action does not finish seat',()=>{
+ startEmpty();api.rows([['j1',2,0,0,0,1,0,0]]);
+ assert.equal(api.state().scenes[0].done,true);assert.equal(api.cars.get('j1').driver,2);assert.deepEqual([pos.x,pos.z],[1.9,.2]);api.freeze(null);
+});
+test('disconnect during empty reentry releases presentation before next welcome',()=>{
+ startEmpty();assert.ok(pos.x<1.5);api.close();root.__cityCarjack=null;on();
+ assert.equal(api.state().scenes[0].done,true);assert.deepEqual([pos.x,pos.z],[1.9,.2]);assert.equal(c.avatar.visible,true);
+ root.__cityCarjack={enabled:true};on();assert.ok(api.nearest());api.freeze(null);
+});
+test('observer empty reentry stays at own pose, spawns no fictitious occupants, clears when row disappears',()=>{
+ startEmpty(2);assert.deepEqual([pos.x,pos.z],[1.9,.2]);assert.equal(api.state().runners,0);assert.equal(api.cars.get('j1').driver,2);
+ api.rows([]);assert.equal(api.state().scenes[0].done,true);assert.equal(api.state().runners,0);assert.deepEqual([pos.x,pos.z],[1.9,.2]);api.freeze(null);
+});
+
+test('new real grant supersedes stale empty local scene before next frame',()=>{
+ startEmpty();api.event({t:'cj',op:'jack',id:'j1',by:2,x:0,z:0,yaw:0,ty:1,col:0,mode:'empty',pa:0});
+ assert.equal(api.state().scenes[0].done,true);assert.equal(api.state().scenes[1].mine,false);assert.deepEqual([pos.x,pos.z],[1.9,.2]);api.freeze(null);
+});

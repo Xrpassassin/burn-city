@@ -67,7 +67,7 @@ try{
       pageErrors.push(name+': blocked nonlocal '+url.hostname);
       return route.abort('blockedbyclient');
     });
-    await page.goto(base+'/arena/homefront.html',{waitUntil:'domcontentloaded'});
+    await page.goto(base+'/arena/homefront-classic.html',{waitUntil:'domcontentloaded'});
     assert(await page.locator('form[action="/preview-login"]').isVisible(),
       'access denied until preview-only password is entered');
     await page.locator('input[name=password]').fill(pw);

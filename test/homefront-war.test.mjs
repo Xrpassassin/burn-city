@@ -81,6 +81,87 @@ assert.equal(nestClear.reward.blueprint, 'car');
 const noiseRes = war1.applyAction({ type: 'noise_alert', x: 20, z: -30, radius: 60 }, 'shini');
 assert.equal(noiseRes.ok, true);
 
+
+// 6c. Rust / 7DtD Settlement: New Buildables, Fortification Tier Upgrades (Wood -> Scrap -> Concrete), Gate Toggle & Auto-Turret
+war1.applyAction({ type: 'deliver_crate', kind: 'supply' }, 'shini');
+war1.applyAction({ type: 'deliver_crate', kind: 'supply' }, 'shini');
+war1.applyAction({ type: 'deliver_crate', kind: 'supply' }, 'shini');
+const turretBuilt = war1.applyAction({ type: 'build', fortType: 'turret', x: -100, z: -2, rotY: 0, owner: 'shini' }, 'shini');
+assert.equal(turretBuilt.ok, true);
+assert.equal(turretBuilt.fort.tier, 1);
+assert.equal(turretBuilt.fort.ammo, 60);
+
+const lightBuilt = war1.applyAction({ type: 'build', fortType: 'floodlight', x: -103, z: 4, rotY: 0, owner: 'shini' }, 'shini');
+assert.equal(lightBuilt.ok, true);
+const gateBuilt = war1.applyAction({ type: 'build', fortType: 'gate', x: -98, z: 0, rotY: 0, owner: 'shini' }, 'shini');
+assert.equal(gateBuilt.ok, true);
+assert.equal(gateBuilt.fort.open, false);
+const gateToggle = war1.applyAction({ type: 'toggle_gate', fortId: gateBuilt.fort.id }, 'shini');
+assert.equal(gateToggle.ok, true);
+assert.equal(gateToggle.open, true);
+
+// Upgrade sandbag Tier 1 -> Tier 2 (Scrap Metal) -> Tier 3 (Reinforced Concrete)
+const up2 = war1.applyAction({ type: 'upgrade_fort', fortId: built.fort.id, owner: 'shini' }, 'shini');
+assert.equal(up2.ok, true);
+assert.equal(up2.mode, 'upgrade');
+assert.equal(up2.fort.tier, 2);
+assert.ok(up2.fort.maxHp > FORT_COSTS.sandbag * 10);
+const up3 = war1.applyAction({ type: 'upgrade_fort', fortId: built.fort.id, owner: 'shini' }, 'shini');
+assert.equal(up3.ok, true);
+assert.equal(up3.fort.tier, 3);
+const upMax = war1.applyAction({ type: 'upgrade_fort', fortId: built.fort.id, owner: 'shini' }, 'shini');
+assert.equal(upMax.ok, false);
+assert.equal(upMax.error, 'max_tier');
+
+// 6d. Tarkov / DayZ: Field Pack Scavenging -> Stash Banking, Death Loot Bag Drop & Recovery, Bleeding Bandage, Weapon Attachments
+const packLootMat = war1.applyAction({ type: 'scavenge_loot', lootId: 'l-4', owner: 'shini', toPack: true }, 'shini');
+assert.equal(packLootMat.ok, true);
+assert.equal(packLootMat.settlement.fieldPack.materials, 40);
+const packLootAtt = war1.applyAction({ type: 'scavenge_loot', lootId: 'att-1', owner: 'shini', toPack: true }, 'shini');
+assert.equal(packLootAtt.ok, true);
+assert.ok(packLootAtt.settlement.fieldPack.attachments.includes('suppressor'));
+
+// Drop Loot Bag on death outside safe zone & recover it
+const dropRes = war1.applyAction({ type: 'drop_loot_bag', owner: 'shini', x: 18, z: 12 }, 'shini');
+assert.equal(dropRes.ok, true);
+assert.equal(dropRes.dropped, true);
+assert.equal(dropRes.settlement.fieldPack.materials, 0);
+assert.ok(dropRes.lootBags.some(b => b.id === dropRes.bag.id));
+
+const pickRes = war1.applyAction({ type: 'pickup_loot_bag', owner: 'shini', bagId: dropRes.bag.id }, 'shini');
+assert.equal(pickRes.ok, true);
+assert.equal(pickRes.settlement.fieldPack.materials, 40);
+assert.ok(pickRes.settlement.fieldPack.attachments.includes('suppressor'));
+
+// Bank Field Pack to persistent Homefront Stash
+const bankRes = war1.applyAction({ type: 'bank_pack', owner: 'shini' }, 'shini');
+assert.equal(bankRes.ok, true);
+assert.equal(bankRes.settlement.fieldPack.materials, 0);
+assert.ok(bankRes.settlement.unlockedAttachments.includes('suppressor'));
+
+// Toggle Weapon Attachment
+const eqRes = war1.applyAction({ type: 'toggle_attachment', owner: 'shini', attachment: 'suppressor' }, 'shini');
+assert.equal(eqRes.ok, true);
+assert.equal(eqRes.equipped, true);
+const lockedAtt = war1.applyAction({ type: 'toggle_attachment', owner: 'shini', attachment: 'optic' }, 'shini');
+assert.equal(lockedAtt.ok, false);
+assert.equal(lockedAtt.error, 'not_unlocked');
+
+// Bandage cure & State of Decay 2 Survivor Crafter role + trait
+const bandRes = war1.applyAction({ type: 'use_bandage', owner: 'shini' }, 'shini');
+assert.equal(bandRes.ok, true);
+assert.equal(bandRes.curedBleed, true);
+const crafterRes = war1.applyAction({ type: 'assign_survivor', survivorId: recRes.recruited.id, role: 'crafter', owner: 'shini' }, 'shini');
+assert.equal(crafterRes.ok, true);
+assert.equal(crafterRes.survivor.role, 'crafter');
+assert.ok(crafterRes.survivor.trait, 'survivor carries trait');
+
+// Blood Moon Siege activation
+const bmRes = war1.applyAction({ type: 'trigger_siege', owner: 'shini', bloodMoon: true }, 'shini');
+assert.equal(bmRes.ok, true);
+assert.equal(bmRes.bloodMoon, true);
+assert.ok(bmRes.bloodMoonUntil > Date.now());
+
 // 7. Persistence across restart
 war1.flush();
 const war2 = createHomefrontWar({ dataDir: tmpDir });

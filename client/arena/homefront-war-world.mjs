@@ -359,9 +359,40 @@ export class WarWorld {
     } else {
       this.sunLight.position.set(-sx * 0.65, Math.max(45, -sy * 0.75), 95);
     }
+    if (this.bloodMoonActive) {
+      this.nightFactor = Math.max(this.nightFactor, 0.88);
+      this.skyMat.uniforms.topColor.value.setHex(0x1f0508);
+      this.skyMat.uniforms.midColor.value.setHex(0x6e1519);
+      this.skyMat.uniforms.horizonColor.value.setHex(0xc43d22);
+      this.scene.background.setHex(0x3a0c10);
+      this.scene.fog.color.setHex(0x521518);
+      this.scene.fog.density = 0.0085;
+      this.sunLight.color.setHex(0xff5238);
+      this.sunLight.intensity = 1.15;
+      this.hemiLight.color.setHex(0xb83024);
+      this.hemiLight.groundColor.setHex(0x2a1210);
+      this.hemiLight.intensity = 0.65;
+      this.cloudTopMat.color.setHex(0xb84030);
+      this.cloudBaseMat.color.setHex(0x4a1618);
+      this.sunDisc.visible = false;
+      this.moonDisc.visible = true;
+      this.moonDisc.position.set(160, 115, -45);
+      if (this.moonDiscMat) this.moonDiscMat.color.setHex(0xff3420);
+      if (this.starMat) this.starMat.opacity = 0.72;
+    } else if (this.moonDiscMat) {
+      this.moonDiscMat.color.setHex(0xd6e6ff);
+    }
+  }
+
+  setBloodMoon(active) {
+    const next = !!active;
+    if (this.bloodMoonActive === next) return;
+    this.bloodMoonActive = next;
+    this.setTimeOfDay(this.timeOfDay);
   }
 
   getTimeLabel() {
+    if (this.bloodMoonActive) return 'BLOOD MOON';
     const t = this.timeOfDay;
     if (t < 0.09) return 'DAWN';
     if (t < 0.42) return 'DAY';
@@ -610,6 +641,31 @@ export class WarWorld {
     const padBorder = new THREE.Mesh(new THREE.BoxGeometry(8.7, 0.14, 0.35), stripeMat);
     padBorder.position.set(padPos.x, padPos.y + 0.16, padPos.z + 3.2);
     this.scene.add(padBorder);
+
+    // Homefront Stash Crate (interact [E] to bank Field Pack loot safely!)
+    const stashPos = new THREE.Vector3(-113, getTerrainHeight(-113, -3), -3);
+    this.stashPos = stashPos;
+    const stashGrp = new THREE.Group();
+    stashGrp.position.copy(stashPos);
+    const stashBody = new THREE.Mesh(
+      new THREE.BoxGeometry(1.55, 0.85, 0.95),
+      new THREE.MeshStandardMaterial({ color: 0x3b4d37, map: this.pbr.rustedSteel.map, roughness: 0.65, metalness: 0.35 })
+    );
+    stashBody.position.y = 0.425;
+    stashBody.castShadow = true; stashBody.receiveShadow = true;
+    const stashTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(1.60, 0.12, 0.99),
+      new THREE.MeshStandardMaterial({ color: 0xd9a126, roughness: 0.45, metalness: 0.5 })
+    );
+    stashTrim.position.y = 0.78;
+    const stashSign = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.5, 0.48),
+      new THREE.MeshBasicMaterial({ map: this._makeSignTexture('HOMEFRONT STASH', '[E] BANK FIELD PACK', '#1e2b20', '#f3c65f'), side: THREE.DoubleSide })
+    );
+    stashSign.position.set(0, 1.42, 0);
+    stashSign.rotation.y = Math.PI / 2;
+    stashGrp.add(stashBody, stashTrim, stashSign);
+    this.scene.add(stashGrp);
 
     // Settlement Radio Beacon (interact [E] or press [V] to trigger live Homefront Siege Wave)
     const beaconPos = new THREE.Vector3(-118, getTerrainHeight(-118, -2), -2);
@@ -1384,54 +1440,93 @@ export class WarWorld {
     this.artilleryPos = new THREE.Vector3(ax, ay, az);
   }
 
-  createFortificationMesh(type, isHolo = false) {
+  _tierPrimaryMat(tier, fallbackMat) {
+    if (tier === 2) {
+      return new THREE.MeshStandardMaterial({
+        color: 0x7c858e,
+        map: this.pbr.rustedSteel.map,
+        bumpMap: this.pbr.rustedSteel.bumpMap,
+        bumpScale: 0.035,
+        roughness: 0.52,
+        metalness: 0.62,
+      });
+    }
+    if (tier >= 3) {
+      return new THREE.MeshStandardMaterial({
+        color: 0xb4b8bc,
+        map: this.pbr.concrete.map,
+        bumpMap: this.pbr.concrete.bumpMap,
+        bumpScale: 0.04,
+        roughness: 0.84,
+        metalness: 0.10,
+      });
+    }
+    return fallbackMat;
+  }
+
+  createFortificationMesh(type, isHolo = false, tier = 1) {
     const grp = new THREE.Group();
+    grp.userData.fortType = type;
+    grp.userData.tier = tier;
     const mat = isHolo
       ? new THREE.MeshBasicMaterial({ color: 0x38b6ff, transparent: true, opacity: 0.46 })
       : null;
 
     if (type === 'sandbag') {
-      const m = mat || new THREE.MeshStandardMaterial({ map: this.sandbagTex, roughness: 0.95 });
-      for (let row = 0; row < 3; row++) {
-        for (let col = -1; col <= 1; col++) {
-          const bag = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.34, 0.52), m);
-          bag.position.set(col * 0.98 + (row % 2) * 0.22, 0.17 + row * 0.33, 0);
-          if (!isHolo) { bag.castShadow = true; bag.receiveShadow = true; }
-          grp.add(bag);
+      const baseM = new THREE.MeshStandardMaterial({ map: this.sandbagTex, roughness: 0.95 });
+      const m = mat || this._tierPrimaryMat(tier, baseM);
+      if (tier >= 2 && !isHolo) {
+        // Upgraded scrap-metal / concrete barrier wall
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(3.1, 1.15 + (tier - 1) * 0.18, 0.56), m);
+        wall.position.y = (1.15 + (tier - 1) * 0.18) * 0.5;
+        wall.castShadow = true; wall.receiveShadow = true;
+        grp.add(wall);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.12, 0.64), new THREE.MeshStandardMaterial({ color: tier === 3 ? 0x52585e : 0x5e4a38, metalness: 0.55, roughness: 0.5 }));
+        cap.position.y = wall.position.y * 2 + 0.04;
+        grp.add(cap);
+      } else {
+        for (let row = 0; row < 3; row++) {
+          for (let col = -1; col <= 1; col++) {
+            const bag = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.34, 0.52), m);
+            bag.position.set(col * 0.98 + (row % 2) * 0.22, 0.17 + row * 0.33, 0);
+            if (!isHolo) { bag.castShadow = true; bag.receiveShadow = true; }
+            grp.add(bag);
+          }
         }
       }
     } else if (type === 'wire') {
-      const postM = mat || new THREE.MeshStandardMaterial({ color: 0x523b26, roughness: 0.9 });
-      const wireM = mat || new THREE.MeshStandardMaterial({ color: 0x677075, metalness: 0.6, roughness: 0.45 });
+      const postM = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ color: 0x523b26, roughness: 0.9 }));
+      const wireM = mat || new THREE.MeshStandardMaterial({ color: tier >= 2 ? 0x9aa4ac : 0x677075, metalness: 0.72, roughness: 0.38 });
       for (const px of [-1.4, 0, 1.4]) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.15, 6), postM);
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.15 + (tier - 1) * 0.15, 6), postM);
         post.position.set(px, 0.57, 0);
         grp.add(post);
       }
       for (let i = -2; i <= 2; i++) {
-        const coil = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.04, 6, 12), wireM);
+        const coil = new THREE.Mesh(new THREE.TorusGeometry(0.42 + (tier - 1) * 0.05, 0.04, 6, 12), wireM);
         coil.position.set(i * 0.58, 0.55, 0);
         coil.rotation.y = Math.PI * 0.35;
         grp.add(coil);
       }
     } else if (type === 'trench') {
-      const m = mat || new THREE.MeshStandardMaterial({ map: this.plankTex, roughness: 0.88 });
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.35, 0.32), m);
-      wall.position.y = 0.68;
+      const m = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ map: this.plankTex, roughness: 0.88 }));
+      const h = 1.35 + (tier - 1) * 0.22;
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(3.6, h, 0.36), m);
+      wall.position.y = h * 0.5;
       if (!isHolo) { wall.castShadow = true; wall.receiveShadow = true; }
       grp.add(wall);
       const step = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.36, 0.8), m);
       step.position.set(0, 0.18, -0.55);
       grp.add(step);
     } else if (type === 'ammo') {
-      const m = mat || new THREE.MeshStandardMaterial({ color: 0x4c613d, roughness: 0.8 });
+      const m = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ color: 0x4c613d, roughness: 0.8 }));
       const box = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.82, 0.95), m);
       box.position.y = 0.41;
       if (!isHolo) { box.castShadow = true; box.receiveShadow = true; }
       grp.add(box);
     } else if (type === 'guardpost') {
-      const m = mat || new THREE.MeshStandardMaterial({ map: this.plankTex, roughness: 0.88 });
-      const b = mat || new THREE.MeshStandardMaterial({ map: this.sandbagTex, roughness: 0.95 });
+      const m = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ map: this.plankTex, roughness: 0.88 }));
+      const b = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ map: this.sandbagTex, roughness: 0.95 }));
       const deck = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.25, 2.4), m);
       deck.position.y = 2.0;
       grp.add(deck);
@@ -1445,13 +1540,140 @@ export class WarWorld {
       rail.position.set(0, 2.55, 1.05);
       grp.add(rail);
     } else if (type === 'artillery') {
-      const m = mat || new THREE.MeshStandardMaterial({ color: 0x464d45, roughness: 0.7, metalness: 0.35 });
+      const m = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ color: 0x464d45, roughness: 0.7, metalness: 0.35 }));
       const base = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.4, 0.45, 10), m);
       base.position.y = 0.22;
       const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 2.4, 10), m);
       tube.rotation.x = Math.PI * 0.35;
       tube.position.set(0, 1.15, 0.55);
       grp.add(base, tube);
+    } else if (type === 'turret') {
+      const baseM = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ color: 0x3b4248, metalness: 0.65, roughness: 0.48 }));
+      const gunM = mat || new THREE.MeshStandardMaterial({ color: tier >= 3 ? 0x2a2f35 : 0x444b52, metalness: 0.78, roughness: 0.34 });
+      // Tripod legs + collar
+      for (let i = 0; i < 3; i++) {
+        const ang = (i * Math.PI * 2) / 3;
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.35, 6), baseM);
+        leg.position.set(Math.sin(ang) * 0.42, 0.58, Math.cos(ang) * 0.42);
+        leg.rotation.z = -Math.sin(ang) * 0.38;
+        leg.rotation.x = Math.cos(ang) * 0.38;
+        if (!isHolo) leg.castShadow = true;
+        grp.add(leg);
+      }
+      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.30, 0.32, 10), baseM);
+      pedestal.position.y = 1.18;
+      grp.add(pedestal);
+      const head = new THREE.Group();
+      head.position.y = 1.44;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, 0.68), gunM);
+      if (!isHolo) body.castShadow = true;
+      const barrelL = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.04, 1.05, 8), gunM);
+      barrelL.rotation.x = Math.PI / 2;
+      barrelL.position.set(-0.09, 0.02, 0.72);
+      const barrelR = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.04, 1.05, 8), gunM);
+      barrelR.rotation.x = Math.PI / 2;
+      barrelR.position.set(0.09, 0.02, 0.72);
+      const ammoBox = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 0.28), mat || new THREE.MeshStandardMaterial({ color: 0x4d603c, roughness: 0.75 }));
+      ammoBox.position.set(0.32, -0.02, 0.02);
+      const led = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), mat || new THREE.MeshBasicMaterial({ color: tier >= 2 ? 0x4cf082 : 0xffb838 }));
+      led.position.set(0, 0.22, -0.18);
+      head.add(body, barrelL, barrelR, ammoBox, led);
+      grp.add(head);
+      grp.userData.turretHead = head;
+    } else if (type === 'floodlight') {
+      const poleM = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ color: 0x3b4046, metalness: 0.62, roughness: 0.5 }));
+      const headM = mat || new THREE.MeshStandardMaterial({ color: 0xd99b26, roughness: 0.48, metalness: 0.35 });
+      const lensM = mat || new THREE.MeshStandardMaterial({ color: 0xfff4d6, emissive: 0xffe4a8, emissiveIntensity: 1.6, roughness: 0.2 });
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.62, 0.22, 8), poleM);
+      base.position.y = 0.11;
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 3.4, 8), poleM);
+      mast.position.y = 1.7;
+      if (!isHolo) mast.castShadow = true;
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.1, 0.12), poleM);
+      bar.position.y = 3.35;
+      grp.add(base, mast, bar);
+      for (const lx of [-0.28, 0.28]) {
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.26, 0.22), headM);
+        lamp.position.set(lx, 3.50, 0.06);
+        const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.20), lensM);
+        lens.position.set(lx, 3.50, 0.18);
+        grp.add(lamp, lens);
+      }
+      if (!isHolo) {
+        const spot = new THREE.SpotLight(0xfff1d2, 0, 38, 0.68, 0.48, 1.2);
+        spot.position.set(0, 3.5, 0.25);
+        const tgt = new THREE.Object3D();
+        tgt.position.set(0, 0, 14);
+        grp.add(spot, tgt);
+        spot.target = tgt;
+        grp.userData.spotLight = spot;
+        grp.userData.lensMat = lensM;
+      }
+    } else if (type === 'gate') {
+      const m = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ map: this.plankTex, roughness: 0.86 }));
+      const trimM = mat || new THREE.MeshStandardMaterial({ color: 0x3b4046, metalness: 0.6, roughness: 0.5 });
+      for (const px of [-2.1, 2.1]) {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.1, 0.48), m);
+        pillar.position.set(px, 1.55, 0);
+        if (!isHolo) { pillar.castShadow = true; pillar.receiveShadow = true; }
+        grp.add(pillar);
+      }
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(4.7, 0.34, 0.52), trimM);
+      lintel.position.y = 3.15;
+      grp.add(lintel);
+      const leftPivot = new THREE.Group();
+      leftPivot.position.set(-1.85, 0, 0);
+      const leftDoor = new THREE.Mesh(new THREE.BoxGeometry(1.82, 2.65, 0.22), m);
+      leftDoor.position.set(0.91, 1.35, 0);
+      if (!isHolo) leftDoor.castShadow = true;
+      leftPivot.add(leftDoor);
+      const rightPivot = new THREE.Group();
+      rightPivot.position.set(1.85, 0, 0);
+      const rightDoor = new THREE.Mesh(new THREE.BoxGeometry(1.82, 2.65, 0.22), m);
+      rightDoor.position.set(-0.91, 1.35, 0);
+      if (!isHolo) rightDoor.castShadow = true;
+      rightPivot.add(rightDoor);
+      grp.add(leftPivot, rightPivot);
+      grp.userData.leftDoor = leftPivot;
+      grp.userData.rightDoor = rightPivot;
+    } else if (type === 'garden') {
+      const m = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ map: this.plankTex, roughness: 0.9 }));
+      const soilM = mat || new THREE.MeshStandardMaterial({ color: 0x3b2c1e, roughness: 0.98 });
+      const leafM = mat || new THREE.MeshStandardMaterial({ color: 0x4b8a3b, roughness: 0.85 });
+      const bed = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.48, 1.8), m);
+      bed.position.y = 0.24;
+      const soil = new THREE.Mesh(new THREE.BoxGeometry(2.96, 0.14, 1.56), soilM);
+      soil.position.y = 0.46;
+      grp.add(bed, soil);
+      for (let rx = -1.1; rx <= 1.11; rx += 0.55) {
+        for (const rz of [-0.38, 0.38]) {
+          const plant = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.44, 6), leafM);
+          plant.position.set(rx, 0.70, rz);
+          grp.add(plant);
+        }
+      }
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.92, 10), mat || new THREE.MeshStandardMaterial({ color: 0x36648b, roughness: 0.7 }));
+      barrel.position.set(1.95, 0.46, 0);
+      grp.add(barrel);
+    } else if (type === 'workbench') {
+      const m = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ map: this.plankTex, roughness: 0.84 }));
+      const metalM = mat || new THREE.MeshStandardMaterial({ color: 0x49525c, metalness: 0.7, roughness: 0.42 });
+      const top = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.14, 1.05), m);
+      top.position.y = 0.96;
+      if (!isHolo) { top.castShadow = true; top.receiveShadow = true; }
+      grp.add(top);
+      for (const [lx, lz] of [[-1.05, -0.42], [1.05, -0.42], [-1.05, 0.42], [1.05, 0.42]]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.96, 0.12), metalM);
+        leg.position.set(lx, 0.48, lz);
+        grp.add(leg);
+      }
+      const board = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.95, 0.08), metalM);
+      board.position.set(0, 1.48, -0.48);
+      const vise = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.32), metalM);
+      vise.position.set(-0.78, 1.14, 0.25);
+      const ammoBox = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.26, 0.30), mat || new THREE.MeshStandardMaterial({ color: 0x4d603c, roughness: 0.75 }));
+      ammoBox.position.set(0.62, 1.16, 0.1);
+      grp.add(board, vise, ammoBox);
     }
     return grp;
   }
@@ -1460,8 +1682,8 @@ export class WarWorld {
     this.holoRoot = new THREE.Group();
     this.holoRoot.visible = false;
     this.holoModels = {};
-    for (const t of ['sandbag', 'wire', 'trench', 'ammo', 'guardpost', 'artillery']) {
-      const m = this.createFortificationMesh(t, true);
+    for (const t of ['sandbag', 'wire', 'trench', 'ammo', 'guardpost', 'artillery', 'turret', 'floodlight', 'gate', 'garden', 'workbench']) {
+      const m = this.createFortificationMesh(t, true, 1);
       m.visible = false;
       this.holoRoot.add(m);
       this.holoModels[t] = m;
@@ -1489,12 +1711,23 @@ export class WarWorld {
     const keep = new Set();
     for (const f of list) {
       keep.add(f.id);
-      if (!this.fortMeshes.has(f.id)) {
-        const m = this.createFortificationMesh(f.type, false);
+      const tier = f.tier || 1;
+      let m = this.fortMeshes.get(f.id);
+      if (!m || m.userData.tier !== tier) {
+        if (m) this.scene.remove(m);
+        m = this.createFortificationMesh(f.type, false, tier);
         m.position.set(f.x, getTerrainHeight(f.x, f.z), f.z);
-        m.rotation.y = f.rotY || 0;
+        if (f.type !== 'turret') m.rotation.y = f.rotY || 0;
         this.scene.add(m);
         this.fortMeshes.set(f.id, m);
+      }
+      if (f.type === 'turret' && m.userData.turretHead && Number.isFinite(f.rotY)) {
+        m.userData.turretHead.rotation.y = f.rotY;
+      }
+      if (f.type === 'gate' && m.userData.leftDoor && m.userData.rightDoor) {
+        const ang = f.open ? Math.PI * 0.48 : 0;
+        m.userData.leftDoor.rotation.y = -ang;
+        m.userData.rightDoor.rotation.y = ang;
       }
     }
     for (const [id, m] of this.fortMeshes) {
@@ -1526,6 +1759,13 @@ export class WarWorld {
       if (cl.position.x > 260) cl.position.x = -260;
     }
     const nightBoost = 0.65 + this.nightFactor * 1.35;
+    const lightsOn = this.nightFactor > 0.25 || this.bloodMoonActive;
+    for (const m of this.fortMeshes.values()) {
+      if (m.userData.spotLight) {
+        m.userData.spotLight.intensity = lightsOn ? (this.bloodMoonActive ? 7.5 : 6.2) : 0;
+        if (m.userData.lensMat) m.userData.lensMat.emissiveIntensity = lightsOn ? 2.4 : 0.2;
+      }
+    }
     for (const b of this.burnBarrels) {
       const flick = 0.82 + Math.sin(elapsed * 9.5 + b.phase) * 0.14 + Math.sin(elapsed * 21.3 + b.phase) * 0.08;
       b.light.intensity = 2.6 * flick * nightBoost;

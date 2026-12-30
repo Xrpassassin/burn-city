@@ -61,9 +61,15 @@ export class WarAudio {
     osc.start(t); osc.stop(t + dur + 0.02);
   }
 
-  gunshot(kind = 'rifle') {
+  gunshot(kind = 'rifle', suppressed = false) {
     this.unlock();
     if (!this.ctx || this.muted) return;
+    if (suppressed) {
+      // Muffled tactical suppressor thwip-pop
+      this._noise(0.08, 2200, 1.8, 0.24);
+      this._tone('triangle', 260, 88, 0.07, 0.22);
+      return;
+    }
     if (kind === 'sniper') {
       this._noise(0.28, 950, 0.7, 0.95);
       this._tone('sawtooth', 170, 38, 0.24, 0.55);
@@ -99,6 +105,21 @@ export class WarAudio {
     if (!this.ctx || this.muted) return;
     this._noise(0.08, headshot ? 2800 : 1200, 1.5, headshot ? 0.34 : 0.24);
     this._tone('sine', headshot ? 880 : 210, headshot ? 440 : 95, 0.07, headshot ? 0.26 : 0.22);
+  }
+
+  upgrade() {
+    this.unlock();
+    if (!this.ctx || this.muted) return;
+    this._tone('triangle', 420, 680, 0.12, 0.28);
+    this._tone('sine', 640, 920, 0.16, 0.22, 0.08);
+    this._noise(0.08, 2400, 2.0, 0.25);
+  }
+
+  turretFire() {
+    this.unlock();
+    if (!this.ctx || this.muted) return;
+    this._noise(0.07, 1750, 1.3, 0.26);
+    this._tone('square', 280, 92, 0.06, 0.16);
   }
 
   hammer() {

@@ -375,6 +375,44 @@ function buildBarkPair() {
   };
 }
 
+
+function buildConcretePair() {
+  const size = 256;
+  const cA = createCanvas(size), ctxA = cA.getContext('2d');
+  const cB = createCanvas(size), ctxB = cB.getContext('2d');
+  const imgA = ctxA.createImageData(size, size);
+  const imgB = ctxB.createImageData(size, size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const n = fbm(x * 0.06, y * 0.06, 4, 881);
+      const pit = fbm(x * 0.24, y * 0.24, 2, 991);
+      const seam = (y % 64 < 2) ? -22 : 0;
+      const base = 132 + (n - 0.5) * 34 + (pit < 0.26 ? -18 : 0) + seam;
+      const i = (y * size + x) * 4;
+      imgA.data[i]     = Math.max(0, Math.min(255, base * 0.99));
+      imgA.data[i + 1] = Math.max(0, Math.min(255, base * 0.99));
+      imgA.data[i + 2] = Math.max(0, Math.min(255, base * 1.01));
+      imgA.data[i + 3] = 255;
+      const b = Math.max(0, Math.min(255, 130 + (n - 0.5) * 80 + (pit < 0.26 ? -40 : 0) + seam * 2));
+      imgB.data[i] = imgB.data[i + 1] = imgB.data[i + 2] = b;
+      imgB.data[i + 3] = 255;
+    }
+  }
+  ctxA.putImageData(imgA, 0, 0);
+  ctxB.putImageData(imgB, 0, 0);
+  // Subtle rebar/formwork tie-holes
+  ctxA.fillStyle = 'rgba(42,44,46,0.45)';
+  for (let row = 32; row < size; row += 64) {
+    for (let col = 32; col < size; col += 64) {
+      ctxA.beginPath(); ctxA.arc(col, row, 2.5, 0, Math.PI * 2); ctxA.fill();
+    }
+  }
+  return {
+    map: makeTex(cA, { repeatX: 2, repeatY: 2, srgb: true }),
+    bumpMap: makeTex(cB, { repeatX: 2, repeatY: 2, srgb: false }),
+  };
+}
+
 let cached = null;
 
 export function getWarPBR() {
@@ -389,6 +427,7 @@ export function getWarPBR() {
     gunmetal: buildGunmetalPair(),
     asphalt: buildAsphaltPair(),
     bark: buildBarkPair(),
+    concrete: buildConcretePair(),
   };
   return cached;
 }

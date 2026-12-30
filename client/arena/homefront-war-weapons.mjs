@@ -90,9 +90,59 @@ export class FirstPersonRig {
     this.bobT = 0;
     this.muzzleFlashT = 0;
 
+
+    this.attachments = { suppressor: false, ext_mag: false, optic: false };
     this._buildAll();
+    this._attachModMounts();
     this._buildMuzzleFlash();
     this.setMode('rifleman');
+  }
+
+  _attachModMounts() {
+    const supMat = new THREE.MeshStandardMaterial({ color: 0x22252a, roughness: 0.42, metalness: 0.72 });
+    const opticMat = new THREE.MeshStandardMaterial({ color: 0x1e2226, roughness: 0.36, metalness: 0.78 });
+    const dotMat = new THREE.MeshBasicMaterial({ color: 0xff3a2f });
+    const mountZ = { rifleman: -0.78, engineer: -0.56, scout: -0.84, medic: -0.60 };
+    const opticPos = { rifleman: [0, 0.065, -0.10], engineer: [0, 0.072, -0.12], medic: [0, 0.068, -0.12] };
+    for (const [k, z] of Object.entries(mountZ)) {
+      const m = this.models[k];
+      if (!m) continue;
+      const sup = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.020, 0.17, 10), supMat);
+      sup.rotation.x = Math.PI / 2;
+      sup.position.set(0, 0.018, z);
+      sup.visible = false;
+      m.add(sup);
+      m.userData.suppressorMesh = sup;
+
+      if (opticPos[k]) {
+        const og = new THREE.Group();
+        const [ox, oy, oz] = opticPos[k];
+        og.position.set(ox, oy, oz);
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.030, 0.075), opticMat);
+        const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.024, 0.020), new THREE.MeshBasicMaterial({ color: 0x44b8ff, transparent: true, opacity: 0.22, side: THREE.DoubleSide }));
+        lens.position.z = -0.02;
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.0022, 6, 6), dotMat);
+        dot.position.z = -0.018;
+        og.add(frame, lens, dot);
+        og.visible = false;
+        m.add(og);
+        m.userData.opticMesh = og;
+      }
+    }
+  }
+
+  setAttachments(att = {}) {
+    this.attachments = {
+      suppressor: !!att.suppressor,
+      ext_mag: !!att.ext_mag,
+      optic: !!att.optic,
+    };
+    for (const k of ['rifleman', 'engineer', 'scout', 'medic']) {
+      const m = this.models[k];
+      if (!m) continue;
+      if (m.userData.suppressorMesh) m.userData.suppressorMesh.visible = this.attachments.suppressor;
+      if (m.userData.opticMesh) m.userData.opticMesh.visible = this.attachments.optic;
+    }
   }
 
   _mats() {
@@ -484,7 +534,7 @@ export class FirstPersonRig {
     if (this.muzzleFlashT > 0) {
       this.muzzleFlashT = Math.max(0, this.muzzleFlashT - dt);
       const frac = this.muzzleFlashT / 0.058;
-      if (this.muzzleLight) this.muzzleLight.intensity = frac * 3.8;
+      if (this.muzzleLight) this.muzzleLight.intensity = frac * (this.attachments?.suppressor ? 0.9 : 3.8);
       if (this.muzzleGroup) {
         this.muzzleGroup.visible = this.muzzleFlashT > 0;
         const sc = 0.65 + frac * 0.55;

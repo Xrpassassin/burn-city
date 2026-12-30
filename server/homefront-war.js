@@ -1,18 +1,19 @@
 'use strict';
 // Homefront: Zombie War — Persistent 72-hour multi-sector zombie frontline war server.
-// Combines WHOLEHOG frontline war + Fallout 4 personal defendable Homefront settlements
-// (recruitable/assignable survivors & siege waves) + DayZ scavenging & Vehicle Blueprints
-// + Live PvP + Drivable/Flyable Vehicles (Truck, Bike, Car, Tank, Aircraft).
+// Combines WHOLEHOG frontline war + Rust/7DtD upgradeable settlement building & Blood Moon sieges
+// + Tarkov/DayZ Field Pack vs. Stash extraction, death loot bags, bleeding & weapon attachments
+// + State of Decay 2 living named survivors with traits & camp jobs + Live PvP & Vehicles.
 
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
 const WAR_DURATION_MS = 72 * 3600 * 1000;
-const MAX_FORTIFICATIONS = 48;
+const MAX_FORTIFICATIONS = 64;
 const MAX_CRATERS = 40;
-const MAX_ZOMBIES = 28;
+const MAX_ZOMBIES = 32;
 const MAX_TRUCK_CRATES = 4;
+const MAX_LOOT_BAGS = 16;
 
 const FORT_COSTS = Object.freeze({
   sandbag: 25,
@@ -21,6 +22,11 @@ const FORT_COSTS = Object.freeze({
   ammo: 30,
   guardpost: 40,
   artillery: 50,
+  turret: 75,
+  floodlight: 35,
+  gate: 45,
+  garden: 40,
+  workbench: 55,
 });
 
 const FORT_HP = Object.freeze({
@@ -30,7 +36,20 @@ const FORT_HP = Object.freeze({
   ammo: 200,
   guardpost: 320,
   artillery: 380,
+  turret: 280,
+  floodlight: 160,
+  gate: 460,
+  garden: 180,
+  workbench: 240,
 });
+
+const FORT_TIER_MULT = Object.freeze({ 1: 1.0, 2: 1.75, 3: 2.75 });
+const FORT_TIER_NAMES = Object.freeze({ 1: 'Wood / Sandbag', 2: 'Scrap Metal', 3: 'Reinforced Concrete' });
+const FORT_UPGRADE_COSTS = Object.freeze({ 2: 35, 3: 65 });
+const FORT_REPAIR_COST = 10;
+
+const ATTACHMENTS = Object.freeze(['suppressor', 'ext_mag', 'optic']);
+const SURVIVOR_ROLES = Object.freeze(['guard', 'scavenger', 'medic', 'crafter', 'artillery']);
 
 const VEHICLE_COSTS = Object.freeze({
   truck: 0,
@@ -59,10 +78,10 @@ const DESTRUCTIBLE_ROOFS = [
 ];
 
 const INFESTATION_NEST_TEMPLATES = [
-  { id: 'nest-highway',  name: 'Highway Checkpoint Nest', poi: 'Abandoned Highway Checkpoint', x: -16, z: -48, maxHp: 220, blueprintReward: 'bike',     materialsReward: 65 },
-  { id: 'nest-gas',      name: 'Gas Station Plague Node', poi: 'Roadside Gas Station & Pharmacy', x: 26, z: -42, maxHp: 260, blueprintReward: 'car',      materialsReward: 75 },
-  { id: 'nest-convoy',   name: 'Military Convoy Hive',    poi: 'Overturned Military Convoy',   x: 58,  z: 34,  maxHp: 340, blueprintReward: 'tank',     materialsReward: 90 },
-  { id: 'nest-church',   name: 'Ashchurch Plague Heart',  poi: 'Ashchurch Ruins',              x: 74,  z: -12, maxHp: 420, blueprintReward: 'aircraft', materialsReward: 110 },
+  { id: 'nest-highway',  name: 'Highway Checkpoint Nest', poi: 'Abandoned Highway Checkpoint',    x: -16, z: -48, maxHp: 220, blueprintReward: 'bike',     attachmentReward: 'suppressor', materialsReward: 65 },
+  { id: 'nest-gas',      name: 'Gas Station Plague Node', poi: 'Roadside Gas Station & Pharmacy', x: 26,  z: -42, maxHp: 260, blueprintReward: 'car',      attachmentReward: 'ext_mag',    materialsReward: 75 },
+  { id: 'nest-convoy',   name: 'Military Convoy Hive',    poi: 'Overturned Military Convoy',      x: 58,  z: 34,  maxHp: 340, blueprintReward: 'tank',     attachmentReward: 'optic',      materialsReward: 90 },
+  { id: 'nest-church',   name: 'Ashchurch Plague Heart',  poi: 'Ashchurch Ruins',                 x: 74,  z: -12, maxHp: 420, blueprintReward: 'aircraft', attachmentReward: 'suppressor', materialsReward: 110 },
 ];
 
 const ZOMBIE_TYPES = [
@@ -90,12 +109,58 @@ function pickZombieType(rand = Math.random) {
   return ZOMBIE_TYPES[0];
 }
 
+function emptyFieldPack() {
+  return {
+    materials: 0,
+    food: 0,
+    water: 0,
+    medkits: 1,
+    bandages: 2,
+    ammo: 0,
+    shells: 0,
+    blueprints: [],
+    attachments: [],
+  };
+}
+
+function hasFieldPackLoot(pack) {
+  if (!pack) return false;
+  return (pack.materials || 0) > 0 || (pack.food || 0) > 0 || (pack.water || 0) > 0
+    || (pack.medkits || 0) > 0 || (pack.bandages || 0) > 0 || (pack.ammo || 0) > 0
+    || (pack.shells || 0) > 0 || (pack.blueprints && pack.blueprints.length > 0)
+    || (pack.attachments && pack.attachments.length > 0);
+}
+
+function normalizeSettlement(st) {
+  if (!st.unlockedBlueprints) st.unlockedBlueprints = ['truck', 'bike'];
+  if (!Array.isArray(st.unlockedAttachments)) st.unlockedAttachments = [];
+  if (!st.equippedAttachments || typeof st.equippedAttachments !== 'object') {
+    st.equippedAttachments = { suppressor: false, ext_mag: false, optic: false };
+  }
+  if (!st.fieldPack || typeof st.fieldPack !== 'object') {
+    st.fieldPack = emptyFieldPack();
+  } else {
+    st.fieldPack.blueprints = Array.isArray(st.fieldPack.blueprints) ? st.fieldPack.blueprints : [];
+    st.fieldPack.attachments = Array.isArray(st.fieldPack.attachments) ? st.fieldPack.attachments : [];
+    if (typeof st.fieldPack.bandages !== 'number') st.fieldPack.bandages = 2;
+  }
+  if (!st.stash || typeof st.stash !== 'object') {
+    st.stash = { materials: 120, food: 40, water: 40, medkits: 2, bandages: 4, ammo: 60, shells: 4 };
+  }
+  const defaultTraits = { guard: 'Sharpshooter', medic: 'Field Medic', scavenger: 'Scavenger', crafter: 'Quartermaster', artillery: 'Gunner' };
+  for (const sv of (st.survivors || [])) {
+    if (!sv.trait) sv.trait = defaultTraits[sv.role] || 'Survivor';
+  }
+  return st;
+}
+
 function createFreshWar(warNumber = 1, now = Date.now(), history = []) {
   return {
     version: 1,
     warNumber,
     startedAt: now,
     endsAt: now + WAR_DURATION_MS,
+    bloodMoonUntil: 0,
     kills: 0,
     revives: 0,
     shellsFired: 0,
@@ -103,7 +168,7 @@ function createFreshWar(warNumber = 1, now = Date.now(), history = []) {
     sectors: SECTOR_TEMPLATES.map(s => ({ ...s })),
     stockpiles: {
       depotMaterials: 600,
-      frontMaterials: 175,
+      frontMaterials: 225,
       artilleryShells: 16,
     },
     truck: {
@@ -127,10 +192,15 @@ function createFreshWar(warNumber = 1, now = Date.now(), history = []) {
       lastFireAt: 0,
     },
     fortifications: [
-      { id: 'f-init-1', type: 'sandbag', x: -50, z: -18, rotY: 0.15, hp: 260, maxHp: 260, owner: 'garrison', builtAt: now },
-      { id: 'f-init-2', type: 'sandbag', x: -49, z: -26, rotY: -0.1, hp: 260, maxHp: 260, owner: 'garrison', builtAt: now },
-      { id: 'f-init-3', type: 'wire',    x: -42, z: -22, rotY: 0.0,  hp: 180, maxHp: 180, owner: 'garrison', builtAt: now },
-      { id: 'f-init-4', type: 'ammo',    x: -60, z: -20, rotY: 0.0,  hp: 200, maxHp: 200, owner: 'garrison', builtAt: now },
+      { id: 'f-init-1', type: 'sandbag',    tier: 1, x: -50,  z: -18, rotY: 0.15, hp: 260, maxHp: 260, owner: 'garrison', builtAt: now },
+      { id: 'f-init-2', type: 'sandbag',    tier: 1, x: -49,  z: -26, rotY: -0.1, hp: 260, maxHp: 260, owner: 'garrison', builtAt: now },
+      { id: 'f-init-3', type: 'wire',       tier: 1, x: -42,  z: -22, rotY: 0.0,  hp: 180, maxHp: 180, owner: 'garrison', builtAt: now },
+      { id: 'f-init-4', type: 'ammo',       tier: 1, x: -60,  z: -20, rotY: 0.0,  hp: 200, maxHp: 200, owner: 'garrison', builtAt: now },
+      // Starter Homefront settlement perimeter fixtures (upgradeable!)
+      { id: 'f-hf-turret', type: 'turret',     tier: 1, x: -101, z: -4,  rotY: Math.PI / 2, hp: 280, maxHp: 280, ammo: 60, owner: 'garrison', builtAt: now },
+      { id: 'f-hf-light',  type: 'floodlight', tier: 1, x: -104, z: 5,   rotY: Math.PI / 2, hp: 160, maxHp: 160, owner: 'garrison', builtAt: now },
+      { id: 'f-hf-gate',   type: 'gate',       tier: 1, x: -99,  z: 0,   rotY: Math.PI / 2, hp: 460, maxHp: 460, open: false, owner: 'garrison', builtAt: now },
+      { id: 'f-hf-garden', type: 'garden',     tier: 1, x: -120, z: -9,  rotY: 0, hp: 180, maxHp: 180, owner: 'garrison', builtAt: now },
     ],
     destroyedRoofs: [],
     craters: [
@@ -139,38 +209,42 @@ function createFreshWar(warNumber = 1, now = Date.now(), history = []) {
       { x: 42,  z: -6, r: 4.8 },
     ],
     settlements: {},
+    lootBags: [],
     worldLoot: [
-      { id: 'l-1',  kind: 'food',        x: -44, z: -24, takenAt: 0 },
-      { id: 'l-2',  kind: 'ammo',        x: -36, z: -12, takenAt: 0 },
-      { id: 'l-3',  kind: 'water',       x: 2,   z: 20,  takenAt: 0 },
-      { id: 'l-4',  kind: 'materials',   x: 14,  z: 16,  takenAt: 0 },
-      { id: 'l-5',  kind: 'medkit',      x: 54,  z: -10, takenAt: 0 },
-      { id: 'l-6',  kind: 'ammo',        x: 68,  z: -18, takenAt: 0 },
-      { id: 'l-7',  kind: 'food',        x: 78,  z: -8,  takenAt: 0 },
-      { id: 'l-8',  kind: 'materials',   x: 64,  z: 2,   takenAt: 0 },
-      { id: 'l-9',  kind: 'shells',      x: 84,  z: 4,   takenAt: 0 },
-      { id: 'l-10', kind: 'medkit',      x: 116, z: 2,   takenAt: 0 },
-      { id: 'l-11', kind: 'materials',   x: 126, z: 16,  takenAt: 0 },
-      { id: 'l-12', kind: 'water',       x: 50,  z: -26, takenAt: 0 },
-      { id: 'bp-1', kind: 'bp_bike',     x: -40, z: -18, takenAt: 0 },
-      { id: 'bp-2', kind: 'bp_car',      x: 12,  z: 20,  takenAt: 0 },
-      { id: 'bp-3', kind: 'bp_tank',     x: 72,  z: -14, takenAt: 0 },
-      { id: 'bp-4', kind: 'bp_aircraft', x: 124, z: 8,   takenAt: 0 },
-      { id: 'l-hwy-1', kind: 'ammo',      x: -22, z: -46, takenAt: 0 },
-      { id: 'l-hwy-2', kind: 'materials', x: -12, z: -50, takenAt: 0 },
-      { id: 'l-gas-1', kind: 'food',      x: 22,  z: -41, takenAt: 0 },
-      { id: 'l-gas-2', kind: 'water',     x: 24,  z: -44, takenAt: 0 },
-      { id: 'l-gas-3', kind: 'medkit',    x: 27,  z: -40, takenAt: 0 },
-      { id: 'l-cnv-1', kind: 'shells',    x: 54,  z: 32,  takenAt: 0 },
-      { id: 'l-cnv-2', kind: 'materials', x: 60,  z: 36,  takenAt: 0 },
-      { id: 'l-wt-1',  kind: 'ammo',      x: -72, z: 18,  takenAt: 0 },
+      { id: 'l-1',  kind: 'food',           x: -44, z: -24, takenAt: 0 },
+      { id: 'l-2',  kind: 'ammo',           x: -36, z: -12, takenAt: 0 },
+      { id: 'l-3',  kind: 'water',          x: 2,   z: 20,  takenAt: 0 },
+      { id: 'l-4',  kind: 'materials',      x: 14,  z: 16,  takenAt: 0 },
+      { id: 'l-5',  kind: 'medkit',         x: 54,  z: -10, takenAt: 0 },
+      { id: 'l-6',  kind: 'ammo',           x: 68,  z: -18, takenAt: 0 },
+      { id: 'l-7',  kind: 'food',           x: 78,  z: -8,  takenAt: 0 },
+      { id: 'l-8',  kind: 'materials',      x: 64,  z: 2,   takenAt: 0 },
+      { id: 'l-9',  kind: 'shells',         x: 84,  z: 4,   takenAt: 0 },
+      { id: 'l-10', kind: 'medkit',         x: 116, z: 2,   takenAt: 0 },
+      { id: 'l-11', kind: 'materials',      x: 126, z: 16,  takenAt: 0 },
+      { id: 'l-12', kind: 'water',          x: 50,  z: -26, takenAt: 0 },
+      { id: 'bp-1', kind: 'bp_bike',        x: -40, z: -18, takenAt: 0 },
+      { id: 'bp-2', kind: 'bp_car',         x: 12,  z: 20,  takenAt: 0 },
+      { id: 'bp-3', kind: 'bp_tank',        x: 72,  z: -14, takenAt: 0 },
+      { id: 'bp-4', kind: 'bp_aircraft',    x: 124, z: 8,   takenAt: 0 },
+      { id: 'att-1', kind: 'att_suppressor', x: -18, z: -46, takenAt: 0 },
+      { id: 'att-2', kind: 'att_ext_mag',    x: 56,  z: 36,  takenAt: 0 },
+      { id: 'att-3', kind: 'att_optic',      x: 70,  z: -20, takenAt: 0 },
+      { id: 'l-hwy-1', kind: 'ammo',         x: -22, z: -46, takenAt: 0 },
+      { id: 'l-hwy-2', kind: 'materials',    x: -12, z: -50, takenAt: 0 },
+      { id: 'l-gas-1', kind: 'food',         x: 22,  z: -41, takenAt: 0 },
+      { id: 'l-gas-2', kind: 'water',        x: 24,  z: -44, takenAt: 0 },
+      { id: 'l-gas-3', kind: 'medkit',       x: 27,  z: -40, takenAt: 0 },
+      { id: 'l-cnv-1', kind: 'shells',       x: 54,  z: 32,  takenAt: 0 },
+      { id: 'l-cnv-2', kind: 'materials',    x: 60,  z: 36,  takenAt: 0 },
+      { id: 'l-wt-1',  kind: 'ammo',         x: -72, z: 18,  takenAt: 0 },
     ],
     nests: INFESTATION_NEST_TEMPLATES.map(n => ({ ...n, hp: n.maxHp, destroyedAt: 0, alerted: false })),
     strandedSurvivors: [
-      { id: 'str-1', name: 'Cpl. Reyes',  x: -34, z: -32, rescued: false },
-      { id: 'str-2', name: 'Dr. Lin',     x: 18,  z: 34,  rescued: false },
-      { id: 'str-3', name: 'Sapper Cole', x: 60,  z: -16, rescued: false },
-      { id: 'str-4', name: 'Scout Vance', x: 86,  z: 10,  rescued: false },
+      { id: 'str-1', name: 'Cpl. Reyes',  trait: 'Sharpshooter',  x: -34, z: -32, rescued: false },
+      { id: 'str-2', name: 'Dr. Lin',     trait: 'Field Medic',   x: 18,  z: 34,  rescued: false },
+      { id: 'str-3', name: 'Sapper Cole', trait: 'Quartermaster', x: 60,  z: -16, rescued: false },
+      { id: 'str-4', name: 'Scout Vance', trait: 'Pathfinder',    x: 86,  z: 10,  rescued: false },
     ],
     history: history.slice(-5),
   };
@@ -184,11 +258,19 @@ function createHomefrontWar({ dataDir } = {}) {
   if (!Array.isArray(state.nests) || !state.nests.length) {
     state.nests = INFESTATION_NEST_TEMPLATES.map(n => ({ ...n, hp: n.maxHp, destroyedAt: 0, alerted: false }));
   }
+  if (!Array.isArray(state.lootBags)) state.lootBags = [];
+  if (typeof state.bloodMoonUntil !== 'number') state.bloodMoonUntil = 0;
+  for (const f of (state.fortifications || [])) {
+    if (!f.tier) f.tier = 1;
+    if (f.type === 'turret' && typeof f.ammo !== 'number') f.ammo = 60;
+    if (f.type === 'gate' && typeof f.open !== 'boolean') f.open = false;
+  }
   let dirty = false;
   let saveTimer = null;
   let zombieSeq = 1;
   let fortSeq = 1;
   let playerSeq = 1;
+  let lastCampTickAt = Date.now();
 
   const players = new Map();
   const zombies = new Map();
@@ -241,25 +323,38 @@ function createHomefrontWar({ dataDir } = {}) {
     const key = String(ownerKey || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'default';
     if (!state.settlements) state.settlements = {};
     if (!state.settlements[key]) {
-      state.settlements[key] = {
+      state.settlements[key] = normalizeSettlement({
         owner: key,
         name: 'Homefront Outpost',
-        defenseRating: 25,
+        defenseRating: 35,
         siegeWave: 1,
         food: 85,
         water: 85,
-        materials: 175,
+        materials: 225,
         pvpKills: 0,
         unlockedBlueprints: ['truck', 'bike'],
+        unlockedAttachments: [],
+        equippedAttachments: { suppressor: false, ext_mag: false, optic: false },
+        fieldPack: emptyFieldPack(),
+        stash: { materials: 120, food: 40, water: 40, medkits: 2, bandages: 4, ammo: 60, shells: 4 },
         survivors: [
-          { id: 's-1', name: 'Pvt. Miller', role: 'guard',     hp: 100, x: -112, z: -6 },
-          { id: 's-2', name: 'Doc Morales', role: 'medic',     hp: 100, x: -116, z: 5  },
-          { id: 's-3', name: 'Eng. Briggs', role: 'scavenger', hp: 100, x: -122, z: -2 },
+          { id: 's-1', name: 'Sgt. Miller',  trait: 'Sharpshooter', role: 'guard',     hp: 100, x: -108, z: -5 },
+          { id: 's-2', name: 'Nurse Elena',  trait: 'Field Medic',  role: 'medic',     hp: 100, x: -115, z: 4  },
+          { id: 's-3', name: 'Eng. Briggs',  trait: 'Scavenger',    role: 'scavenger', hp: 100, x: -119, z: -4 },
         ],
-      };
+      });
       scheduleSave();
     }
-    return state.settlements[key];
+    return normalizeSettlement(state.settlements[key]);
+  }
+
+  function computeDefenseRating(st) {
+    const guards = (st.survivors || []).filter(s => s.role === 'guard').length;
+    const fortScore = (state.fortifications || []).reduce((acc, f) => {
+      const base = f.type === 'turret' ? 14 : f.type === 'gate' ? 8 : 4;
+      return acc + base * (f.tier || 1);
+    }, 0);
+    return Math.min(300, 20 + guards * 15 + fortScore);
   }
 
   function broadcast(msg, excludeId = null) {
@@ -303,11 +398,15 @@ function createHomefrontWar({ dataDir } = {}) {
 
   function publicState(ownerKey = 'default') {
     const now = Date.now();
+    const st = getSettlement(ownerKey);
+    st.defenseRating = computeDefenseRating(st);
     return {
       warNumber: state.warNumber,
       startedAt: state.startedAt,
       endsAt: state.endsAt,
       remainingMs: Math.max(0, state.endsAt - now),
+      bloodMoonUntil: state.bloodMoonUntil || 0,
+      bloodMoonActive: (state.bloodMoonUntil || 0) > now,
       kills: state.kills,
       revives: state.revives,
       shellsFired: state.shellsFired,
@@ -320,13 +419,19 @@ function createHomefrontWar({ dataDir } = {}) {
       fortifications: state.fortifications,
       destroyedRoofs: state.destroyedRoofs,
       craters: state.craters,
-      settlement: getSettlement(ownerKey),
+      settlement: st,
+      lootBags: state.lootBags || [],
       worldLoot: (state.worldLoot || []).filter(l => !l.takenAt || now - l.takenAt > 90000),
       nests: (state.nests || []).map(n => {
         if (n.destroyedAt && now - n.destroyedAt > 240000) {
           n.hp = n.maxHp; n.destroyedAt = 0; n.alerted = false;
         }
-        return { id: n.id, name: n.name, poi: n.poi, x: n.x, z: n.z, hp: n.hp, maxHp: n.maxHp, blueprintReward: n.blueprintReward, materialsReward: n.materialsReward, destroyed: !!n.destroyedAt };
+        return {
+          id: n.id, name: n.name, poi: n.poi, x: n.x, z: n.z,
+          hp: n.hp, maxHp: n.maxHp, blueprintReward: n.blueprintReward,
+          attachmentReward: n.attachmentReward || null,
+          materialsReward: n.materialsReward, destroyed: !!n.destroyedAt,
+        };
       }),
       strandedSurvivors: (state.strandedSurvivors || []).filter(s => !s.rescued),
       history: state.history,
@@ -384,18 +489,64 @@ function createHomefrontWar({ dataDir } = {}) {
       const fort = {
         id: 'f-' + (fortSeq++) + '-' + crypto.randomBytes(2).toString('hex'),
         type: ftype,
+        tier: 1,
         x: +x.toFixed(2),
         z: +z.toFixed(2),
         rotY: +rotY.toFixed(3),
         hp: FORT_HP[ftype],
         maxHp: FORT_HP[ftype],
-        owner: String(actor).slice(0, 24),
+        owner: String(action.owner || actor).slice(0, 24),
         builtAt: now,
       };
+      if (ftype === 'turret') fort.ammo = 60;
+      if (ftype === 'gate') fort.open = false;
       state.fortifications.push(fort);
       scheduleSave();
       broadcast({ t: 'fort_add', fort, stockpiles: state.stockpiles });
       return { ok: true, fort, stockpiles: state.stockpiles };
+    }
+
+    if (type === 'upgrade_fort') {
+      const fid = String(action.fortId || '');
+      const fort = state.fortifications.find(f => f.id === fid);
+      if (!fort) return { ok: false, error: 'not_found' };
+      fort.tier = fort.tier || 1;
+      // Repair first if damaged
+      if (fort.hp < fort.maxHp) {
+        if (state.stockpiles.frontMaterials < FORT_REPAIR_COST) {
+          return { ok: false, error: 'insufficient_materials', needed: FORT_REPAIR_COST, have: state.stockpiles.frontMaterials };
+        }
+        state.stockpiles.frontMaterials -= FORT_REPAIR_COST;
+        fort.hp = Math.min(fort.maxHp, fort.hp + Math.round(fort.maxHp * 0.45));
+        if (fort.type === 'turret') fort.ammo = Math.min(90, (fort.ammo || 0) + 30);
+        scheduleSave();
+        broadcast({ t: 'fort_update', fort, stockpiles: state.stockpiles });
+        return { ok: true, mode: 'repair', fort, stockpiles: state.stockpiles };
+      }
+      if (fort.tier >= 3) return { ok: false, error: 'max_tier', fort };
+      const nextTier = fort.tier + 1;
+      const cost = FORT_UPGRADE_COSTS[nextTier];
+      if (state.stockpiles.frontMaterials < cost) {
+        return { ok: false, error: 'insufficient_materials', needed: cost, have: state.stockpiles.frontMaterials };
+      }
+      state.stockpiles.frontMaterials -= cost;
+      fort.tier = nextTier;
+      fort.maxHp = Math.round((FORT_HP[fort.type] || 240) * FORT_TIER_MULT[nextTier]);
+      fort.hp = fort.maxHp;
+      if (fort.type === 'turret') fort.ammo = 90;
+      scheduleSave();
+      broadcast({ t: 'fort_update', fort, stockpiles: state.stockpiles });
+      return { ok: true, mode: 'upgrade', tierName: FORT_TIER_NAMES[nextTier], fort, stockpiles: state.stockpiles };
+    }
+
+    if (type === 'toggle_gate') {
+      const fid = String(action.fortId || '');
+      const fort = state.fortifications.find(f => f.id === fid && f.type === 'gate');
+      if (!fort) return { ok: false, error: 'not_found' };
+      fort.open = !fort.open;
+      scheduleSave();
+      broadcast({ t: 'fort_update', fort });
+      return { ok: true, open: fort.open, fort };
     }
 
     if (type === 'load_crate') {
@@ -535,17 +686,18 @@ function createHomefrontWar({ dataDir } = {}) {
       if (!stranded) return { ok: false, error: 'not_found' };
       if (st.survivors.length >= 8) return { ok: false, error: 'settlement_full' };
       stranded.rescued = true;
-      const role = ['guard', 'scavenger', 'medic', 'artillery'].includes(action.role) ? action.role : 'guard';
+      const role = SURVIVOR_ROLES.includes(action.role) ? action.role : 'guard';
       const recruited = {
         id: 's-' + (st.survivors.length + 1) + '-' + crypto.randomBytes(2).toString('hex'),
         name: stranded.name,
+        trait: stranded.trait || 'Survivor',
         role,
         hp: 100,
         x: -114 + (Math.random() - 0.5) * 14,
         z: (Math.random() - 0.5) * 16,
       };
       st.survivors.push(recruited);
-      st.defenseRating = Math.min(200, st.defenseRating + (role === 'guard' ? 15 : 8));
+      st.defenseRating = computeDefenseRating(st);
       scheduleSave();
       broadcast({ t: 'survivor_recruited', strandedId: sid, recruited, settlement: st });
       return { ok: true, recruited, settlement: st };
@@ -555,11 +707,11 @@ function createHomefrontWar({ dataDir } = {}) {
       const st = getSettlement(action.owner || actor);
       const sid = String(action.survivorId || '');
       const role = String(action.role || 'guard');
-      if (!['guard', 'scavenger', 'medic', 'artillery'].includes(role)) return { ok: false, error: 'bad_role' };
+      if (!SURVIVOR_ROLES.includes(role)) return { ok: false, error: 'bad_role' };
       const sv = st.survivors.find(s => s.id === sid);
       if (!sv) return { ok: false, error: 'not_found' };
       sv.role = role;
-      st.defenseRating = 20 + st.survivors.filter(s => s.role === 'guard').length * 15 + state.fortifications.length * 4;
+      st.defenseRating = computeDefenseRating(st);
       scheduleSave();
       return { ok: true, survivor: sv, settlement: st };
     }
@@ -570,36 +722,217 @@ function createHomefrontWar({ dataDir } = {}) {
       const item = (state.worldLoot || []).find(l => l.id === lid);
       if (!item || (item.takenAt && now - item.takenAt <= 90000)) return { ok: false, error: 'loot_gone' };
       item.takenAt = now;
-      if (item.kind === 'materials') {
-        state.stockpiles.frontMaterials = Math.min(999, state.stockpiles.frontMaterials + 40);
-        st.materials = Math.min(999, (st.materials || 0) + 40);
-      } else if (item.kind === 'shells') {
-        state.artillery.shells = Math.min(30, state.artillery.shells + 3);
-      } else if (item.kind === 'food') {
-        st.food = Math.min(100, st.food + 25);
-      } else if (item.kind === 'water') {
-        st.water = Math.min(100, st.water + 25);
-      } else if (item.kind.startsWith('bp_')) {
-        const vType = item.kind.slice(3);
-        if (!st.unlockedBlueprints) st.unlockedBlueprints = ['truck', 'bike'];
-        if (!st.unlockedBlueprints.includes(vType)) st.unlockedBlueprints.push(vType);
+      const toPack = action.toPack === true;
+      if (toPack) {
+        const pk = st.fieldPack;
+        if (item.kind === 'materials') pk.materials += 40;
+        else if (item.kind === 'shells') pk.shells += 3;
+        else if (item.kind === 'food') pk.food += 25;
+        else if (item.kind === 'water') pk.water += 25;
+        else if (item.kind === 'medkit') { pk.medkits += 1; pk.bandages += 1; }
+        else if (item.kind === 'ammo') pk.ammo += 35;
+        else if (item.kind.startsWith('bp_')) {
+          const vType = item.kind.slice(3);
+          if (!pk.blueprints.includes(vType) && !st.unlockedBlueprints.includes(vType)) pk.blueprints.push(vType);
+        } else if (item.kind.startsWith('att_')) {
+          const att = item.kind.slice(4);
+          if (ATTACHMENTS.includes(att) && !pk.attachments.includes(att) && !st.unlockedAttachments.includes(att)) {
+            pk.attachments.push(att);
+          }
+        }
+      } else {
+        // Immediate direct deposit (legacy API callers)
+        if (item.kind === 'materials') {
+          state.stockpiles.frontMaterials = Math.min(999, state.stockpiles.frontMaterials + 40);
+          st.materials = Math.min(999, (st.materials || 0) + 40);
+        } else if (item.kind === 'shells') {
+          state.artillery.shells = Math.min(30, state.artillery.shells + 3);
+        } else if (item.kind === 'food') {
+          st.food = Math.min(100, st.food + 25);
+        } else if (item.kind === 'water') {
+          st.water = Math.min(100, st.water + 25);
+        } else if (item.kind === 'medkit') {
+          st.fieldPack.medkits += 1;
+          st.fieldPack.bandages += 1;
+        } else if (item.kind.startsWith('bp_')) {
+          const vType = item.kind.slice(3);
+          if (!st.unlockedBlueprints.includes(vType)) st.unlockedBlueprints.push(vType);
+        } else if (item.kind.startsWith('att_')) {
+          const att = item.kind.slice(4);
+          if (ATTACHMENTS.includes(att) && !st.unlockedAttachments.includes(att)) st.unlockedAttachments.push(att);
+        }
       }
       scheduleSave();
       broadcast({ t: 'loot_taken', id: lid, kind: item.kind, stockpiles: state.stockpiles, artillery: state.artillery });
-      return { ok: true, kind: item.kind, stockpiles: state.stockpiles, settlement: st };
+      return { ok: true, kind: item.kind, toPack, stockpiles: state.stockpiles, settlement: st };
+    }
+
+    if (type === 'bank_pack') {
+      const st = getSettlement(action.owner || actor);
+      const pk = st.fieldPack;
+      const banked = {
+        materials: pk.materials || 0,
+        food: pk.food || 0,
+        water: pk.water || 0,
+        medkits: Math.max(0, (pk.medkits || 0) - 1), // keep 1 emergency medkit in pack if desired? Bank all surplus + keep 1 bandage
+        bandages: Math.max(0, (pk.bandages || 0) - 1),
+        ammo: pk.ammo || 0,
+        shells: pk.shells || 0,
+        blueprints: [...(pk.blueprints || [])],
+        attachments: [...(pk.attachments || [])],
+      };
+      // Bank materials, food, water, ammo, shells, blueprints, attachments
+      if (banked.materials > 0) {
+        st.stash.materials = Math.min(999, (st.stash.materials || 0) + banked.materials);
+        state.stockpiles.frontMaterials = Math.min(999, state.stockpiles.frontMaterials + banked.materials);
+        st.materials = Math.min(999, (st.materials || 0) + banked.materials);
+        pk.materials = 0;
+      }
+      if (banked.food > 0) {
+        st.stash.food = Math.min(500, (st.stash.food || 0) + banked.food);
+        st.food = Math.min(100, (st.food || 0) + Math.round(banked.food * 0.5));
+        pk.food = 0;
+      }
+      if (banked.water > 0) {
+        st.stash.water = Math.min(500, (st.stash.water || 0) + banked.water);
+        st.water = Math.min(100, (st.water || 0) + Math.round(banked.water * 0.5));
+        pk.water = 0;
+      }
+      if (banked.ammo > 0) {
+        st.stash.ammo = Math.min(999, (st.stash.ammo || 0) + banked.ammo);
+        pk.ammo = 0;
+      }
+      if (banked.shells > 0) {
+        st.stash.shells = Math.min(60, (st.stash.shells || 0) + banked.shells);
+        state.artillery.shells = Math.min(30, state.artillery.shells + banked.shells);
+        pk.shells = 0;
+      }
+      if (banked.medkits > 0) {
+        st.stash.medkits = Math.min(30, (st.stash.medkits || 0) + banked.medkits);
+        pk.medkits -= banked.medkits;
+      }
+      if (banked.bandages > 0) {
+        st.stash.bandages = Math.min(40, (st.stash.bandages || 0) + banked.bandages);
+        pk.bandages -= banked.bandages;
+      }
+      for (const bp of banked.blueprints) {
+        if (!st.unlockedBlueprints.includes(bp)) st.unlockedBlueprints.push(bp);
+      }
+      pk.blueprints = [];
+      for (const att of banked.attachments) {
+        if (ATTACHMENTS.includes(att) && !st.unlockedAttachments.includes(att)) st.unlockedAttachments.push(att);
+      }
+      pk.attachments = [];
+      scheduleSave();
+      broadcast({ t: 'stock', stockpiles: state.stockpiles, artillery: state.artillery });
+      return { ok: true, banked, settlement: st, stockpiles: state.stockpiles };
+    }
+
+    if (type === 'drop_loot_bag') {
+      const st = getSettlement(action.owner || actor);
+      const pk = st.fieldPack;
+      if (!hasFieldPackLoot(pk)) return { ok: true, dropped: false, settlement: st };
+      const x = clamp(Number(action.x) || 0, -158, 158);
+      const z = clamp(Number(action.z) || 0, -108, 108);
+      const bag = {
+        id: 'bag-' + crypto.randomBytes(3).toString('hex'),
+        owner: st.owner,
+        x: +x.toFixed(1),
+        z: +z.toFixed(1),
+        items: {
+          materials: pk.materials || 0,
+          food: pk.food || 0,
+          water: pk.water || 0,
+          medkits: pk.medkits || 0,
+          bandages: pk.bandages || 0,
+          ammo: pk.ammo || 0,
+          shells: pk.shells || 0,
+          blueprints: [...(pk.blueprints || [])],
+          attachments: [...(pk.attachments || [])],
+        },
+        droppedAt: now,
+      };
+      st.fieldPack = { ...emptyFieldPack(), medkits: 0, bandages: 1 };
+      state.lootBags.push(bag);
+      if (state.lootBags.length > MAX_LOOT_BAGS) state.lootBags.shift();
+      scheduleSave();
+      broadcast({ t: 'loot_bags', lootBags: state.lootBags });
+      return { ok: true, dropped: true, bag, settlement: st, lootBags: state.lootBags };
+    }
+
+    if (type === 'pickup_loot_bag') {
+      const st = getSettlement(action.owner || actor);
+      const bid = String(action.bagId || '');
+      const idx = (state.lootBags || []).findIndex(b => b.id === bid);
+      if (idx === -1) return { ok: false, error: 'bag_not_found' };
+      const [bag] = state.lootBags.splice(idx, 1);
+      const pk = st.fieldPack;
+      const it = bag.items || {};
+      pk.materials += it.materials || 0;
+      pk.food += it.food || 0;
+      pk.water += it.water || 0;
+      pk.medkits += it.medkits || 0;
+      pk.bandages += it.bandages || 0;
+      pk.ammo += it.ammo || 0;
+      pk.shells += it.shells || 0;
+      for (const bp of (it.blueprints || [])) {
+        if (!pk.blueprints.includes(bp) && !st.unlockedBlueprints.includes(bp)) pk.blueprints.push(bp);
+      }
+      for (const att of (it.attachments || [])) {
+        if (ATTACHMENTS.includes(att) && !pk.attachments.includes(att) && !st.unlockedAttachments.includes(att)) {
+          pk.attachments.push(att);
+        }
+      }
+      scheduleSave();
+      broadcast({ t: 'loot_bags', lootBags: state.lootBags });
+      return { ok: true, items: it, settlement: st, lootBags: state.lootBags };
+    }
+
+    if (type === 'toggle_attachment') {
+      const st = getSettlement(action.owner || actor);
+      const att = String(action.attachment || '');
+      if (!ATTACHMENTS.includes(att)) return { ok: false, error: 'invalid_attachment' };
+      if (!st.unlockedAttachments.includes(att)) return { ok: false, error: 'not_unlocked' };
+      const next = typeof action.equipped === 'boolean' ? action.equipped : !st.equippedAttachments[att];
+      st.equippedAttachments[att] = next;
+      scheduleSave();
+      return { ok: true, attachment: att, equipped: next, settlement: st };
+    }
+
+    if (type === 'use_bandage') {
+      const st = getSettlement(action.owner || actor);
+      const free = action.isMedic === true;
+      if (!free) {
+        if ((st.fieldPack.bandages || 0) > 0) st.fieldPack.bandages -= 1;
+        else if ((st.fieldPack.medkits || 0) > 0) st.fieldPack.medkits -= 1;
+        else if ((st.stash.bandages || 0) > 0) st.stash.bandages -= 1;
+        else if ((st.stash.medkits || 0) > 0) st.stash.medkits -= 1;
+        else return { ok: false, error: 'no_bandages' };
+      }
+      scheduleSave();
+      return { ok: true, healed: 32, curedBleed: true, settlement: st };
     }
 
     if (type === 'trigger_siege') {
       const st = getSettlement(action.owner || actor);
       st.siegeWave = (st.siegeWave || 1) + 1;
+      const bloodMoon = action.bloodMoon !== false;
+      if (bloodMoon) state.bloodMoonUntil = now + 90000;
       const spawned = [];
-      for (let i = 0; i < Math.min(8, 3 + st.siegeWave); i++) {
-        const z = spawnZombieNear({ x: -86, z: (Math.random() - 0.5) * 34 });
-        if (z) spawned.push(z);
+      const count = Math.min(10, 4 + st.siegeWave);
+      const waveTypes = ['shambler', 'sprinter', 'shambler', 'brute', 'sprinter', 'breaker'];
+      for (let i = 0; i < count; i++) {
+        const z = spawnZombieNear({ x: -84, z: (Math.random() - 0.5) * 34 }, waveTypes[i % waveTypes.length]);
+        if (z) {
+          z.alertX = -110;
+          z.alertZ = 0;
+          z.alertUntil = now + 60000;
+          spawned.push(z);
+        }
       }
       scheduleSave();
-      broadcast({ t: 'siege_wave', wave: st.siegeWave, count: spawned.length });
-      return { ok: true, wave: st.siegeWave, spawned: spawned.length };
+      broadcast({ t: 'siege_wave', wave: st.siegeWave, count: spawned.length, bloodMoon, bloodMoonUntil: state.bloodMoonUntil });
+      return { ok: true, wave: st.siegeWave, spawned: spawned.length, bloodMoon, bloodMoonUntil: state.bloodMoonUntil };
     }
 
     if (type === 'build_vehicle') {
@@ -677,14 +1010,21 @@ function createHomefrontWar({ dataDir } = {}) {
         const matBonus = nest.materialsReward || 75;
         state.stockpiles.frontMaterials = Math.min(999, state.stockpiles.frontMaterials + matBonus);
         st.materials = Math.min(999, (st.materials || 0) + matBonus);
-        if (!st.unlockedBlueprints) st.unlockedBlueprints = ['truck', 'bike'];
         const bp = nest.blueprintReward;
         const newlyUnlocked = bp && !st.unlockedBlueprints.includes(bp);
         if (newlyUnlocked) st.unlockedBlueprints.push(bp);
-        reward = { materials: matBonus, blueprint: bp || null, newlyUnlocked: !!newlyUnlocked };
+        const att = nest.attachmentReward;
+        const newAtt = att && ATTACHMENTS.includes(att) && !st.unlockedAttachments.includes(att);
+        if (newAtt) st.unlockedAttachments.push(att);
+        reward = { materials: matBonus, blueprint: bp || null, newlyUnlocked: !!newlyUnlocked, attachment: att || null, newAttachment: !!newAtt };
         scheduleSave();
       }
-      const pubNest = { id: nest.id, name: nest.name, poi: nest.poi, x: nest.x, z: nest.z, hp: nest.hp, maxHp: nest.maxHp, blueprintReward: nest.blueprintReward, materialsReward: nest.materialsReward, destroyed: !!nest.destroyedAt };
+      const pubNest = {
+        id: nest.id, name: nest.name, poi: nest.poi, x: nest.x, z: nest.z,
+        hp: nest.hp, maxHp: nest.maxHp, blueprintReward: nest.blueprintReward,
+        attachmentReward: nest.attachmentReward || null,
+        materialsReward: nest.materialsReward, destroyed: !!nest.destroyedAt,
+      };
       broadcast({ t: 'nest_update', nest: pubNest, destroyed, reward, stockpiles: state.stockpiles });
       return { ok: true, nest: pubNest, destroyed, spawnedDefenders, reward, stockpiles: state.stockpiles };
     }
@@ -716,16 +1056,76 @@ function createHomefrontWar({ dataDir } = {}) {
       state.stockpiles.depotMaterials = Math.min(600, state.stockpiles.depotMaterials + 1);
     }
 
-    if (players.size > 0 && zombies.size < 20) {
+    const bloodMoon = (state.bloodMoonUntil || 0) > now;
+    const targetZombies = bloodMoon ? 26 : 20;
+    if (players.size > 0 && zombies.size < targetZombies) {
       const spawnSectors = state.sectors.filter(s => s.owner !== 'human');
-      const pick = spawnSectors.length ? spawnSectors[Math.floor(Math.random() * spawnSectors.length)] : state.sectors[4];
-      spawnZombieNear(pick);
+      const pick = bloodMoon
+        ? { x: -84, z: (Math.random() - 0.5) * 32 }
+        : (spawnSectors.length ? spawnSectors[Math.floor(Math.random() * spawnSectors.length)] : state.sectors[4]);
+      const z = spawnZombieNear(pick);
+      if (z && bloodMoon) { z.alertX = -110; z.alertZ = 0; z.alertUntil = now + 35000; }
+    }
+
+    // Periodic settlement production (Garden Plot, Ammo Workbench, Scavenger & Crafter survivors)
+    if (now - lastCampTickAt >= 15000) {
+      lastCampTickAt = now;
+      const gardens = state.fortifications.filter(f => f.type === 'garden').length;
+      const benches = state.fortifications.filter(f => f.type === 'workbench').length;
+      for (const st of Object.values(state.settlements || {})) {
+        normalizeSettlement(st);
+        const scavs = st.survivors.filter(s => s.role === 'scavenger').length;
+        const crafters = st.survivors.filter(s => s.role === 'crafter').length;
+        if (scavs > 0) {
+          const gain = scavs * 6;
+          st.stash.materials = Math.min(999, (st.stash.materials || 0) + gain);
+          state.stockpiles.frontMaterials = Math.min(999, state.stockpiles.frontMaterials + Math.round(gain * 0.5));
+        }
+        if (gardens > 0 || crafters > 0) {
+          st.food = Math.min(100, (st.food || 0) + gardens * 3 + crafters * 2);
+          st.water = Math.min(100, (st.water || 0) + gardens * 3 + crafters * 2);
+        }
+        if (benches > 0 || crafters > 0) {
+          st.stash.ammo = Math.min(999, (st.stash.ammo || 0) + benches * 12 + crafters * 8);
+          for (const f of state.fortifications) {
+            if (f.type === 'turret' && (f.ammo || 0) < 90) f.ammo = Math.min(90, (f.ammo || 0) + 6);
+          }
+        }
+      }
+    }
+
+    // Auto-Turret defense fire!
+    for (const f of state.fortifications) {
+      if (f.type !== 'turret' || f.hp <= 0 || (f.ammo || 0) <= 0) continue;
+      let nearest = null;
+      let bestD2 = 28 * 28;
+      for (const z of zombies.values()) {
+        const d2 = dist2(f.x, f.z, z.x, z.z);
+        if (d2 < bestD2) { bestD2 = d2; nearest = z; }
+      }
+      if (nearest) {
+        const dmg = 24 + ((f.tier || 1) - 1) * 10;
+        f.ammo = Math.max(0, (f.ammo || 60) - 1);
+        f.rotY = +Math.atan2(nearest.x - f.x, nearest.z - f.z).toFixed(2);
+        nearest.hp -= dmg;
+        let killed = false;
+        if (nearest.hp <= 0) {
+          killed = true;
+          zombies.delete(nearest.id);
+          state.kills += 1;
+          scheduleSave();
+        }
+        broadcast({
+          t: 'turret_fire', fortId: f.id, fx: f.x, fz: f.z, rotY: f.rotY, ammo: f.ammo,
+          tx: nearest.x, tz: nearest.z, zid: nearest.id, killed, kills: state.kills,
+        });
+      }
     }
 
     const dt = 0.5;
     const pList = [...players.values()].filter(p => !p.downed);
-    const anyNight = pList.some(p => (p.nightFactor || 0) > 0.45);
-    const nightSpeedMult = anyNight ? 1.32 : 1.0;
+    const anyNight = bloodMoon || pList.some(p => (p.nightFactor || 0) > 0.45);
+    const nightSpeedMult = bloodMoon ? 1.42 : (anyNight ? 1.32 : 1.0);
     const baseDetect = anyNight ? 108 : 82;
     for (const z of zombies.values()) {
       let tx = -55, tz = -22, bestD2 = Infinity;
@@ -743,15 +1143,12 @@ function createHomefrontWar({ dataDir } = {}) {
       }
       const dx = tx - z.x, dz = tz - z.z;
       const d = Math.hypot(dx, dz) || 1;
-      if (d > 1.8) {
-        const spd = z.speed * nightSpeedMult;
-        z.x = clamp(z.x + (dx / d) * spd * dt, -155, 165);
-        z.z = clamp(z.z + (dz / d) * spd * dt, -110, 110);
-        z.yaw = Math.atan2(dx, dz);
-      }
+      let blockedByGate = false;
       for (let i = state.fortifications.length - 1; i >= 0; i--) {
         const f = state.fortifications[i];
+        if (f.type === 'gate' && f.open) continue;
         if (dist2(z.x, z.z, f.x, f.z) < 9) {
+          if (f.type === 'gate') blockedByGate = true;
           f.hp -= (z.type === 'breaker' ? 18 : 4);
           if (f.hp <= 0) {
             state.fortifications.splice(i, 1);
@@ -760,6 +1157,12 @@ function createHomefrontWar({ dataDir } = {}) {
           }
           break;
         }
+      }
+      if (d > 1.8 && !blockedByGate) {
+        const spd = z.speed * nightSpeedMult;
+        z.x = clamp(z.x + (dx / d) * spd * dt, -155, 165);
+        z.z = clamp(z.z + (dz / d) * spd * dt, -110, 110);
+        z.yaw = Math.atan2(dx, dz);
       }
     }
 
@@ -780,6 +1183,7 @@ function createHomefrontWar({ dataDir } = {}) {
       if (changed) scheduleSave();
       broadcast({
         t: 'snap',
+        bm: bloodMoon ? 1 : 0,
         s: state.sectors.map(s => [s.id, Math.round(s.capture), s.owner[0]]),
         tr: [+state.truck.x.toFixed(1), +state.truck.z.toFixed(1), +state.truck.rotY.toFixed(2), state.truck.driverId, state.truck.crates],
         z: [...zombies.values()].map(z => [z.id, z.type[0], +z.x.toFixed(1), +z.z.toFixed(1), +z.yaw.toFixed(2), z.hp, z.spottedUntil > now ? 1 : 0]),
@@ -823,8 +1227,8 @@ function createHomefrontWar({ dataDir } = {}) {
         p.pitch = Number(m.pitch) || 0;
         if (m.cls && ['rifleman', 'engineer', 'scout', 'medic'].includes(m.cls)) p.cls = m.cls;
         if (typeof m.downed === 'boolean') p.downed = m.downed;
-          if (typeof m.crouch === 'boolean') p.crouching = m.crouch;
-          if (Number.isFinite(m.night)) p.nightFactor = clamp(m.night, 0, 1);
+        if (typeof m.crouch === 'boolean') p.crouching = m.crouch;
+        if (Number.isFinite(m.night)) p.nightFactor = clamp(m.night, 0, 1);
         if (m.carrying === null || m.carrying === 'supply' || m.carrying === 'shell') p.carrying = m.carrying;
       } else if (m.t === 'shot') {
         broadcast({ t: 'shot', id, fx: m.fx, fy: m.fy, fz: m.fz, tx: m.tx, ty: m.ty, tz: m.tz }, id);
@@ -885,8 +1289,20 @@ function createHomefrontWar({ dataDir } = {}) {
   return {
     start, stop, flush, tick, attachWs, handleHttp, applyAction, publicState,
     getState: () => state,
-    FORT_COSTS, VEHICLE_COSTS, DESTRUCTIBLE_ROOFS, WAR_DURATION_MS,
+    FORT_COSTS, FORT_HP, FORT_TIER_MULT, FORT_UPGRADE_COSTS, VEHICLE_COSTS, ATTACHMENTS, SURVIVOR_ROLES, DESTRUCTIBLE_ROOFS, WAR_DURATION_MS,
   };
 }
 
-module.exports = { createHomefrontWar, FORT_COSTS, VEHICLE_COSTS, DESTRUCTIBLE_ROOFS, WAR_DURATION_MS, SECTOR_TEMPLATES };
+module.exports = {
+  createHomefrontWar,
+  FORT_COSTS,
+  FORT_HP,
+  FORT_TIER_MULT,
+  FORT_UPGRADE_COSTS,
+  VEHICLE_COSTS,
+  ATTACHMENTS,
+  SURVIVOR_ROLES,
+  DESTRUCTIBLE_ROOFS,
+  WAR_DURATION_MS,
+  SECTOR_TEMPLATES,
+};

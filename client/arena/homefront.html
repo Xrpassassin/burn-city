@@ -295,6 +295,133 @@
     html.hf-touch-on #hud-br { min-width: 124px; padding: 6px 9px; }
     html.hf-touch-on #hud-ammo { font-size: 20px; }
   }
+
+  /* Bleeding Edge Vignette & Compact Status Tags */
+  #bleed-vignette {
+    position: fixed; inset: 0; pointer-events: none; z-index: 9; opacity: 0;
+    background: radial-gradient(circle at 50% 50%, transparent 52%, rgba(190, 22, 22, 0.56) 100%);
+    transition: opacity .22s;
+  }
+  #bleed-vignette.active { opacity: 1; animation: bleedPulse 1.35s ease-in-out infinite; }
+  @keyframes bleedPulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.95; } }
+  #hud-bleed-tag {
+    display: none; margin-bottom: 5px; padding: 2px 7px; border-radius: 5px;
+    background: rgba(196, 36, 32, 0.88); color: #fff; font-size: 9px; font-weight: 900;
+    letter-spacing: 0.1em; text-align: center;
+  }
+  #hud-bleed-tag.active { display: block; }
+  #hud-pack-tag {
+    display: none; margin-top: 3px; font-size: 10px; font-weight: 800;
+    letter-spacing: 0.06em; color: #ffd06b;
+  }
+  #hud-pack-tag.active { display: block; }
+
+  /* Unified 3-Tab Camp Overlay ([Tab] / touch CAMP) — Zero Overlap Desktop & Mobile */
+  #camp-overlay {
+    position: fixed; inset: 0; z-index: 120;
+    display: flex; align-items: center; justify-content: center;
+    padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    background: rgba(10, 14, 13, 0.72);
+    backdrop-filter: blur(6px);
+  }
+  #camp-overlay.hidden { display: none; }
+  .camp-card {
+    width: min(820px, 100%); max-height: min(680px, 100%);
+    display: flex; flex-direction: column; overflow: hidden;
+    border-radius: 16px; background: rgba(16, 21, 19, 0.95);
+    border: 1px solid rgba(255,255,255,0.22);
+    box-shadow: 0 24px 64px rgba(0,0,0,0.68);
+  }
+  .camp-head {
+    flex: 0 0 auto; display: flex; justify-content: space-between; align-items: center;
+    gap: 10px; padding: 14px 18px 10px; border-bottom: 1px solid rgba(255,255,255,0.12);
+    flex-wrap: wrap;
+  }
+  .camp-title-wrap { min-width: 0; }
+  .camp-title { margin: 2px 0 0; font-size: clamp(16px, 2.8vw, 22px); font-weight: 900; letter-spacing: 0.06em; }
+  .camp-head-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .camp-zone-pill {
+    padding: 4px 9px; border-radius: 999px; font-size: 10px; font-weight: 900; letter-spacing: 0.08em;
+    border: 1px solid rgba(76, 184, 255, 0.5); background: rgba(76, 184, 255, 0.14); color: #8fd4ff;
+  }
+  .camp-zone-pill.wild {
+    border-color: rgba(240, 184, 64, 0.55); background: rgba(240, 184, 64, 0.14); color: #ffd475;
+  }
+  .camp-tabs {
+    flex: 0 0 auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+    padding: 10px 18px; border-bottom: 1px solid rgba(255,255,255,0.10);
+    background: rgba(255,255,255,0.02);
+  }
+  .camp-tab {
+    min-height: 40px; padding: 8px 10px; border-radius: 9px; cursor: pointer;
+    border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.04);
+    color: var(--muted); font: 800 11px/1.15 system-ui; letter-spacing: 0.08em;
+  }
+  .camp-tab.active {
+    border-color: var(--accent); background: rgba(243, 166, 59, 0.22); color: #fff;
+  }
+  .camp-body {
+    flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    padding: 14px 18px 18px;
+  }
+  .camp-pane { display: none; }
+  .camp-pane.active { display: block; }
+  .camp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+  .camp-box {
+    padding: 12px 14px; border-radius: 12px;
+    background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.12);
+  }
+  .camp-box h3 { margin: 0 0 8px; font-size: 11px; letter-spacing: 0.14em; color: var(--accent); text-transform: uppercase; }
+  .camp-kv { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .camp-pill {
+    padding: 4px 8px; border-radius: 6px; background: rgba(255,255,255,0.08);
+    font-size: 11px; font-weight: 700; color: #f6f4ee;
+  }
+  .camp-pill.gold { background: rgba(243, 166, 59, 0.22); color: #ffd475; border: 1px solid rgba(243, 166, 59, 0.45); }
+  .camp-note { font-size: 11px; color: var(--muted); font-weight: 500; line-height: 1.45; margin: 6px 0 0; }
+  .btn.sm { padding: 8px 12px; font-size: 11px; min-height: 36px; border-radius: 8px; }
+  .btn.danger { background: linear-gradient(120deg, #b82924, #6e1412); border-color: #ff7a6b; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .att-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 8px; margin-top: 8px; }
+  .att-card {
+    padding: 10px 11px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14);
+    background: rgba(255,255,255,0.03); display: flex; flex-direction: column; gap: 6px; justify-content: space-between;
+  }
+  .att-card.equipped { border-color: #5ee38a; background: rgba(94, 227, 138, 0.12); }
+  .att-name { font-size: 12px; font-weight: 900; letter-spacing: 0.06em; }
+  .att-desc { font-size: 11px; color: var(--muted); font-weight: 500; }
+  .surv-list { display: flex; flex-direction: column; gap: 9px; margin-top: 10px; }
+  .surv-row {
+    padding: 11px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.12);
+    background: rgba(255,255,255,0.04); display: flex; flex-direction: column; gap: 8px;
+  }
+  .surv-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .surv-name { font-size: 13px; font-weight: 900; }
+  .surv-trait {
+    padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 800;
+    background: rgba(76, 184, 255, 0.16); color: #8fd4ff; border: 1px solid rgba(76, 184, 255, 0.35);
+  }
+  .role-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .role-pill {
+    min-height: 32px; padding: 5px 10px; border-radius: 7px; cursor: pointer;
+    border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.05);
+    color: var(--muted); font: 800 10px/1 system-ui; letter-spacing: 0.08em;
+  }
+  .role-pill.active { border-color: var(--accent); background: rgba(243, 166, 59, 0.25); color: #fff; }
+  .veh-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-top: 10px; }
+  .veh-card {
+    padding: 11px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14);
+    background: rgba(255,255,255,0.04); display: flex; flex-direction: column; gap: 7px; justify-content: space-between;
+  }
+  .veh-card.locked { opacity: 0.65; }
+  .camp-class-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px; margin-top: 8px; }
+  @media (max-width: 520px) {
+    .camp-head { padding: 11px 12px 8px; }
+    .camp-tabs { padding: 8px 12px; gap: 4px; }
+    .camp-tab { font-size: 10px; padding: 7px 4px; letter-spacing: 0.04em; }
+    .camp-body { padding: 11px 12px 14px; }
+  }
+
 </style>
 </head>
 <body>
@@ -303,6 +430,7 @@
 <div id="compass-wrap"><div id="compass-strip">NE · · E (090°) · · SE</div></div>
 <div id="objective-markers"></div>
 <div id="crosshair"></div>
+<div id="bleed-vignette"></div>
 <div id="scope-overlay"><div class="h-line"></div><div class="v-line"></div></div>
 <div id="arty-hud"></div>
 <div id="toast-banner"></div>
@@ -314,7 +442,7 @@
   <b>LMB / RMB / R / G</b> Fire · ADS/Scope · Reload · Grenade/Flare<br>
   <b>1-4</b> Switch Class · <b>B</b> Hammer / Bandage<br>
   <b>E</b> Truck / Vehicles / Crates / Loot / Recruit / Artillery<br>
-  <b>T</b> Blueprint · <b>L</b> Flashlight · <b>N</b> Day/Night · <b>V</b> Siege · <b>Tab</b> Menu
+  <b>H</b> Bandage/Help · <b>L</b> Flashlight · <b>N</b> Day/Night · <b>V</b> Blood Moon · <b>Tab</b> Unified Camp
 </div>
 
 <div id="hud-bl">
@@ -322,6 +450,7 @@
   <div id="status-col">
     <div id="hud-class">RIFLEMAN</div>
     <div id="hud-settlement">SURVIVORS: 3 · HOMEFRONT SAFE</div>
+    <div id="hud-bleed-tag">BLEEDING · [H] BANDAGE</div>
     <div id="hud-stealth" style="font-size:10px;letter-spacing:.08em;color:#d6d0be;margin-bottom:5px;">DAY · QUIET</div>
     <div class="bar-row"><span>HP</span><div class="bar-track"><div class="bar-fill" id="hud-hp-bar"></div></div></div>
     <div class="bar-row"><span>STM</span><div class="bar-track"><div class="bar-fill" id="hud-stamina-bar"></div></div></div>
@@ -334,7 +463,8 @@
   <div id="hud-weapon">M1917 BATTLE RIFLE</div>
   <div id="hud-ammo">10 / 70</div>
   <div id="hud-grenades">GRENADES 3</div>
-  <div id="hud-materials">175 MATERIALS · 10 SHELLS</div>
+  <div id="hud-materials">225 MATERIALS · 10 SHELLS</div>
+  <div id="hud-pack-tag">PACK: 0 MAT</div>
 </div>
 
 <div id="deploy-overlay">
@@ -370,6 +500,103 @@
     </div>
     <div class="tips">
       Defend your personal Homefront &amp; recruit survivors (<b>[E]</b> / <b>USE</b>) · Haul crates in your <b>Supply Truck</b> · Scavenge DayZ loot &amp; <b>Vehicle Blueprints</b> (Scout Bike, Armored Car, Heavy Tank, Strike Aircraft) · Build fortifications with <b>[B] Hammer</b> · Shell Ashchurch roofs with <b>Field Artillery</b> · Open PvP beyond Rear Depot. Touch: left stick moves, right side looks, on-screen buttons fire, aim, and interact.
+    </div>
+  </div>
+</div>
+
+
+<div id="camp-overlay" class="hidden" role="dialog" aria-label="Homefront Unified Camp">
+  <div class="camp-card">
+    <div class="camp-head">
+      <div class="camp-title-wrap">
+        <div class="eyebrow">HOMEFRONT OUTPOST · UNIFIED CAMP</div>
+        <div class="camp-title" id="camp-war-title">HOMEFRONT COMMAND</div>
+      </div>
+      <div class="camp-head-actions">
+        <span class="camp-zone-pill" id="camp-zone-pill">AT HOMEFRONT</span>
+        <button class="btn sm" id="camp-return-btn" type="button">BURN City</button>
+        <button class="btn sm primary" id="camp-close-btn" type="button">RESUME [Tab]</button>
+      </div>
+    </div>
+    <div class="camp-tabs" role="tablist">
+      <button class="camp-tab active" data-camp-tab="stash" type="button">STASH &amp; GEAR</button>
+      <button class="camp-tab" data-camp-tab="survivors" type="button">SURVIVORS</button>
+      <button class="camp-tab" data-camp-tab="base" type="button">BASE &amp; VEHICLES</button>
+    </div>
+    <div class="camp-body">
+      <div class="camp-pane active" id="camp-pane-stash">
+        <div class="camp-grid">
+          <div class="camp-box">
+            <h3>Field Pack (At-Risk in the Wild)</h3>
+            <div class="camp-kv" id="camp-pack-list"></div>
+            <div class="actions" style="margin-top:6px;">
+              <button class="btn sm primary" id="camp-bank-btn" type="button">BANK ALL TO STASH</button>
+              <button class="btn sm" id="camp-bandage-btn" type="button">USE BANDAGE [H]</button>
+            </div>
+            <div class="camp-note" id="camp-pack-note">Dying outside Rear Depot drops your unbanked Field Pack as a physical Loot Bag.</div>
+          </div>
+          <div class="camp-box">
+            <h3>Homefront Stash (Persistent Safe)</h3>
+            <div class="camp-kv" id="camp-stash-list"></div>
+            <div class="camp-note">Banked Materials, Blueprints &amp; Attachments stay safe across raids and war rollovers.</div>
+          </div>
+        </div>
+        <div class="camp-box" style="margin-top:12px;">
+          <h3>Weapon Attachments (Scavenge POIs &amp; Nests)</h3>
+          <div class="att-grid" id="camp-att-grid"></div>
+        </div>
+        <div class="camp-box" style="margin-top:12px;">
+          <h3>Combat Class</h3>
+          <div class="camp-class-row" id="camp-class-row">
+            <button class="cls-btn active" data-class="rifleman" type="button"><div class="name">1 · RIFLEMAN</div><div class="desc">Battle Rifle + Frags</div></button>
+            <button class="cls-btn" data-class="engineer" type="button"><div class="name">2 · ENGINEER</div><div class="desc">SMG + Upgrade Hammer</div></button>
+            <button class="cls-btn" data-class="scout" type="button"><div class="name">3 · SCOUT</div><div class="desc">Mil-Dot Sniper + Flare</div></button>
+            <button class="cls-btn" data-class="medic" type="button"><div class="name">4 · MEDIC</div><div class="desc">Carbine + Bandage/Revive</div></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="camp-pane" id="camp-pane-survivors">
+        <div class="camp-box">
+          <h3>Living Survivor Community</h3>
+          <div class="camp-kv" id="camp-surv-summary"></div>
+          <div class="camp-note">Assign jobs: <b>GUARD</b> fires on zombies · <b>SCAVENGER</b> gathers Materials · <b>MEDIC</b> heals &amp; stops bleeding near camp · <b>CRAFTER</b> grows Food/Water &amp; crafts Ammo · <b>ARTILLERY</b> supports fire missions.</div>
+          <div class="surv-list" id="camp-surv-list"></div>
+        </div>
+      </div>
+
+      <div class="camp-pane" id="camp-pane-base">
+        <div class="camp-grid">
+          <div class="camp-box">
+            <h3>Settlement Tiers &amp; Blood Moon</h3>
+            <div class="camp-kv" id="camp-base-summary"></div>
+            <div class="camp-note">Equip Engineer Hammer (<b>[2] → [B]</b>) and hit any friendly fortification to <b>Repair (10 MAT)</b> or <b>Upgrade</b>: Tier 1 Wood/Sandbag → Tier 2 Scrap Metal (35 MAT) → Tier 3 Reinforced Concrete (65 MAT).</div>
+            <div class="actions" style="margin-top:10px;">
+              <button class="btn sm danger" id="camp-bloodmoon-btn" type="button">TRIGGER BLOOD MOON SIEGE [V]</button>
+            </div>
+          </div>
+          <div class="camp-box">
+            <h3>Engineer Build Catalog ([R] Cycle)</h3>
+            <div class="camp-kv">
+              <span class="camp-pill">Auto-Turret 75</span>
+              <span class="camp-pill">Floodlight 35</span>
+              <span class="camp-pill">Fortified Gate 45</span>
+              <span class="camp-pill">Garden Plot 40</span>
+              <span class="camp-pill">Workbench 55</span>
+              <span class="camp-pill">Sandbag 25</span>
+              <span class="camp-pill">Wire 20</span>
+              <span class="camp-pill">Trench 35</span>
+              <span class="camp-pill">Guardpost 40</span>
+              <span class="camp-pill">Artillery 50</span>
+            </div>
+            <div class="camp-note">Closed Gates block infected and open with <b>[E]</b>. Floodlights auto-power at night &amp; Blood Moon.</div>
+          </div>
+        </div>
+        <div class="camp-box" style="margin-top:12px;">
+          <h3>Vehicle Fabrication Pad</h3>
+          <div class="veh-grid" id="camp-veh-grid"></div>
+        </div>
+      </div>
     </div>
   </div>
 </div>

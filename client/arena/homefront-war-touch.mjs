@@ -55,11 +55,10 @@ export function createWarTouchControls(app) {
   root.setAttribute('aria-hidden', 'false');
   root.innerHTML = `
     <div id="hf-touch-top">
-      ${btn('hf-t-menu', 'MENU')}
+      ${btn('hf-t-menu', 'CAMP')}
       ${btn('hf-t-light', 'LIGHT')}
       ${btn('hf-t-class', 'CLASS')}
       ${btn('hf-t-siege', 'SIEGE')}
-      ${btn('hf-t-fab', 'FAB')}
     </div>
     <div id="hf-joy" aria-label="Movement joystick"><i id="hf-knob"></i></div>
     <div id="hf-touch-left-actions">
@@ -118,6 +117,7 @@ export function createWarTouchControls(app) {
   };
 
   const hold = (el, onDown, onUp) => {
+    if (!el) return;
     const down = e => {
       stop(e);
       try { el.setPointerCapture(e.pointerId); } catch {}
@@ -135,6 +135,7 @@ export function createWarTouchControls(app) {
   };
 
   const tap = (el, fn) => {
+    if (!el) return;
     el.addEventListener('pointerdown', e => { stop(e); });
     el.addEventListener('click', e => { e.stopPropagation(); e.preventDefault(); fn(); });
   };
@@ -258,12 +259,12 @@ export function createWarTouchControls(app) {
   tap(root.querySelector('#hf-t-cycle'), () => app.cycleFort?.(1));
   tap(root.querySelector('#hf-t-rotate'), () => app.rotateFort?.(Math.PI / 4));
   tap(root.querySelector('#hf-t-bomb'), () => app.useSecondary());
-  tap(root.querySelector('#hf-t-menu'), () => app.toggleOverlay());
+  tap(root.querySelector('#hf-t-menu'), () => app.toggleCampOverlay());
   tap(root.querySelector('#hf-t-light'), () => app.toggleFlashlight?.());
   tap(root.querySelector('#hf-t-class'), () => app.cycleClass?.());
   tap(root.querySelector('#hf-t-siege'), () => {
-    app.sendAction({ type: 'trigger_siege', owner: app.ownerKey });
-    app.toast('HOMEFRONT RADIO BEACON: INCOMING SIEGE WAVE!');
+    if (app.bleeding) { app.useBandageAction(); return; }
+    app.triggerBloodMoonSiege();
   });
   tap(root.querySelector('#hf-t-fab'), () => app.cycleBlueprint?.());
 
@@ -291,6 +292,11 @@ export function createWarTouchControls(app) {
     root.classList.toggle('in-vehicle', !!(app.inTruck || app.activeVehicleId));
     root.classList.toggle('in-truck', !!app.inTruck);
     root.classList.toggle('on-arty', !!app.onArtillery);
+    const siegeBtn = root.querySelector('#hf-t-siege');
+    if (siegeBtn) {
+      siegeBtn.textContent = app.bleeding ? 'HEAL' : 'SIEGE';
+      siegeBtn.style.borderColor = app.bleeding ? '#ff6a61' : '';
+    }
     const av = app.activeVehicleId ? app.vehicleMgr.vehicles.get(app.activeVehicleId) : null;
     root.classList.toggle('in-air', !!(av && av.type === 'aircraft'));
     root.classList.toggle('build-mode', !!(app.toolActive && app.cls === 'engineer'));

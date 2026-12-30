@@ -15,9 +15,17 @@ import { FirstPersonRig, CLASS_CONFIG } from './homefront-war-weapons.mjs';
 import { VehicleManager, VEHICLE_SPECS } from './homefront-war-vehicles.mjs';
 import { createWarTouchControls } from './homefront-war-touch.mjs';
 
-const FORT_ORDER = ['sandbag', 'wire', 'trench', 'ammo', 'guardpost', 'artillery'];
-const FORT_COSTS = { sandbag: 25, wire: 20, trench: 35, ammo: 30, guardpost: 40, artillery: 50 };
-const SURVIVOR_ROLES = ['guard', 'scavenger', 'medic', 'artillery'];
+const FORT_ORDER = ['turret', 'floodlight', 'gate', 'sandbag', 'wire', 'trench', 'garden', 'workbench', 'guardpost', 'ammo', 'artillery'];
+const FORT_COSTS = { sandbag: 25, wire: 20, trench: 35, ammo: 30, guardpost: 40, artillery: 50, turret: 75, floodlight: 35, gate: 45, garden: 40, workbench: 55 };
+const FORT_UPGRADE_COSTS = { 2: 35, 3: 65 };
+const FORT_TIER_NAMES = { 1: 'Wood/Sandbag', 2: 'Scrap Metal', 3: 'Reinforced Concrete' };
+const SURVIVOR_ROLES = ['guard', 'scavenger', 'medic', 'crafter', 'artillery'];
+const SURVIVOR_MODEL_URL = './assets/community/homefront-male-survivor.glb';
+const ATTACHMENT_META = {
+  suppressor: { label: 'SUPPRESSOR', desc: '-65% gunshot noise radius, muffled SFX & muted flash for night stealth.' },
+  ext_mag:    { label: 'EXTENDED MAG', desc: '+50% magazine capacity on every class primary weapon.' },
+  optic:      { label: 'TACTICAL OPTIC', desc: 'Reflex sight mount with sharper ADS zoom & tighter aim spread.' },
+};
 // Realistic, rigged CC-BY infected only (see assets/zombies/ATTRIBUTION-SKETCHFAB.md).
 // The blocky Quaternius / Ash / Rust / Frost models are intentionally NOT used in Homefront: Zombie War.
 const ZOMBIE_MODELS = {
@@ -108,6 +116,9 @@ export class HomefrontWarApp {
     this.food = 88;
     this.water = 88;
     this.downed = false;
+    this.bleeding = false;
+    this.campOpen = false;
+    this.campTab = 'stash';
     this.shake = 0;
     this.flashlightOn = false;
     this.autoNightLightDone = false;
@@ -157,6 +168,8 @@ export class HomefrontWarApp {
     this.survivorActors = new Map(); // id -> { id, name, role, group, x, z, yaw, hp, downed, shootCd }
     this.strandedMeshes = new Map();
     this.lootMeshes = new Map();
+    this.lootBagMeshes = new Map();
+    this.survivorTemplate = null;
     this.tracers = [];
     this.particles = [];
     this.grenadeObjs = [];
@@ -167,6 +180,7 @@ export class HomefrontWarApp {
     this._initEvents();
     this._initUI();
     this._loadZombieModels();
+    this._loadSurvivorModel();
     this._connect();
 
     this.clock = new THREE.Clock();
@@ -253,6 +267,13 @@ export class HomefrontWarApp {
 
     window.addEventListener('keydown', e => {
       this.keys[e.code] = true;
+      if (this.campOpen) {
+        if (e.code === 'Tab' || e.code === 'Escape' || e.code === 'KeyM') {
+          e.preventDefault();
+          this.toggleCampOverlay(false);
+        }
+        return;
+      }
       if (!this.deployed) {
         if (e.code === 'Enter' || e.code === 'Space') this.deploy();
         return;
@@ -279,14 +300,14 @@ export class HomefrontWarApp {
       } else if (e.code === 'KeyN') {
         this.cycleTimeOfDay();
       } else if (e.code === 'KeyV') {
-        this.sendAction({ type: 'trigger_siege', owner: this.ownerKey });
-        this.toast('HOMEFRONT RADIO BEACON: INCOMING SIEGE WAVE!');
+        this.triggerBloodMoonSiege();
       } else if (e.code === 'KeyH') {
-        if (this.inTruck) this.audio.horn();
+        if (this.bleeding) this.useBandageAction();
+        else if (this.inTruck) this.audio.horn();
         else $('controls-card')?.classList.toggle('hidden');
       } else if (e.code === 'Tab' || e.code === 'KeyM') {
         e.preventDefault();
-        this.toggleOverlay();
+        this.toggleCampOverlay();
       }
     });
 
@@ -349,6 +370,248 @@ export class HomefrontWarApp {
     });
     const backBtn = $('back');
     if (backBtn) backBtn.onclick = () => { location.href = '../'; };
+    const campClose = $('camp-close-btn');
+    if (campClose) campClose.onclick = () => this.toggleCampOverlay(false);
+    const campReturn = $('camp-return-btn');
+    if (campReturn) campReturn.onclick = () => { location.href = '../'; };
+    document.querySelectorAll('[data-camp-tab]').forEach(btn => {
+      btn.onclick = () => {
+        this.campTab = btn.dataset.campTab;
+        this._renderCampUI();
+      };
+    });
+    const bankBtn = $('camp-bank-btn');
+    if (bankBtn) bankBtn.onclick = () => this.bankFieldPack();
+    const bandBtn = $('camp-bandage-btn');
+    if (bandBtn) bandBtn.onclick = () => this.useBandageAction();
+    const bmBtn = $('camp-bloodmoon-btn');
+    if (bmBtn) bmBtn.onclick = () => {
+      this.triggerBloodMoonSiege();
+      this.toggleCampOverlay(false);
+    };
+  }
+
+  _getAttachments() {
+    return this.war?.settlement?.equippedAttachments || { suppressor: false, ext_mag: false, optic: false };
+  }
+
+  _effectiveMagSize(cls = this.cls) {
+    const base = CLASS_CONFIG[cls]?.magSize || 10;
+    return this._getAttachments().ext_mag ? Math.round(base * 1.5) : base;
+  }
+
+  isAtHomefront() {
+    return this.pos.x < -92 && Math.abs(this.pos.z) < 42;
+  }
+
+  toggleCampOverlay(force) {
+    const ov = $('camp-overlay');
+    if (!ov) { this.toggleOverlay(); return; }
+    const willOpen = typeof force === 'boolean' ? force : ov.classList.contains('hidden');
+    this.campOpen = willOpen;
+    ov.classList.toggle('hidden', !willOpen);
+    if (willOpen) {
+      this.mouseDown = false;
+      this.adsDown = false;
+      this.touch?.releaseAll?.();
+      if (document.pointerLockElement) {
+        try { document.exitPointerLock(); } catch {}
+      }
+      this._renderCampUI();
+    } else if (this.deployed && !this.touch?.enabled && this.renderer.domElement.requestPointerLock) {
+      try { this.renderer.domElement.requestPointerLock(); } catch {}
+    }
+    this.touch?.sync?.();
+  }
+
+  bankFieldPack() {
+    if (!this.isAtHomefront()) {
+      this.toast('RETURN INSIDE YOUR HOMEFRONT PERIMETER (SECTOR A) TO BANK YOUR PACK!');
+      return;
+    }
+    this.sendAction({ type: 'bank_pack', owner: this.ownerKey });
+    this.audio.cratePickup();
+    this.toast('FIELD PACK BANKED SAFELY TO HOMEFRONT STASH!');
+  }
+
+  useBandageAction() {
+    if (!this.bleeding && this.hp >= this.maxHp) {
+      this.toast('ALREADY AT FULL HEALTH');
+      return;
+    }
+    this.sendAction({ type: 'use_bandage', owner: this.ownerKey, isMedic: this.cls === 'medic' });
+    this.bleeding = false;
+    this.hp = Math.min(this.maxHp, this.hp + 32);
+    this.bandaging = true;
+    this.audio.bandage();
+    this.toast('BANDAGED WOUNDS · BLEEDING STOPPED (+32 HP)');
+    setTimeout(() => { this.bandaging = false; }, 600);
+    if (this.campOpen) this._renderCampUI();
+  }
+
+  triggerBloodMoonSiege() {
+    this.sendAction({ type: 'trigger_siege', owner: this.ownerKey, bloodMoon: true });
+    this.world.setBloodMoon(true);
+    this.vehicleMgr.setHeadlights(true);
+    this.world.setTruckHeadlights(true, this.inTruck);
+    this.toast('BLOOD MOON SIEGE! INFECTED HORDE STORMING HOMEFRONT PERIMETER!', 3800);
+  }
+
+  _renderCampUI() {
+    if (!this.campOpen) return;
+    const st = this.war?.settlement || {};
+    const pk = st.fieldPack || {};
+    const stash = st.stash || {};
+    const atHome = this.isAtHomefront();
+
+    // Header status
+    const zoneEl = $('camp-zone-pill');
+    if (zoneEl) {
+      zoneEl.textContent = atHome ? 'AT HOMEFRONT (SAFE)' : 'IN THE WILD · RETURN TO BANK';
+      zoneEl.classList.toggle('wild', !atHome);
+    }
+    const titleEl = $('camp-war-title');
+    if (titleEl && this.war) {
+      titleEl.textContent = `WAR #${this.war.warNumber} · ${this.war.kills || 0} SLAIN · DEF ${st.defenseRating || 35}`;
+    }
+
+    // Active tab highlight
+    document.querySelectorAll('[data-camp-tab]').forEach(b => b.classList.toggle('active', b.dataset.campTab === this.campTab));
+    for (const t of ['stash', 'survivors', 'base']) {
+      $(`camp-pane-${t}`)?.classList.toggle('active', this.campTab === t);
+    }
+
+    // Tab 1: Field Pack + Stash + Attachments + Class
+    const packEl = $('camp-pack-list');
+    if (packEl) {
+      const pills = [];
+      if (pk.materials) pills.push(`<span class="camp-pill">${pk.materials} MAT</span>`);
+      if (pk.food) pills.push(`<span class="camp-pill">${pk.food} FOOD</span>`);
+      if (pk.water) pills.push(`<span class="camp-pill">${pk.water} H2O</span>`);
+      if (pk.ammo) pills.push(`<span class="camp-pill">${pk.ammo} AMMO</span>`);
+      if (pk.shells) pills.push(`<span class="camp-pill">${pk.shells} SHELLS</span>`);
+      pills.push(`<span class="camp-pill">${pk.bandages || 0} BANDAGES</span>`);
+      if (pk.medkits) pills.push(`<span class="camp-pill">${pk.medkits} MEDKITS</span>`);
+      for (const bp of (pk.blueprints || [])) pills.push(`<span class="camp-pill gold">BP: ${bp.toUpperCase()}</span>`);
+      for (const att of (pk.attachments || [])) pills.push(`<span class="camp-pill gold">MOD: ${att.toUpperCase()}</span>`);
+      packEl.innerHTML = pills.join('') || '<span class="camp-pill">Empty</span>';
+    }
+    const bankBtn = $('camp-bank-btn');
+    if (bankBtn) {
+      bankBtn.disabled = !atHome;
+      bankBtn.textContent = atHome ? 'BANK ALL TO STASH' : 'RETURN TO HOMEFRONT TO BANK';
+    }
+    const stashEl = $('camp-stash-list');
+    if (stashEl) {
+      const frontMat = this.war?.stockpiles?.frontMaterials ?? 0;
+      const shells = this.war?.artillery?.shells ?? 0;
+      stashEl.innerHTML = [
+        `<span class="camp-pill gold">${frontMat} FRONT MAT</span>`,
+        `<span class="camp-pill">${stash.materials || 0} STASH MAT</span>`,
+        `<span class="camp-pill">${shells} ARTY SHELLS</span>`,
+        `<span class="camp-pill">${stash.ammo || 0} AMMO</span>`,
+        `<span class="camp-pill">${stash.food || 0} FOOD</span>`,
+        `<span class="camp-pill">${stash.water || 0} H2O</span>`,
+        `<span class="camp-pill">${stash.bandages || 0} BANDAGES</span>`,
+      ].join('');
+    }
+    const attGrid = $('camp-att-grid');
+    if (attGrid) {
+      const unlocked = st.unlockedAttachments || [];
+      const eq = st.equippedAttachments || {};
+      attGrid.innerHTML = Object.entries(ATTACHMENT_META).map(([id, meta]) => {
+        const has = unlocked.includes(id);
+        const on = !!eq[id];
+        return `<div class="att-card ${on ? 'equipped' : ''}">
+          <div><div class="att-name">${meta.label}</div><div class="att-desc">${meta.desc}</div></div>
+          <button class="btn sm ${on ? 'primary' : ''}" data-att-toggle="${id}" ${has ? '' : 'disabled'} type="button">${has ? (on ? 'EQUIPPED ✓' : 'EQUIP') : 'LOCKED (LOOT POI/NEST)'}</button>
+        </div>`;
+      }).join('');
+      attGrid.querySelectorAll('[data-att-toggle]').forEach(b => {
+        b.onclick = () => {
+          const att = b.dataset.attToggle;
+          this.sendAction({ type: 'toggle_attachment', owner: this.ownerKey, attachment: att });
+        };
+      });
+    }
+    document.querySelectorAll('#camp-class-row [data-class]').forEach(b => {
+      b.classList.toggle('active', b.dataset.class === this.cls);
+    });
+
+    // Tab 2: Survivors
+    const survSum = $('camp-surv-summary');
+    if (survSum) {
+      const survs = st.survivors || [];
+      const stranded = (this.war?.strandedSurvivors || []).length;
+      survSum.innerHTML = `
+        <span class="camp-pill gold">DEFENSE: ${st.defenseRating || 35}</span>
+        <span class="camp-pill">SURVIVORS: ${survs.length} / 8</span>
+        <span class="camp-pill">STRANDED IN WILD: ${stranded}</span>
+        <span class="camp-pill">FOOD ${Math.round(st.food ?? 85)}% · H2O ${Math.round(st.water ?? 85)}%</span>
+      `;
+    }
+    const survList = $('camp-surv-list');
+    if (survList) {
+      const survs = st.survivors || [];
+      survList.innerHTML = survs.map(sv => `
+        <div class="surv-row">
+          <div class="surv-top">
+            <div><span class="surv-name">${sv.name}</span> <span class="surv-trait">${sv.trait || 'Survivor'}</span></div>
+            <span class="camp-pill">HP ${sv.hp || 100}</span>
+          </div>
+          <div class="role-pills">
+            ${SURVIVOR_ROLES.map(r => `<button type="button" class="role-pill ${sv.role === r ? 'active' : ''}" data-sv-id="${sv.id}" data-sv-role="${r}">${r.toUpperCase()}</button>`).join('')}
+          </div>
+        </div>
+      `).join('');
+      survList.querySelectorAll('[data-sv-id]').forEach(b => {
+        b.onclick = () => {
+          this.sendAction({ type: 'assign_survivor', owner: this.ownerKey, survivorId: b.dataset.svId, role: b.dataset.svRole });
+          this.toast(`ASSIGNED SURVIVOR → ${b.dataset.svRole.toUpperCase()}`, 1600);
+        };
+      });
+    }
+
+    // Tab 3: Base & Vehicles
+    const baseSum = $('camp-base-summary');
+    if (baseSum) {
+      const forts = this.war?.fortifications || [];
+      const t2 = forts.filter(f => (f.tier || 1) === 2).length;
+      const t3 = forts.filter(f => (f.tier || 1) >= 3).length;
+      const turrets = forts.filter(f => f.type === 'turret').length;
+      baseSum.innerHTML = `
+        <span class="camp-pill">FORTIFICATIONS: ${forts.length}</span>
+        <span class="camp-pill">TURRETS: ${turrets}</span>
+        <span class="camp-pill">SCRAP T2: ${t2}</span>
+        <span class="camp-pill gold">CONCRETE T3: ${t3}</span>
+        <span class="camp-pill">SIEGE WAVE: ${st.siegeWave || 1}</span>
+      `;
+    }
+    const vehGrid = $('camp-veh-grid');
+    if (vehGrid) {
+      const bps = st.unlockedBlueprints || ['truck', 'bike'];
+      const mats = this.war?.stockpiles?.frontMaterials ?? 0;
+      vehGrid.innerHTML = ['bike', 'car', 'tank', 'aircraft'].map(vt => {
+        const sp = VEHICLE_SPECS[vt];
+        const unlocked = bps.includes(vt);
+        const canAfford = unlocked && mats >= (sp?.cost || 0);
+        return `<div class="veh-card ${unlocked ? '' : 'locked'}">
+          <div>
+            <div class="att-name">${sp?.label || vt.toUpperCase()}</div>
+            <div class="att-desc">${unlocked ? `Cost: ${sp?.cost} MAT · ${sp?.weapon ? 'Armed' : 'Fast Recon'}` : 'Blueprint locked — clear Infestation Nests or loot POIs'}</div>
+          </div>
+          <button type="button" class="btn sm ${canAfford ? 'primary' : ''}" data-fab-veh="${vt}" ${canAfford ? '' : 'disabled'}>${unlocked ? `FABRICATE (${sp?.cost} MAT)` : 'LOCKED'}</button>
+        </div>`;
+      }).join('');
+      vehGrid.querySelectorAll('[data-fab-veh]').forEach(b => {
+        b.onclick = () => {
+          const vt = b.dataset.fabVeh;
+          const pad = this.world.fabPadPos || { x: -106, z: -12 };
+          this.sendAction({ type: 'build_vehicle', vehicleType: vt, x: pad.x + (Math.random() - 0.5) * 4, z: pad.z + (Math.random() - 0.5) * 3, owner: this.ownerKey });
+          this.toggleCampOverlay(false);
+        };
+      });
+    }
   }
 
   deploy() {
@@ -475,7 +738,7 @@ export class HomefrontWarApp {
     if (!CLASS_CONFIG[nextCls]) return;
     this.cls = nextCls;
     const cfg = CLASS_CONFIG[nextCls];
-    this.ammo = cfg.magSize;
+    this.ammo = this._effectiveMagSize(nextCls);
     this.reserve = cfg.reserve;
     this.reloading = false;
     this.toolActive = false;
@@ -503,7 +766,7 @@ export class HomefrontWarApp {
   startReload() {
     if (this.reloading || this.toolActive || this.carryingCrate) return;
     const cfg = CLASS_CONFIG[this.cls];
-    if (this.ammo >= cfg.magSize || this.reserve <= 0) return;
+    if (this.ammo >= this._effectiveMagSize() || this.reserve <= 0) return;
     this.reloading = true;
     this.reloadTimer = 0;
     this.reloadStagePlayed = 0;
@@ -521,6 +784,95 @@ export class HomefrontWarApp {
         for (const z of this.zombies.values()) this._upgradeZombieVisual(z);
       }, undefined, () => {});
     }
+  }
+
+  _loadSurvivorModel() {
+    const loader = new GLTFLoader();
+    loader.load(SURVIVOR_MODEL_URL, gltf => {
+      const animations = (gltf.animations || []).map(stripHorizontalRootMotion);
+      this.survivorTemplate = { scene: gltf.scene, animations };
+      for (const a of this.survivorActors.values()) this._upgradeSurvivorVisual(a, a.roleColor);
+      for (const sm of this.strandedMeshes.values()) this._upgradeSurvivorVisual(sm, 0x4bc6ff, true);
+      for (const rp of this.remotePlayers.values()) this._upgradeSurvivorVisual(rp, 0xd6453b);
+    }, undefined, () => {});
+  }
+
+  _upgradeSurvivorVisual(actor, accentHex = 0x3b78d6, isStranded = false) {
+    if (!this.survivorTemplate) return;
+    if (actor.riggedLoaded) {
+      if (actor.roleRing?.material) actor.roleRing.material.color.setHex(accentHex);
+      return;
+    }
+    const model = SkeletonUtils.clone(this.survivorTemplate.scene);
+    model.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(model);
+    const h = Math.max(0.5, box.max.y - box.min.y);
+    const s = 1.80 / h;
+    model.scale.setScalar(s);
+    model.position.y = -box.min.y * s;
+    model.traverse(ch => {
+      if (!ch.isMesh) return;
+      ch.castShadow = true;
+      ch.receiveShadow = true;
+      ch.frustumCulled = false;
+      const mats = Array.isArray(ch.material) ? ch.material : [ch.material];
+      for (let i = 0; i < mats.length; i++) {
+        if (!mats[i]) continue;
+        const m = mats[i].clone();
+        if (typeof m.roughness === 'number') m.roughness = Math.max(0.76, m.roughness);
+        if (typeof m.metalness === 'number') m.metalness = Math.min(0.12, m.metalness);
+        mats[i] = m;
+      }
+      ch.material = Array.isArray(ch.material) ? mats : mats[0];
+    });
+    const host = actor.group || actor.mesh;
+    // Clear any temporary children except beacon
+    for (let i = host.children.length - 1; i >= 0; i--) {
+      const c = host.children[i];
+      if (c === actor.beacon) continue;
+      host.remove(c);
+    }
+    host.add(model);
+    // Subtle tactical ground ring indicating role (never a blocky box!)
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.38, 0.48, 20),
+      new THREE.MeshBasicMaterial({ color: accentHex, side: THREE.DoubleSide, transparent: true, opacity: 0.72 })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.04;
+    host.add(ring);
+    actor.roleRing = ring;
+    actor.model = model;
+    actor.riggedLoaded = true;
+
+    const anims = this.survivorTemplate.animations || [];
+    const mixer = new THREE.AnimationMixer(model);
+    const actions = {};
+    const idleClip = findClip(anims, ['Idle', 'Idle2', 'Idle3']) || anims[0];
+    const walkClip = findClip(anims, ['Walk', 'Walk@classic']) || idleClip;
+    const runClip  = findClip(anims, ['Run', 'Run@classic']) || walkClip;
+    if (idleClip) actions.idle = mixer.clipAction(idleClip);
+    if (walkClip) actions.walk = mixer.clipAction(walkClip);
+    if (runClip)  actions.run  = mixer.clipAction(runClip);
+    actor.mixer = mixer;
+    actor.actions = actions;
+    actor.activeAnim = null;
+    if (actions.idle) {
+      actions.idle.reset().play();
+      actor.activeAnim = 'idle';
+      mixer.update(Math.random() * 1.4);
+    }
+    if (isStranded && actor.beacon) actor.beacon.position.y = 2.25;
+  }
+
+  _setSurvivorAnim(actor, name) {
+    if (!actor.actions || actor.activeAnim === name) return;
+    const next = actor.actions[name] || actor.actions.idle;
+    if (!next) return;
+    const prev = actor.actions[actor.activeAnim];
+    next.reset().fadeIn(0.2).play();
+    if (prev && prev !== next) prev.fadeOut(0.2);
+    actor.activeAnim = name;
   }
 
   _makeFallbackZombie(type) {
@@ -670,9 +1022,20 @@ export class HomefrontWarApp {
       if (res?.stockpiles && this.war) this.war.stockpiles = res.stockpiles;
       if (res?.settlement && this.war) this.war.settlement = res.settlement;
       if (res?.fort && this.war) {
-        this.war.fortifications.push(res.fort);
+        const idx = this.war.fortifications.findIndex(f => f.id === res.fort.id);
+        if (idx >= 0) this.war.fortifications[idx] = res.fort;
+        else this.war.fortifications.push(res.fort);
         this.world.syncFortifications(this.war.fortifications);
       }
+      if (res?.lootBags && this.war) {
+        this.war.lootBags = res.lootBags;
+        this._syncLootBags(res.lootBags);
+      }
+      if (res?.settlement) {
+        this.rig.setAttachments(res.settlement.equippedAttachments || {});
+        this._syncSurvivors(res.settlement.survivors || []);
+      }
+      if (this.campOpen) this._renderCampUI();
       if (res?.vehicle && this.war) {
         this.war.vehicles = [...(this.war.vehicles || []), res.vehicle];
         this.vehicleMgr.sync(this.war.vehicles, this.activeVehicleId);
@@ -698,6 +1061,10 @@ export class HomefrontWarApp {
     this._syncSurvivors(war.settlement?.survivors || []);
     this._syncStranded(war.strandedSurvivors || []);
     this._syncWorldLoot(war.worldLoot || []);
+    this._syncLootBags(war.lootBags || []);
+    this.world.setBloodMoon(!!war.bloodMoonActive);
+    this.rig.setAttachments(war.settlement?.equippedAttachments || {});
+    if (this.campOpen) this._renderCampUI();
   }
 
   _handleWsMsg(m) {
@@ -723,14 +1090,56 @@ export class HomefrontWarApp {
         const list = m.z.map(z => ({ id: z[0], type: typeMap[z[1]] || 'shambler', x: z[2], z: z[3], yaw: z[4], hp: z[5], maxHp: 100, spotted: !!z[6] }));
         this._syncZombies(list);
       }
+      if (typeof m.bm === 'number') this.world.setBloodMoon(!!m.bm);
       if (m.p) this._syncRemotePlayers(m.p);
     } else if (m.t === 'fort_add' && this.war) {
       this.war.fortifications.push(m.fort);
       if (m.stockpiles) this.war.stockpiles = m.stockpiles;
       this.world.syncFortifications(this.war.fortifications);
+    } else if (m.t === 'fort_update' && this.war) {
+      const idx = this.war.fortifications.findIndex(f => f.id === m.fort.id);
+      if (idx >= 0) this.war.fortifications[idx] = m.fort;
+      else this.war.fortifications.push(m.fort);
+      if (m.stockpiles) this.war.stockpiles = m.stockpiles;
+      this.world.syncFortifications(this.war.fortifications);
+      if (this.campOpen) this._renderCampUI();
     } else if (m.t === 'fort_del' && this.war) {
       this.war.fortifications = this.war.fortifications.filter(f => f.id !== m.id);
       this.world.syncFortifications(this.war.fortifications);
+    } else if (m.t === 'turret_fire' && this.war) {
+      const f = this.war.fortifications.find(x => x.id === m.fortId);
+      if (f) { f.rotY = m.rotY; f.ammo = m.ammo; }
+      this.world.syncFortifications(this.war.fortifications);
+      this._spawnTracer(
+        new THREE.Vector3(m.fx, getTerrainHeight(m.fx, m.fz) + 1.48, m.fz),
+        new THREE.Vector3(m.tx, getTerrainHeight(m.tx, m.tz) + 1.15, m.tz),
+        0xffaa33
+      );
+      if (Math.hypot(this.pos.x - m.fx, this.pos.z - m.fz) < 42) this.audio.turretFire();
+      if (m.kills) this.war.kills = m.kills;
+    } else if (m.t === 'loot_bags' && this.war) {
+      this.war.lootBags = m.lootBags || [];
+      this._syncLootBags(this.war.lootBags);
+    } else if (m.t === 'siege_wave' && this.war) {
+      if (m.bloodMoon) {
+        this.war.bloodMoonActive = true;
+        this.world.setBloodMoon(true);
+        this.vehicleMgr.setHeadlights(true);
+        this.world.setTruckHeadlights(true, this.inTruck);
+      }
+      this.toast(`BLOOD MOON WAVE #${m.wave}: ${m.count} INFECTED INBOUND!`, 3600);
+    } else if (m.t === 'act_res' && m.res && this.war) {
+      if (m.res.stockpiles) this.war.stockpiles = m.res.stockpiles;
+      if (m.res.settlement) {
+        this.war.settlement = m.res.settlement;
+        this.rig.setAttachments(m.res.settlement.equippedAttachments || {});
+        this._syncSurvivors(m.res.settlement.survivors || []);
+      }
+      if (m.res.lootBags) {
+        this.war.lootBags = m.res.lootBags;
+        this._syncLootBags(m.res.lootBags);
+      }
+      if (this.campOpen) this._renderCampUI();
     } else if (m.t === 'truck' && this.war) {
       this.war.truck = m.truck;
       if (m.stockpiles) this.war.stockpiles = m.stockpiles;
@@ -813,44 +1222,40 @@ export class HomefrontWarApp {
     }
   }
 
-  _makeSoldierMesh(helmetHex, coatHex) {
+  _makeSoldierMesh() {
+    // Invisible stand-in only while the realistic rigged survivor GLB streams in (never a visible blocky box).
     const g = new THREE.Group();
-    const coat = new THREE.MeshStandardMaterial({ color: coatHex, roughness: 0.85 });
-    const helm = new THREE.MeshStandardMaterial({ color: helmetHex, roughness: 0.65 });
-    const skin = new THREE.MeshStandardMaterial({ color: 0xd9b391, roughness: 0.85 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.82, 0.3), coat);
-    body.position.y = 1.05; body.castShadow = true;
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.28), skin);
-    head.position.y = 1.62;
-    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.21, 10, 8), helm);
-    helmet.position.y = 1.72; helmet.scale.set(1.1, 0.72, 1.1);
-    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.68, 0.26), new THREE.MeshStandardMaterial({ color: 0x3b4036 }));
-    legs.position.y = 0.34;
-    const gun = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 0.72), new THREE.MeshStandardMaterial({ color: 0x38322c }));
-    gun.position.set(0.28, 1.12, 0.32);
-    g.add(body, head, helmet, legs, gun);
+    g.name = 'survivor-loading';
     return g;
   }
 
   _syncSurvivors(list) {
-    const roleColors = { guard: 0x3b78d6, scavenger: 0xd6a03b, medic: 0xe6e6e6, artillery: 0xc9523b };
+    const roleColors = { guard: 0x3b78d6, scavenger: 0xd6a03b, medic: 0x56d984, crafter: 0xc57bff, artillery: 0xe05844 };
     const seen = new Set();
     for (const sv of list) {
       seen.add(sv.id);
+      const rc = roleColors[sv.role] || 0x3b78d6;
       let a = this.survivorActors.get(sv.id);
       if (!a) {
-        const g = this._makeSoldierMesh(roleColors[sv.role] || 0x3b78d6, 0x4b5c43);
+        const g = this._makeSoldierMesh();
         const y = getTerrainHeight(sv.x, sv.z);
         g.position.set(sv.x, y, sv.z);
         this.scene.add(g);
-        a = { id: sv.id, name: sv.name, role: sv.role, group: g, x: sv.x, z: sv.z, yaw: Math.PI / 2, hp: sv.hp || 100, downed: false, shootCd: Math.random() };
+        a = {
+          id: sv.id, name: sv.name, trait: sv.trait || 'Survivor', role: sv.role, roleColor: rc,
+          group: g, x: sv.x, z: sv.z, homeX: sv.x, homeZ: sv.z,
+          yaw: Math.PI / 2, hp: sv.hp || 100, downed: false,
+          shootCd: Math.random(), patrolPhase: Math.random() * Math.PI * 2,
+          riggedLoaded: false,
+        };
         this.survivorActors.set(sv.id, a);
-      } else if (a.role !== sv.role) {
+        this._upgradeSurvivorVisual(a, rc);
+      } else {
         a.role = sv.role;
-        this.scene.remove(a.group);
-        a.group = this._makeSoldierMesh(roleColors[sv.role] || 0x3b78d6, 0x4b5c43);
-        a.group.position.set(a.x, getTerrainHeight(a.x, a.z), a.z);
-        this.scene.add(a.group);
+        a.trait = sv.trait || a.trait;
+        a.roleColor = rc;
+        if (a.roleRing?.material) a.roleRing.material.color.setHex(rc);
+        if (!a.riggedLoaded) this._upgradeSurvivorVisual(a, rc);
       }
     }
     for (const [id, a] of this.survivorActors) {
@@ -863,17 +1268,47 @@ export class HomefrontWarApp {
     for (const s of list) {
       seen.add(s.id);
       if (!this.strandedMeshes.has(s.id)) {
-        const g = this._makeSoldierMesh(0x4bc6ff, 0x6b604d);
-        const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), new THREE.MeshBasicMaterial({ color: 0x4bc6ff }));
-        beacon.position.y = 2.45;
+        const g = this._makeSoldierMesh();
+        const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), new THREE.MeshBasicMaterial({ color: 0x4bc6ff }));
+        beacon.position.y = 2.25;
         g.add(beacon);
         g.position.set(s.x, getTerrainHeight(s.x, s.z), s.z);
         this.scene.add(g);
-        this.strandedMeshes.set(s.id, { ...s, mesh: g, beacon });
+        const sm = { ...s, mesh: g, group: g, beacon, riggedLoaded: false };
+        this.strandedMeshes.set(s.id, sm);
+        this._upgradeSurvivorVisual(sm, 0x4bc6ff, true);
       }
     }
     for (const [id, sm] of this.strandedMeshes) {
       if (!seen.has(id)) { this.scene.remove(sm.mesh); this.strandedMeshes.delete(id); }
+    }
+  }
+
+  _syncLootBags(list = []) {
+    const seen = new Set();
+    for (const b of list) {
+      seen.add(b.id);
+      if (!this.lootBagMeshes.has(b.id)) {
+        const g = new THREE.Group();
+        const duffel = new THREE.Mesh(
+          new THREE.BoxGeometry(0.76, 0.40, 0.48),
+          new THREE.MeshStandardMaterial({ color: 0xb87424, emissive: 0x5c2f00, roughness: 0.7 })
+        );
+        duffel.position.y = 0.22;
+        duffel.castShadow = true;
+        const beam = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.06, 0.16, 3.6, 8, 1, true),
+          new THREE.MeshBasicMaterial({ color: 0xffc84a, transparent: true, opacity: 0.45, side: THREE.DoubleSide })
+        );
+        beam.position.y = 1.9;
+        g.add(duffel, beam);
+        g.position.set(b.x, getTerrainHeight(b.x, b.z), b.z);
+        this.scene.add(g);
+        this.lootBagMeshes.set(b.id, { ...b, mesh: g, beam });
+      }
+    }
+    for (const [id, bm] of this.lootBagMeshes) {
+      if (!seen.has(id)) { this.scene.remove(bm.mesh); this.lootBagMeshes.delete(id); }
     }
   }
 
@@ -882,12 +1317,13 @@ export class HomefrontWarApp {
       food: 0xd98a2b, water: 0x36a3e0, medkit: 0xe64545, ammo: 0x5c7042,
       materials: 0x9e7a48, shells: 0x435237,
       bp_bike: 0xffd23f, bp_car: 0xffd23f, bp_tank: 0xffd23f, bp_aircraft: 0xffd23f,
+      att_suppressor: 0x58e6ff, att_ext_mag: 0x58e6ff, att_optic: 0x58e6ff,
     };
     const seen = new Set();
     for (const l of list) {
       seen.add(l.id);
       if (!this.lootMeshes.has(l.id)) {
-        const isBp = l.kind.startsWith('bp_');
+        const isBp = l.kind.startsWith('bp_') || l.kind.startsWith('att_');
         const geo = isBp ? new THREE.OctahedronGeometry(0.42, 0) : new THREE.BoxGeometry(0.62, 0.42, 0.52);
         const mat = new THREE.MeshStandardMaterial({
           color: colors[l.kind] || 0xb5884a,
@@ -916,8 +1352,9 @@ export class HomefrontWarApp {
         const g = this._makeSoldierMesh(0xd6453b, 0x3b444d);
         g.traverse(c => { if (c.isMesh) c.userData.playerId = id; });
         this.scene.add(g);
-        rp = { id, group: g, x, y, z, yaw, downed: !!downed };
+        rp = { id, group: g, x, y, z, yaw, downed: !!downed, riggedLoaded: false };
         this.remotePlayers.set(id, rp);
+        this._upgradeSurvivorVisual(rp, 0xd6453b);
       }
       rp.x = x; rp.y = y; rp.z = z; rp.yaw = yaw; rp.downed = !!downed;
       rp.group.position.set(x, getTerrainHeight(x, z), z);
@@ -974,9 +1411,27 @@ export class HomefrontWarApp {
       return;
     }
 
-    // 3. Engineer Hammer + Holographic Blueprint Build!
+    // 3. Engineer Hammer: Repair / Upgrade existing fortification OR Build Hologram Blueprint!
     if (this.toolActive && this.cls === 'engineer') {
       this.rig.triggerHammer();
+      const aimed = this._findAimedFortification(6.5);
+      if (aimed && (aimed.hp < aimed.maxHp || (aimed.tier || 1) < 3)) {
+        const isRepair = aimed.hp < aimed.maxHp;
+        const nextTier = (aimed.tier || 1) + 1;
+        const cost = isRepair ? 10 : FORT_UPGRADE_COSTS[nextTier];
+        const have = this.war?.stockpiles?.frontMaterials ?? 0;
+        if (have < cost) {
+          this.toast(`NEED ${cost} MAT TO ${isRepair ? 'REPAIR' : 'UPGRADE'} (HAVE ${have})`);
+          return;
+        }
+        this.audio.upgrade();
+        this.sendAction({ type: 'upgrade_fort', fortId: aimed.id, owner: this.ownerKey });
+        this._spawnParticles(new THREE.Vector3(aimed.x, getTerrainHeight(aimed.x, aimed.z) + 1.0, aimed.z), 0xffcc55, 14, 4.2);
+        this.toast(isRepair
+          ? `REPAIRED ${aimed.type.toUpperCase()} (-10 MAT)`
+          : `UPGRADED ${aimed.type.toUpperCase()} → ${FORT_TIER_NAMES[nextTier].toUpperCase()} (-${cost} MAT)`);
+        return;
+      }
       this.audio.hammer();
       const ft = FORT_ORDER[this.fortIdx];
       const cost = FORT_COSTS[ft];
@@ -992,14 +1447,10 @@ export class HomefrontWarApp {
       return;
     }
 
-    // 4. Medic Self-Bandage
+    // 4. Medic Self-Bandage (heals + stops bleeding)
     if (this.toolActive && this.cls === 'medic') {
-      if (this.hp < this.maxHp) {
-        this.hp = Math.min(this.maxHp, this.hp + 28);
-        this.bandaging = true;
-        this.audio.bandage();
-        this.toast('BANDAGED SELF (+28 HP)');
-        setTimeout(() => { this.bandaging = false; }, 650);
+      if (this.hp < this.maxHp || this.bleeding) {
+        this.useBandageAction();
       }
       return;
     }
@@ -1010,11 +1461,13 @@ export class HomefrontWarApp {
     const cfg = CLASS_CONFIG[this.cls];
     this.ammo -= 1;
     this.fireCooldown = cfg.fireRate;
-    this.audio.gunshot(cfg.kind);
+    const att = this._getAttachments();
+    this.audio.gunshot(cfg.kind, !!att.suppressor);
     this.rig.triggerShot(cfg.recoilPitch * 2.1);
     this.pitch = Math.min(1.25, this.pitch + cfg.recoilPitch * (this.adsDown ? 0.65 : 1.0));
-    const spread = this.adsDown ? cfg.adsSpread : cfg.spread;
-    this._fireBulletRay(cfg.damage, spread, 0xffd252);
+    const baseAdsSpread = att.optic ? cfg.adsSpread * 0.55 : cfg.adsSpread;
+    const spread = this.adsDown ? baseAdsSpread : cfg.spread;
+    this._fireBulletRay(cfg.damage, spread, att.suppressor ? 0xb8d8ff : 0xffd252);
     if (this.ammo === 0 && this.reserve > 0) this.startReload();
   }
 
@@ -1233,7 +1686,7 @@ export class HomefrontWarApp {
     // 3. Scavenge nearby DayZ loot / Vehicle Blueprint!
     for (const [id, lm] of this.lootMeshes) {
       if (Math.hypot(this.pos.x - lm.x, this.pos.z - lm.z) < 3.4) {
-        this.sendAction({ type: 'scavenge_loot', lootId: id, owner: this.ownerKey });
+        this.sendAction({ type: 'scavenge_loot', lootId: id, owner: this.ownerKey, toPack: true });
         this.audio.cratePickup();
         if (lm.kind === 'food') { this.food = Math.min(100, this.food + 35); this.toast('SCAVENGED CANNED FOOD (+35 FOOD)'); }
         else if (lm.kind === 'water') { this.water = Math.min(100, this.water + 35); this.toast('SCAVENGED WATER CANTEEN (+35 WATER)'); }
@@ -1354,6 +1807,20 @@ export class HomefrontWarApp {
     }
   }
 
+  _findAimedFortification(maxDist = 6.5) {
+    const forts = this.war?.fortifications || [];
+    const fwdX = -Math.sin(this.yaw), fwdZ = -Math.cos(this.yaw);
+    let best = null, bestScore = Infinity;
+    for (const f of forts) {
+      const dx = f.x - this.pos.x, dz = f.z - this.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > maxDist || d < 0.8) continue;
+      const dot = (dx * fwdX + dz * fwdZ) / d;
+      if (dot > 0.78 && d < bestScore) { bestScore = d; best = f; }
+    }
+    return best;
+  }
+
   _getBuildSpot() {
     const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     const x = this.pos.x + fwd.x * 4.5;
@@ -1392,6 +1859,10 @@ export class HomefrontWarApp {
   }
 
   _respawnPlayer(reason) {
+    if (this.pos.x > -92) {
+      this.sendAction({ type: 'drop_loot_bag', owner: this.ownerKey, x: this.pos.x, z: this.pos.z });
+    }
+    this.bleeding = false;
     this.hp = 100;
     this.food = Math.max(50, this.food);
     this.water = Math.max(50, this.water);
@@ -1582,7 +2053,11 @@ export class HomefrontWarApp {
       if (this.deployed && !this.inTruck && !this.activeVehicleId && Math.hypot(this.pos.x - z.x, this.pos.z - z.z) < 2.1) {
         this.hp = Math.max(0, this.hp - 14 * dt);
         this.shake = Math.max(this.shake, 0.16);
-        if (this.hp <= 0) this._respawnPlayer('OVERRUN BY ZOMBIES — RESPAWNED AT HOMEFRONT');
+        if (!this.bleeding && Math.random() < 0.35 * dt) {
+          this.bleeding = true;
+          this.toast('BLEEDING! PRESS [H] OR USE BANDAGE!', 3000);
+        }
+        if (this.hp <= 0) this._respawnPlayer('OVERRUN BY ZOMBIES — FIELD PACK DROPPED');
       }
     }
 
@@ -1594,10 +2069,34 @@ export class HomefrontWarApp {
         this.war.stockpiles.frontMaterials = Math.min(999, this.war.stockpiles.frontMaterials + scavs * 10);
       }
     }
+    // Bleeding HP drain
+    if (this.deployed && this.bleeding) {
+      this.hp = Math.max(0, this.hp - 2.2 * dt);
+      if (this.hp <= 0) this._respawnPlayer('BLED OUT — FIELD PACK DROPPED');
+    }
+
     for (const a of this.survivorActors.values()) {
       a.shootCd = Math.max(0, a.shootCd - dt);
-      if (a.role === 'medic' && this.hp < 95 && Math.hypot(this.pos.x - a.x, this.pos.z - a.z) < 12) {
-        this.hp = Math.min(100, this.hp + dt * 5);
+      let moving = false;
+      if (a.role === 'guard' || a.role === 'scavenger') {
+        a.patrolPhase = (a.patrolPhase || 0) + dt * (a.role === 'guard' ? 0.55 : 0.42);
+        const rad = a.role === 'guard' ? 2.6 : 1.8;
+        const nx = (a.homeX ?? a.x) + Math.cos(a.patrolPhase) * rad;
+        const nz = (a.homeZ ?? a.z) + Math.sin(a.patrolPhase) * rad;
+        const dx = nx - a.x, dz = nz - a.z;
+        if (Math.hypot(dx, dz) > 0.005) {
+          a.x = nx; a.z = nz;
+          a.group.position.set(a.x, getTerrainHeight(a.x, a.z), a.z);
+          if (a.shootCd <= 0.3) a.group.rotation.y = Math.atan2(dx, dz);
+          moving = true;
+        }
+      }
+      if (a.role === 'medic' && Math.hypot(this.pos.x - a.x, this.pos.z - a.z) < 12) {
+        if (this.hp < 98) this.hp = Math.min(100, this.hp + dt * 6);
+        if (this.bleeding) {
+          this.bleeding = false;
+          this.toast(`${a.name.toUpperCase()} TREATED YOUR BLEEDING!`, 2400);
+        }
       }
       if (a.role === 'guard' && a.shootCd <= 0) {
         let nearZ = null, bestD = 52;
@@ -1613,9 +2112,19 @@ export class HomefrontWarApp {
             new THREE.Vector3(nearZ.x, getTerrainHeight(nearZ.x, nearZ.z) + 1.1, nearZ.z),
             0x78c8ff
           );
-          this.sendAction({ type: 'zombie_hit', id: nearZ.id, dmg: 22 });
+          this.sendAction({ type: 'zombie_hit', id: nearZ.id, dmg: 24 });
         }
       }
+      if (a.mixer) {
+        this._setSurvivorAnim(a, moving ? 'walk' : 'idle');
+        a.mixer.update(dt);
+      }
+    }
+    for (const sm of this.strandedMeshes.values()) {
+      if (sm.mixer) sm.mixer.update(dt);
+    }
+    for (const bm of this.lootBagMeshes.values()) {
+      bm.beam.rotation.y += dt * 1.8;
     }
 
     for (const lm of this.lootMeshes.values()) if (lm.isBp) lm.mesh.rotation.y += dt * 1.8;
@@ -1735,6 +2244,19 @@ export class HomefrontWarApp {
     if ($('hud-ammo')) $('hud-ammo').textContent = this.reloading ? 'RELOADING' : `${this.ammo} / ${this.reserve}`;
     if ($('hud-grenades')) $('hud-grenades').textContent = `GRENADES ${this.grenades}`;
     if ($('hud-materials')) $('hud-materials').textContent = `${this.war?.stockpiles?.frontMaterials ?? 0} MATERIALS · ${this.war?.artillery?.shells ?? 0} SHELLS`;
+    $('bleed-vignette')?.classList.toggle('active', !!this.bleeding);
+    $('hud-bleed-tag')?.classList.toggle('active', !!this.bleeding);
+    const packEl = $('hud-pack-tag');
+    if (packEl) {
+      const pk = this.war?.settlement?.fieldPack || {};
+      const parts = [];
+      if (pk.materials) parts.push(`${pk.materials} MAT`);
+      if (pk.blueprints?.length) parts.push(`${pk.blueprints.length} BP`);
+      if (pk.attachments?.length) parts.push(`${pk.attachments.length} MOD`);
+      if (pk.food || pk.water) parts.push('SUPPLIES');
+      packEl.textContent = parts.length ? `PACK: ${parts.join(' · ')}` : '';
+      packEl.classList.toggle('active', parts.length > 0);
+    }
 
     const scoped = this.deployed && this.cls === 'scout' && this.adsDown && !this.reloading && !this.inTruck && !this.activeVehicleId && !this.onArtillery;
     $('scope-overlay')?.classList.toggle('active', scoped);
@@ -1778,7 +2300,31 @@ export class HomefrontWarApp {
           if (nv) txt = `[E] Enter ${VEHICLE_SPECS[nv.type]?.label}`;
         }
         if (!txt && Math.hypot(this.pos.x - this.world.artilleryPos.x, this.pos.z - this.world.artilleryPos.z) < 4.5) txt = '[E] Man Field Artillery';
-        if (!txt && this.world.beaconPos && Math.hypot(this.pos.x - this.world.beaconPos.x, this.pos.z - this.world.beaconPos.z) < 3.6) txt = '[E] Trigger Homefront Siege Wave';
+        if (!txt && this.toolActive && this.cls === 'engineer') {
+          const aimed = this._findAimedFortification(6.5);
+          if (aimed) {
+            if (aimed.hp < aimed.maxHp) txt = `[LMB] Repair ${aimed.type.toUpperCase()} (10 MAT)`;
+            else if ((aimed.tier || 1) < 3) {
+              const nt = (aimed.tier || 1) + 1;
+              txt = `[LMB] Upgrade ${aimed.type.toUpperCase()} → ${FORT_TIER_NAMES[nt]} (${FORT_UPGRADE_COSTS[nt]} MAT)`;
+            }
+          }
+        }
+        if (!txt) {
+          for (const bm of this.lootBagMeshes.values()) {
+            if (Math.hypot(this.pos.x - bm.x, this.pos.z - bm.z) < 3.6) { txt = '[E] Recover Dropped Field Pack Loot Bag'; break; }
+          }
+        }
+        if (!txt && this.world.stashPos && Math.hypot(this.pos.x - this.world.stashPos.x, this.pos.z - this.world.stashPos.z) < 4.2) txt = '[E] Bank Field Pack to Homefront Stash';
+        if (!txt) {
+          for (const f of (this.war?.fortifications || [])) {
+            if (f.type === 'gate' && Math.hypot(this.pos.x - f.x, this.pos.z - f.z) < 4.5) {
+              txt = f.open ? '[E] Close Fortified Gate' : '[E] Open Fortified Gate';
+              break;
+            }
+          }
+        }
+        if (!txt && this.world.beaconPos && Math.hypot(this.pos.x - this.world.beaconPos.x, this.pos.z - this.world.beaconPos.z) < 3.6) txt = '[E] Trigger Blood Moon Siege Wave';
       }
       promptEl.textContent = txt;
       promptEl.classList.toggle('show', !!txt);
@@ -1870,7 +2416,7 @@ export class HomefrontWarApp {
     this.artyCooldown = Math.max(0, this.artyCooldown - dt);
     this.shake = Math.max(0, this.shake - dt * 2.4);
 
-    if (this.deployed) {
+    if (this.deployed && !this.campOpen) {
       this.food = Math.max(0, this.food - dt * 0.08);
       this.water = Math.max(0, this.water - dt * 0.11);
       if (this.food > 40 && this.water > 40 && this.hp < 100) this.hp = Math.min(100, this.hp + dt * 0.6);

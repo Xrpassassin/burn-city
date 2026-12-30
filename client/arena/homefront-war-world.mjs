@@ -1889,6 +1889,103 @@ export class WarWorld {
       const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.92, 10), mat || new THREE.MeshStandardMaterial({ color: 0x36648b, roughness: 0.7 }));
       barrel.position.set(1.95, 0.46, 0);
       grp.add(barrel);
+    } else if (type === 'barricade' || type === 'scrapwall' || type === 'bunkerwall') {
+      const woodM = mat || new THREE.MeshStandardMaterial({ map: this.plankTex, roughness: 0.9 });
+      const metalM = mat || new THREE.MeshStandardMaterial({ color: 0x7c858e, map: this.pbr.rustedSteel.map, metalness: 0.62, roughness: 0.5 });
+      const concM = mat || new THREE.MeshStandardMaterial({ color: 0xb4b8bc, map: this.pbr.concrete.map, roughness: 0.86 });
+      if (type === 'barricade') {
+        for (let i = 0; i < 4; i++) {
+          const plank = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.26, 0.1), woodM);
+          plank.position.set(0, 0.25 + i * 0.36, 0);
+          plank.rotation.z = (i % 2 ? 0.04 : -0.03);
+          if (!isHolo) { plank.castShadow = true; plank.receiveShadow = true; }
+          grp.add(plank);
+        }
+        for (const px of [-1.3, 1.3]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.7, 0.16), woodM);
+          post.position.set(px, 0.85, -0.12);
+          grp.add(post);
+        }
+        const brace = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.12, 0.08), woodM);
+        brace.position.set(0, 0.8, -0.2); brace.rotation.z = 0.42;
+        grp.add(brace);
+      } else if (type === 'scrapwall') {
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.7, 0.16), metalM);
+        plate.position.y = 0.85;
+        if (!isHolo) { plate.castShadow = true; plate.receiveShadow = true; }
+        grp.add(plate);
+        for (let ry = 0.25; ry < 1.7; ry += 0.3) {
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(3.24, 0.05, 0.22), metalM);
+          rib.position.set(0, ry, 0);
+          grp.add(rib);
+        }
+        for (const px of [-1.5, 1.5]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.95, 0.3), metalM);
+          post.position.set(px, 0.97, 0);
+          grp.add(post);
+        }
+      } else {
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.1, 0.5), concM);
+        wall.position.y = 1.05;
+        if (!isHolo) { wall.castShadow = true; wall.receiveShadow = true; }
+        grp.add(wall);
+        const slit = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.18, 0.54), mat || new THREE.MeshStandardMaterial({ color: 0x15181b }));
+        slit.position.set(0, 1.55, 0);
+        grp.add(slit);
+      }
+    } else if (type === 'watchplatform') {
+      const woodM = mat || new THREE.MeshStandardMaterial({ map: this.plankTex, roughness: 0.88 });
+      for (const [lx, lz] of [[-1.1, -1.1], [1.1, -1.1], [-1.1, 1.1], [1.1, 1.1]]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.2, 0.18), woodM);
+        leg.position.set(lx, 1.6, lz);
+        if (!isHolo) leg.castShadow = true;
+        grp.add(leg);
+      }
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.16, 2.8), woodM);
+      deck.position.y = 3.2;
+      grp.add(deck);
+      for (const [rx, rz, ry] of [[0, -1.35, 0], [0, 1.35, 0], [-1.35, 0, Math.PI / 2], [1.35, 0, Math.PI / 2]]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.08, 0.08), woodM);
+        rail.position.set(rx, 4.0, rz); rail.rotation.y = ry;
+        grp.add(rail);
+      }
+      for (let i = 0; i < 7; i++) {
+        const rung = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.06, 0.08), woodM);
+        rung.position.set(0, 0.4 + i * 0.42, 1.35);
+        grp.add(rung);
+      }
+    } else if (type === 'stashbox') {
+      const m = mat || new THREE.MeshStandardMaterial({ color: 0x5d6b3c, roughness: 0.7, metalness: 0.25 });
+      const box = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.8, 0.8), m);
+      box.position.y = 0.4;
+      if (!isHolo) { box.castShadow = true; box.receiveShadow = true; }
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.1, 0.86), mat || new THREE.MeshStandardMaterial({ color: 0x3e4a28, roughness: 0.7 }));
+      lid.position.y = 0.85;
+      const band = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.84, 0.84), mat || new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 0.6, roughness: 0.4 }));
+      band.position.y = 0.42;
+      grp.add(box, lid, band);
+    } else if (type === 'campfire') {
+      const barrelM = mat || new THREE.MeshStandardMaterial({ color: 0x5a3a28, map: this.pbr.rustedSteel.map, metalness: 0.55, roughness: 0.6 });
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.95, 12), barrelM);
+      barrel.position.y = 0.48;
+      if (!isHolo) barrel.castShadow = true;
+      grp.add(barrel);
+      const fireM = mat || new THREE.MeshBasicMaterial({ color: 0xff8a2a });
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.7, 7), fireM);
+      flame.position.y = 1.25;
+      grp.add(flame);
+      for (let i = 0; i < 5; i++) {
+        const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16, 0), mat || new THREE.MeshStandardMaterial({ color: 0x6d6a62, roughness: 0.95 }));
+        const a = i / 5 * Math.PI * 2;
+        stone.position.set(Math.cos(a) * 0.7, 0.1, Math.sin(a) * 0.7);
+        grp.add(stone);
+      }
+    } else if (type === 'floor') {
+      const m = mat || new THREE.MeshStandardMaterial({ map: this.plankTex, roughness: 0.86 });
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.12, 3.0), m);
+      slab.position.y = 0.06;
+      if (!isHolo) slab.receiveShadow = true;
+      grp.add(slab);
     } else if (type === 'workbench') {
       const m = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ map: this.plankTex, roughness: 0.84 }));
       const metalM = mat || new THREE.MeshStandardMaterial({ color: 0x49525c, metalness: 0.7, roughness: 0.42 });
@@ -1916,7 +2013,7 @@ export class WarWorld {
     this.holoRoot = new THREE.Group();
     this.holoRoot.visible = false;
     this.holoModels = {};
-    for (const t of ['sandbag', 'wire', 'trench', 'ammo', 'guardpost', 'artillery', 'turret', 'floodlight', 'gate', 'garden', 'workbench']) {
+    for (const t of ['sandbag', 'wire', 'trench', 'ammo', 'guardpost', 'artillery', 'turret', 'floodlight', 'gate', 'garden', 'workbench', 'barricade', 'scrapwall', 'bunkerwall', 'watchplatform', 'stashbox', 'campfire', 'floor']) {
       const m = this.createFortificationMesh(t, true, 1);
       m.visible = false;
       this.holoRoot.add(m);
@@ -1925,7 +2022,7 @@ export class WarWorld {
     this.scene.add(this.holoRoot);
   }
 
-  setHologram(visible, type, x, z, rotY, canAfford) {
+  setHologram(visible, type, x, z, rotY, canAfford, tint = null) {
     this.holoRoot.visible = visible;
     if (!visible) return;
     const y = getTerrainHeight(x, z);
@@ -1935,7 +2032,12 @@ export class WarWorld {
       m.visible = (k === type);
       if (m.visible) {
         m.traverse(ch => {
-          if (ch.isMesh && ch.material) ch.material.color.setHex(canAfford ? 0x38b6ff : 0xff4d4d);
+          if (ch.isMesh && ch.material) {
+            ch.material.color.setHex(tint != null ? tint : (canAfford ? 0x38b6ff : 0xff4d4d));
+            ch.material.opacity = tint != null ? 0.78 : 0.46;
+            ch.material.depthWrite = false;
+            ch.renderOrder = tint != null ? 10 : 0;
+          }
         });
       }
     }
@@ -1955,6 +2057,8 @@ export class WarWorld {
         this.scene.add(m);
         this.fortMeshes.set(f.id, m);
       }
+      m.position.set(f.x, getTerrainHeight(f.x, f.z), f.z);
+      if (f.type !== 'turret') m.rotation.y = f.rotY || 0;
       if (f.type === 'turret' && m.userData.turretHead && Number.isFinite(f.rotY)) {
         m.userData.turretHead.rotation.y = f.rotY;
       }
@@ -2017,6 +2121,222 @@ export class WarWorld {
     }
   }
 
+  _tycoonLabel(text, color = '#ffd27a') {
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 128;
+    const tex = new THREE.CanvasTexture(c);
+    if ('SRGBColorSpace' in THREE) tex.colorSpace = THREE.SRGBColorSpace;
+    const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    spr.scale.set(4.4, 1.1, 1);
+    spr.userData.canvas = c;
+    spr.userData.tex = tex;
+    this._paintTycoonLabel(spr, text, color);
+    return spr;
+  }
+
+  _paintTycoonLabel(spr, text, color = '#ffd27a') {
+    if (spr.userData.text === text) return;
+    spr.userData.text = text;
+    const c = spr.userData.canvas;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, 512, 128);
+    ctx.fillStyle = 'rgba(12, 14, 16, 0.74)';
+    ctx.fillRect(6, 14, 500, 100);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 5;
+    ctx.strokeRect(6, 14, 500, 100);
+    ctx.fillStyle = color;
+    ctx.font = 'bold 38px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 256, 66, 480);
+    spr.userData.tex.needsUpdate = true;
+  }
+
+  _tycoonStructure(kind, tier) {
+    const g = new THREE.Group();
+    const steel = new THREE.MeshStandardMaterial({ color: 0x6d757c, map: this.pbr.rustedSteel.map, metalness: 0.6, roughness: 0.48 });
+    const wood = new THREE.MeshStandardMaterial({ map: this.plankTex, roughness: 0.88 });
+    const amber = new THREE.MeshStandardMaterial({ color: 0xffb23a, emissive: 0xff9a1f, emissiveIntensity: 1.2, roughness: 0.3 });
+    const add = (mesh, x, y, z) => { mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true; g.add(mesh); return mesh; };
+    if (kind === 'extractor') {
+      add(new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.2, 1.6), steel), 0, 0.6, 0);
+      const drum = add(new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 1.8, 12), steel), 0, 1.55, 0);
+      drum.rotation.z = Math.PI / 2;
+      g.userData.spin = drum;
+      add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.9 + tier * 0.25, 0.5), steel), 0.9, 1.4, 0.4);
+      if (tier >= 2) add(new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.45, 1.6, 8), steel), -0.8, 1.9, -0.3);
+      if (tier >= 3) add(new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.12, 1.8), amber), 0, 2.5, 0);
+    } else if (kind === 'generator') {
+      add(new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.1, 1.2), steel), 0, 0.55, 0);
+      const eng = add(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.5, 10), new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 0.5, roughness: 0.4 })), 0, 1.35, 0);
+      eng.rotation.z = Math.PI / 2;
+      for (let i = 0; i < tier; i++) add(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.18), amber), -0.6 + i * 0.5, 1.2, 0.62);
+      if (tier >= 2) add(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.2, 6), steel), 0.8, 2.1, -0.4);
+    } else if (kind === 'armory') {
+      add(new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.8, 1.8), wood), 0, 0.9, 0);
+      add(new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.14, 2.0), steel), 0, 1.86, 0);
+      add(new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.2, 0.08), steel), 0, 0.6, 0.92);
+      for (let i = 0; i < tier; i++) add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.32, 0.34), new THREE.MeshStandardMaterial({ color: 0x4d603c })), -0.8 + i * 0.7, 2.08, 0.3);
+    } else if (kind === 'medbay') {
+      add(new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.7, 2.0), new THREE.MeshStandardMaterial({ color: 0xd8d4c8, roughness: 0.8 })), 0, 0.85, 0);
+      const red = new THREE.MeshStandardMaterial({ color: 0xd23a32, emissive: 0x8a1410, emissiveIntensity: 0.6 });
+      add(new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.22, 0.06), red), 0, 1.25, 1.02);
+      add(new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.9, 0.06), red), 0, 1.25, 1.02);
+      if (tier >= 2) {
+        add(new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.3, 0.9), wood), 1.9, 0.35, 0.2);
+        for (let i = 0; i < 3; i++) add(new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.4, 6), new THREE.MeshStandardMaterial({ color: 0x4b8a3b })), 1.5 + i * 0.4, 0.7, 0.2);
+      }
+      if (tier >= 3) add(new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.1, 2.2), new THREE.MeshStandardMaterial({ color: 0x3f7f4a })), 0, 1.78, 0);
+    } else if (kind === 'watchtower') {
+      const h = 3.4 + tier * 0.9;
+      for (const [lx, lz] of [[-0.9, -0.9], [0.9, -0.9], [-0.9, 0.9], [0.9, 0.9]]) add(new THREE.Mesh(new THREE.BoxGeometry(0.18, h, 0.18), wood), lx, h / 2, lz);
+      add(new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.16, 2.4), wood), 0, h, 0);
+      add(new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.12, 2.6), steel), 0, h + 1.5, 0);
+      for (const [lx, lz] of [[-1.1, -1.1], [1.1, -1.1], [-1.1, 1.1], [1.1, 1.1]]) add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.5, 0.1), wood), lx, h + 0.75, lz);
+      add(new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), new THREE.MeshStandardMaterial({ color: 0xfff1c0, emissive: 0xffd27a, emissiveIntensity: 2.2 })), 0.7, h + 1.25, 0.7);
+      if (tier >= 2) {
+        const light = new THREE.SpotLight(0xffe2a8, 6, 28, 0.6, 0.5, 1.2);
+        light.position.set(0.7, h + 1.2, 0.7);
+        light.target.position.set(3, 0, 4);
+        g.add(light, light.target);
+      }
+    } else if (kind === 'vehicle') {
+      add(new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.9, 0.18, 20), steel), 0, 0.09, 0);
+      for (const px of [-1.5, 1.5]) add(new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.2, 0.16), steel), px, 1.1, -1.2);
+      add(new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.18, 0.22), amber), 0, 2.2, -1.2);
+      if (tier >= 2) add(new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.8, 0.8), steel), 0, 0.6, 0.2);
+      if (tier >= 3) {
+        const t = add(new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.08, 8, 18), amber), 0, 1.5, -1.2);
+        t.rotation.x = 0;
+      }
+    }
+    return g;
+  }
+
+  syncTycoon(plot, upgrades = {}, collector = 0, materials = 0) {
+    if (!plot) { if (this.tycoonRoot) this.tycoonRoot.visible = false; return; }
+    const pads = {
+      extractor: { name: 'SCRAP EXTRACTOR', dx: -9, dz: -4, costs: [35, 70, 120] },
+      generator: { name: 'POWER GENERATOR', dx: -4, dz: -9, costs: [45, 85, 140] },
+      armory: { name: 'ARMORY & AMMO PRESS', dx: 2, dz: -9, costs: [40, 80, 130] },
+      medbay: { name: 'MED BAY & HYDROPONICS', dx: 9, dz: -5, costs: [40, 80, 130] },
+      watchtower: { name: 'WATCHTOWER & PERIMETER GRID', dx: 10, dz: 3, costs: [50, 95, 150] },
+      vehicle: { name: 'VEHICLE ASSEMBLY PAD', dx: -10, dz: 7, costs: [55, 100, 160] },
+    };
+    const key = plot.id + ':' + (plot.ownerKey || '');
+    if (!this.tycoonRoot || this.tycoonRoot.userData.key !== key) {
+      if (this.tycoonRoot) this.scene.remove(this.tycoonRoot);
+      const root = new THREE.Group();
+      root.userData.key = key;
+      root.position.set(plot.x, getTerrainHeight(plot.x, plot.z), plot.z);
+      root.rotation.y = -(plot.yaw || 0);
+      root.userData.pads = {};
+      const mkPad = (id, dx, dz, color) => {
+        const g = new THREE.Group();
+        const pc = Math.cos(plot.yaw || 0), ps = Math.sin(plot.yaw || 0);
+        g.position.set(dx, getTerrainHeight(plot.x + dx * pc - dz * ps, plot.z + dx * ps + dz * pc) - root.position.y, dz);
+        const plate = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.6, 0.12, 24), new THREE.MeshStandardMaterial({ color: 0x2a2e33, roughness: 0.6, metalness: 0.5 }));
+        plate.position.y = 0.06; plate.receiveShadow = true;
+        const ringMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 });
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(1.5, 0.09, 8, 36), ringMat);
+        ring.rotation.x = Math.PI / 2; ring.position.y = 0.14;
+        const beamMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
+        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.65, 4, 12, 1, true), beamMat);
+        beam.position.y = 2.1;
+        const label = this._tycoonLabel('');
+        label.position.y = 3.3;
+        g.add(plate, ring, beam, label);
+        root.add(g);
+        root.userData.pads[id] = { group: g, ringMat, beamMat, label, structure: null, tier: -1, dx, dz };
+      };
+      for (const [id, d] of Object.entries(pads)) mkPad(id, d.dx, d.dz, 0xffb02e);
+      mkPad('collector', -9, 0.5, 0x3dff7a);
+      this.scene.add(root);
+      this.tycoonRoot = root;
+    }
+    const root = this.tycoonRoot;
+    root.visible = true;
+    root.userData.plot = plot;
+    for (const [id, d] of Object.entries(pads)) {
+      const pad = root.userData.pads[id];
+      const tier = Math.max(0, Math.min(3, upgrades[id] || 0));
+      const cost = tier < 3 ? d.costs[tier] : 0;
+      const afford = tier < 3 && materials >= cost;
+      const txt = tier >= 3 ? (d.name + ' · LV 3 · MAX') : (d.name + ' · LV ' + tier + ' · ' + cost + ' MAT');
+      this._paintTycoonLabel(pad.label, txt, tier >= 3 ? '#9dffb0' : (afford ? '#ffd27a' : '#ff8a7a'));
+      pad.ringMat.color.setHex(tier >= 3 ? 0x6dff9a : (afford ? 0xffb02e : 0xff5a4a));
+      pad.beamMat.color.copy(pad.ringMat.color);
+      pad.label.position.y = tier > 0 ? (id === 'watchtower' ? 7.2 + tier * 0.9 : 4.4) : 3.3;
+      if (pad.tier !== tier) {
+        if (pad.structure) pad.group.remove(pad.structure);
+        pad.structure = null;
+        if (tier > 0) {
+          pad.structure = this._tycoonStructure(id, tier);
+          pad.group.add(pad.structure);
+        }
+        pad.tier = tier;
+        pad.born = performance.now();
+      }
+    }
+    const col = root.userData.pads.collector;
+    const ext = upgrades.extractor || 0;
+    const amt = Math.floor(collector || 0);
+    col.label.position.y = 2.2;
+    this._paintTycoonLabel(col.label, ext > 0 ? ('COLLECT · ' + amt + ' MAT') : 'COLLECT · BUILD EXTRACTOR', '#7dff9f');
+    if (!col.bin) {
+      const bin = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.8, 1.0), new THREE.MeshStandardMaterial({ color: 0x3f6b3a, roughness: 0.7, metalness: 0.3 }));
+      bin.position.set(0, 0.5, -1.9);
+      bin.castShadow = true;
+      const fill = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.6, 0.8), new THREE.MeshStandardMaterial({ color: 0xb08a4a, emissive: 0x5a3a10, emissiveIntensity: 0.4 }));
+      fill.position.set(0, 0.55, -1.9);
+      col.group.add(bin, fill);
+      col.bin = bin; col.fill = fill;
+    }
+    col.fill.scale.y = 0.15 + 0.85 * Math.min(1, amt / 120);
+    col.fill.position.y = 0.3 + 0.3 * col.fill.scale.y;
+  }
+
+  tycoonPadWorldPositions() {
+    const root = this.tycoonRoot;
+    if (!root || !root.visible || !root.userData.plot) return [];
+    const plot = root.userData.plot;
+    const c = Math.cos(plot.yaw || 0), sn = Math.sin(plot.yaw || 0);
+    return Object.entries(root.userData.pads).map(([id, pad]) => ({
+      id,
+      x: plot.x + pad.dx * c - pad.dz * sn,
+      z: plot.z + pad.dx * sn + pad.dz * c,
+    }));
+  }
+
+  setWorkshopHighlight(fort) {
+    if (!this.workshopHighlight) {
+      this.workshopHighlight = new THREE.Mesh(new THREE.TorusGeometry(1.5, 0.08, 8, 28), new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.9 }));
+      this.workshopHighlight.rotation.x = Math.PI / 2;
+      this.scene.add(this.workshopHighlight);
+    }
+    if (!fort) { this.workshopHighlight.visible = false; return; }
+    this.workshopHighlight.visible = true;
+    this.workshopHighlight.position.set(fort.x, getTerrainHeight(fort.x, fort.z) + 0.15, fort.z);
+  }
+
+  animateTycoon(elapsed) {
+    const root = this.tycoonRoot;
+    if (!root || !root.visible) return;
+    for (const pad of Object.values(root.userData.pads)) {
+      const pulse = 0.75 + Math.sin(elapsed * 3.2 + pad.dx) * 0.25;
+      pad.ringMat.opacity = pulse;
+      pad.beamMat.opacity = 0.07 + pulse * 0.08;
+      if (pad.structure) {
+        if (pad.structure.userData.spin) pad.structure.userData.spin.rotation.x = elapsed * 1.5;
+        if (pad.born && performance.now() - pad.born < 700) {
+          const k = (performance.now() - pad.born) / 700;
+          pad.structure.scale.setScalar(0.2 + 0.8 * k);
+        } else pad.structure.scale.setScalar(1);
+      }
+    }
+  }
+
   update(dt, elapsed) {
     this.swayUniform.value = elapsed;
 
@@ -2057,6 +2377,7 @@ export class WarWorld {
       if (this.eventParticles) this.eventParticles.visible = false;
     }
 
+    this.animateTycoon(elapsed);
     // Animate Homefront Plot Vault Core pedestals
     for (const pm of this.plotMeshes.values()) {
       pm.core.rotation.y = elapsed * 1.4;

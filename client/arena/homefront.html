@@ -672,6 +672,54 @@
       left: calc(50% - 80px); max-width: calc(100vw - 176px);
     }
   }
+
+  /* Tycoon + Fallout 4 Workshop (only visible while relevant) */
+  #hf-build-pill { position: fixed; z-index: 40; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom)); min-height: 44px; min-width: 84px; padding: 8px 18px; border-radius: 999px; border: 1px solid rgba(255, 190, 80, 0.55); background: rgba(18, 20, 22, 0.55); color: #ffd27a; font: 700 13px system-ui, sans-serif; letter-spacing: .12em; backdrop-filter: blur(6px); cursor: pointer; }
+  #hf-build-pill[hidden] { display: none !important; }
+  html.hf-touch-on #hf-build-pill { bottom: calc(150px + env(safe-area-inset-bottom)); }
+  #hf-workshop { pointer-events: auto; position: fixed; z-index: 45; left: 50%; transform: translateX(-50%); bottom: calc(12px + env(safe-area-inset-bottom)); width: min(920px, 96vw); padding: 8px 10px 10px; border-radius: 16px; background: rgba(10, 16, 14, 0.62); border: 1px solid rgba(110, 255, 160, 0.35); backdrop-filter: blur(10px); color: #d9ffe6; font-family: system-ui, sans-serif; box-shadow: 0 8px 30px rgba(0,0,0,.35); }
+  #hf-workshop[hidden] { display: none !important; }
+  #hf-ws-head { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; letter-spacing: .1em; padding: 0 4px 6px; }
+  #hf-ws-title { color: #8dffb0; font-weight: 800; }
+  #hf-ws-status { color: #cfe8d6; opacity: .9; }
+  #hf-ws-status.bad { color: #ff8a7a; }
+  #hf-ws-chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; align-items: stretch; -webkit-overflow-scrolling: touch; }
+  .hf-ws-cat { flex: 0 0 auto; align-self: center; writing-mode: vertical-rl; transform: rotate(180deg); font-size: 9px; letter-spacing: .12em; color: #9fd8b2; opacity: .8; }
+  .hf-ws-chip { flex: 0 0 auto; min-height: 44px; min-width: 92px; padding: 6px 10px; border-radius: 10px; border: 1px solid rgba(140, 220, 170, 0.28); background: rgba(255,255,255,0.05); color: #e6f7ec; font: 600 12px system-ui, sans-serif; display: flex; flex-direction: column; align-items: flex-start; cursor: pointer; }
+  .hf-ws-chip small { color: #ffd27a; font-size: 10px; margin-top: 2px; }
+  .hf-ws-chip.sel { border-color: #6dff9a; background: rgba(80, 220, 130, 0.2); box-shadow: 0 0 12px rgba(90, 255, 150, .35); }
+  #hf-ws-actions { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+  .hf-ws-act { min-height: 44px; min-width: 72px; padding: 6px 14px; border-radius: 10px; border: 1px solid rgba(140, 220, 170, 0.4); background: rgba(20, 40, 28, 0.7); color: #d9ffe6; font: 800 12px system-ui, sans-serif; letter-spacing: .1em; cursor: pointer; }
+  #hf-ws-place { background: rgba(50, 170, 90, 0.55); }
+  #hf-ws-exit { border-color: rgba(255, 140, 120, 0.5); color: #ffc2b6; }
+  html.hf-touch-on body.hf-workshop-on #hf-touch-right-actions #hf-t-fire,
+  html.hf-touch-on body.hf-workshop-on #hf-touch-right-actions #hf-t-ads,
+  html.hf-touch-on body.hf-workshop-on #hf-touch-right-actions #hf-t-reload,
+  html.hf-touch-on body.hf-workshop-on #hf-t-use,
+  html.hf-touch-on body.hf-workshop-on #hf-t-breach { display: none !important; }
+  html.hf-touch-on body.hf-workshop-on #hf-workshop { box-sizing: border-box; bottom: calc(8px + env(safe-area-inset-bottom)); width: min(560px, 60vw); }
+  #hf-workshop { box-sizing: border-box; background: rgba(10, 22, 16, 0.86); }
+  .hf-ws-chip { min-width: 108px; min-height: 60px; justify-content: center; gap: 3px; line-height: 1.3; }
+  body.hf-workshop-on #hud-bl { bottom: calc(210px + env(safe-area-inset-bottom)); }
+  body.hf-workshop-on #hud-br { bottom: calc(210px + env(safe-area-inset-bottom)); }
+  body.hf-workshop-on #interact-prompt { display: none !important; }
+  @media (max-width: 1000px) and (orientation: landscape) {
+    body.hf-workshop-on #hud-bl { bottom: auto; }
+  }
+  html.hf-touch-on body.hf-workshop-on #hud-bl { top: calc(6px + env(safe-area-inset-top)) !important; }
+  @media (max-width: 600px) {
+    html.hf-touch-on body.hf-workshop-on #hf-workshop { width: calc(100vw - 12px); bottom: calc(136px + env(safe-area-inset-bottom)); padding: 8px; }
+    html.hf-touch-on #hf-ws-actions { display: grid; grid-template-columns: repeat(3, 1fr); }
+    html.hf-touch-on .hf-ws-act { min-width: 0; padding: 6px 4px; }
+    html.hf-touch-on .hf-ws-cat { display: none; }
+    html.hf-touch-on #hf-ws-head { font-size: 10px; letter-spacing: .02em; align-items: center; }
+    html.hf-touch-on .hf-ws-chip { min-width: 100px; }
+  }
+  html.hf-touch-on body.hf-workshop-on #hud-bl { bottom: auto; }
+  @media (max-width: 600px) {
+    html.hf-touch-on body.hf-workshop-on #hf-touch-left-actions { display: none; }
+  }
+  html.hf-touch-on #hf-build-pill { bottom: auto; top: calc(112px + env(safe-area-inset-top)); }
 </style>
 </head>
 <body>

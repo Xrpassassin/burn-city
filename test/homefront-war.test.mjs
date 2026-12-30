@@ -419,3 +419,105 @@ try {
 }
 
 console.log('HOMEFRONT: ZOMBIE WAR SERVER & PERSISTENCE TESTS PASSED');
+
+// ── Tycoon base-upgrade pads + Fallout 4 Workshop free placement ──
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-tycoon-workshop-'));
+  const w = createHomefrontWar({ dataDir: dir });
+  const owner = 'builder-rifle';
+  const claim = w.applyAction({ type: 'claim_plot', owner }, 'Rifle');
+  assert.equal(claim.ok, true);
+  const plotA = claim.plot;
+  const st0 = w.publicState(owner).settlement;
+  assert.equal(st0.tycoonUpgrades.extractor, 0);
+
+  const mats0 = w.publicState(owner).stockpiles.frontMaterials;
+  const buy1 = w.applyAction({ type: 'tycoon_buy', pad: 'extractor', owner }, 'Rifle');
+  assert.equal(buy1.ok, true);
+  assert.equal(buy1.tier, 1);
+  assert.equal(buy1.cost, 35);
+  assert.equal(w.publicState(owner).stockpiles.frontMaterials, mats0 - 35);
+  // Any order: watchtower can be bought before generator
+  const buyW = w.applyAction({ type: 'tycoon_buy', pad: 'watchtower', owner }, 'Rifle');
+  assert.equal(buyW.ok, true);
+  const buy2 = w.applyAction({ type: 'tycoon_buy', pad: 'extractor', owner }, 'Rifle');
+  assert.equal(buy2.tier, 2);
+  assert.equal(w.applyAction({ type: 'tycoon_buy', pad: 'nope', owner }, 'Rifle').ok, false);
+
+  // Collector accumulation
+  const t0 = Date.now();
+  w.getState().settlements[owner].tycoonCollectorAt = t0;
+  w.tick(t0 + 20000);
+  const pending = w.publicState(owner).settlement.tycoonCollector;
+  assert.ok(pending >= 10, 'extractor tier 2 should accumulate materials, got ' + pending);
+  const beforeCollect = w.publicState(owner).stockpiles.frontMaterials;
+  const col = w.applyAction({ type: 'tycoon_collect', owner }, 'Rifle', t0 + 20000);
+  assert.equal(col.ok, true);
+  assert.ok(col.collected >= 10);
+  assert.equal(w.publicState(owner).stockpiles.frontMaterials, beforeCollect + col.collected);
+
+  // Workshop: rifleman places freely inside own plot
+  const px = plotA.x, pz = plotA.z;
+  const placed = w.applyAction({ type: 'workshop_place', item: 'barricade', x: px + 3, z: pz - 2, rotY: 0.3, owner, cls: 'rifleman' }, 'Rifle');
+  assert.equal(placed.ok, true, JSON.stringify(placed));
+  assert.equal(placed.fort.workshop, true);
+  const wall = w.applyAction({ type: 'workshop_place', item: 'bunkerwall', x: px - 3, z: pz - 6, rotY: 0, owner, cls: 'rifleman' }, 'Rifle');
+  assert.equal(wall.ok, true, JSON.stringify(wall));
+
+  const outside = w.applyAction({ type: 'workshop_place', item: 'sandbag', x: px + plotA.radius + 8, z: pz, rotY: 0, owner, cls: 'rifleman' }, 'Rifle');
+  assert.equal(outside.ok, false);
+  assert.equal(outside.error, 'out_of_bounds');
+  const overlap = w.applyAction({ type: 'workshop_place', item: 'wire', x: px + 3.2, z: pz - 2, rotY: 0, owner }, 'Rifle');
+  assert.equal(overlap.ok, false);
+  assert.equal(overlap.error, 'overlapping');
+
+  const rot = w.applyAction({ type: 'workshop_move', fortId: placed.fort.id, rotY: Math.PI / 3, owner }, 'Rifle');
+  assert.equal(rot.ok, true);
+  assert.ok(Math.abs(rot.fort.rotY - Math.PI / 3) < 0.01);
+  const moved = w.applyAction({ type: 'workshop_move', fortId: placed.fort.id, x: px + 6, z: pz - 5, rotY: 1.1, owner }, 'Rifle');
+  assert.equal(moved.ok, true, JSON.stringify(moved));
+  assert.equal(moved.fort.x, +(px + 6).toFixed(2));
+  const moveOut = w.applyAction({ type: 'workshop_move', fortId: placed.fort.id, x: px + 40, z: pz, owner }, 'Rifle');
+  assert.equal(moveOut.ok, false);
+  assert.equal(moveOut.error, 'out_of_bounds');
+
+  const matsBeforeScrap = w.publicState(owner).stockpiles.frontMaterials;
+  const scrap = w.applyAction({ type: 'workshop_scrap', fortId: wall.fort.id, owner }, 'Rifle');
+  assert.equal(scrap.ok, true);
+  assert.equal(scrap.refund, Math.floor(42 * 0.75));
+  assert.equal(w.publicState(owner).stockpiles.frontMaterials, matsBeforeScrap + scrap.refund);
+
+  // Leave, someone else takes the plot, rejoin on a different plot: tycoon + layout restored
+  w.applyAction({ type: 'tycoon_collect', owner }, 'Rifle');
+  w.getState().settlements[owner].tycoonCollector = 7.5;
+  const savedCollector = w.publicState(owner).settlement.tycoonCollector;
+  const leave = w.applyAction({ type: 'leave_plot', owner }, 'Rifle');
+  assert.equal(leave.ok, true);
+  const other = w.applyAction({ type: 'claim_plot', owner: 'other-builder', plotId: plotA.id }, 'Other');
+  assert.equal(other.plot.id, plotA.id);
+  const back = w.applyAction({ type: 'claim_plot', owner }, 'Rifle');
+  assert.equal(back.ok, true);
+  assert.notEqual(back.plot.id, plotA.id, 'should land on a different open plot');
+  const stBack = w.publicState(owner).settlement;
+  assert.equal(stBack.tycoonUpgrades.extractor, 2);
+  assert.equal(stBack.tycoonUpgrades.watchtower, 1);
+  assert.ok(stBack.tycoonCollector >= savedCollector, 'collector balance persists');
+  const restored = w.publicState(owner).fortifications.find(f => f.ownerKey === owner && f.type === 'barricade');
+  assert.ok(restored, 'workshop barricade restored on new plot');
+  const c = Math.cos(back.plot.yaw || 0), s = Math.sin(back.plot.yaw || 0);
+  const ex = back.plot.x + 6 * c - (-5) * s;
+  const ez = back.plot.z + 6 * s + (-5) * c;
+  assert.ok(Math.hypot(restored.x - ex, restored.z - ez) < 0.05, 'restored at same plot-local position');
+  assert.ok(Math.abs((restored.rotY - (back.plot.yaw || 0)) - 1.1) < 0.01 || Math.abs(restored.rotY - 1.1) < 0.01);
+  assert.equal(w.publicState(owner).fortifications.some(f => f.ownerKey === owner && f.type === 'bunkerwall'), false, 'scrapped wall stays scrapped');
+
+  w.flush();
+  const again = createHomefrontWar({ dataDir: dir });
+  const disk = again.publicState(owner).settlement;
+  assert.equal(disk.tycoonUpgrades.extractor, 2);
+  assert.ok(disk.savedForts.some(f => f.type === 'barricade' && f.workshop));
+  again.stop();
+  w.stop();
+  fs.rmSync(dir, { recursive: true, force: true });
+  console.log('Homefront tycoon pads + workshop free placement tests passed.');
+}

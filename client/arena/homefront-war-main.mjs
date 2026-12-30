@@ -13,6 +13,7 @@ import { WarWorld, getTerrainHeight, WORLD_BOUNDS } from './homefront-war-world.
 import { createOutdoorEnvMap } from './homefront-war-pbr.mjs';
 import { FirstPersonRig, CLASS_CONFIG } from './homefront-war-weapons.mjs';
 import { VehicleManager, VEHICLE_SPECS } from './homefront-war-vehicles.mjs';
+import { TycoonWorkshop } from './homefront-war-tycoon.mjs';
 import { createWarTouchControls } from './homefront-war-touch.mjs';
 
 const FORT_ORDER = ['turret', 'floodlight', 'gate', 'sandbag', 'wire', 'trench', 'garden', 'workbench', 'guardpost', 'ammo', 'artillery'];
@@ -187,6 +188,7 @@ export class HomefrontWarApp {
 
     this._initThree();
     this.touch = createWarTouchControls(this);
+    this.tycoon = new TycoonWorkshop(this);
     this._initEvents();
     this._initUI();
     this._loadZombieModels();
@@ -288,6 +290,7 @@ export class HomefrontWarApp {
         if (e.code === 'Enter' || e.code === 'Space') this.deploy();
         return;
       }
+      if (this.tycoon && this.tycoon.onKey(e)) return;
       if (e.code === 'Digit1') this.switchClass('rifleman');
       else if (e.code === 'Digit2') this.switchClass('engineer');
       else if (e.code === 'Digit3') this.switchClass('scout');
@@ -371,6 +374,7 @@ export class HomefrontWarApp {
     });
 
     window.addEventListener('wheel', e => {
+      if (this.tycoon?.active) { this.tycoon.cycleItem(e.deltaY > 0 ? 1 : -1); return; }
       if (!this.deployed || !this.toolActive || this.cls !== 'engineer') return;
       this.cycleFort(e.deltaY > 0 ? 1 : -1);
     }, { passive: true });
@@ -1363,7 +1367,8 @@ export class HomefrontWarApp {
     this._syncWorldLoot(war.worldLoot || []);
     this._syncLootBags(war.lootBags || []);
     this.world.setBloodMoon(!!war.bloodMoonActive);
-    this.world.syncPlots(war.plots || [], war.settlement?.plotId || 'plot-1');
+    this.world.syncPlots(war.plots || [], war.settlement?.activePlotId || war.settlement?.plotId || 'plot-1');
+    this.tycoon?.syncFromWar();
     this._syncWorldBoss(war.worldBoss || null);
     this._syncBreachCharges(war.breachCharges || []);
     this.world.setEventFog(!!(war.eventFog?.active || war.bloodMoonActive || (war.worldBoss && war.worldBoss.active)), war.eventFog?.mode || (war.worldBoss ? 'boss' : (war.bloodMoonActive ? 'bloodmoon' : 'clear')));
@@ -1401,6 +1406,17 @@ export class HomefrontWarApp {
         this._syncWorldBoss(this.boss);
       }
       if (m.p) this._syncRemotePlayers(m.p);
+    } else if (m.t === 'tycoon_update' && this.war) {
+      if (m.stockpiles) this.war.stockpiles = m.stockpiles;
+      if (m.ownerKey === this.ownerKey && this.war.settlement) {
+        if (m.tycoonUpgrades) this.war.settlement.tycoonUpgrades = m.tycoonUpgrades;
+        if (typeof m.tycoonCollector === 'number') this.war.settlement.tycoonCollector = m.tycoonCollector;
+      }
+      this.tycoon?.syncFromWar();
+    } else if (m.t === 'forts_sync' && this.war) {
+      this.war.fortifications = m.fortifications || [];
+      if (m.stockpiles) this.war.stockpiles = m.stockpiles;
+      this.world.syncFortifications(this.war.fortifications);
     } else if (m.t === 'fort_add' && this.war) {
       this.war.fortifications.push(m.fort);
       if (m.stockpiles) this.war.stockpiles = m.stockpiles;
@@ -1471,6 +1487,12 @@ export class HomefrontWarApp {
       }
       this.toast(`BLOOD MOON WAVE #${m.wave}: ${m.count} INFECTED INBOUND!`, 3600);
     } else if (m.t === 'act_res' && m.res && this.war) {
+      if (m.reqId && this.tycoon?.pending?.has(m.reqId)) {
+        const cb = this.tycoon.pending.get(m.reqId);
+        this.tycoon.pending.delete(m.reqId);
+        if (!m.res.ok && !['collector_empty'].includes(m.res.error)) this.toast('FAILED: ' + String(m.res.error || 'unknown').replace(/_/g, ' ').toUpperCase());
+        if (cb) setTimeout(() => cb(m.res), 0);
+      }
       if (m.res.stockpiles) this.war.stockpiles = m.res.stockpiles;
       if (m.res.settlement) {
         this.war.settlement = m.res.settlement;
@@ -1753,6 +1775,8 @@ export class HomefrontWarApp {
       return;
     }
 
+    if (this.tycoon?.active) { this.tycoon.primary(); return; }
+
     // 3. Engineer Hammer: Repair / Upgrade existing fortification OR Build Hologram Blueprint!
     if (this.toolActive && this.cls === 'engineer') {
       this.rig.triggerHammer();
@@ -2007,6 +2031,7 @@ export class HomefrontWarApp {
   }
 
   interact() {
+    if (this.tycoon?.tryPadInteract()) return;
     if (this.droneActive) { this.toggleReconDrone(false); return; }
     // Check rival Vault Core Siphon
     for (const pl of (this.war?.plots || [])) {
@@ -2840,12 +2865,13 @@ export class HomefrontWarApp {
       return { moving: false, sprinting: false };
     })();
 
-    const showHolo = this.deployed && this.cls === 'engineer' && this.toolActive && !this.inTruck && !this.activeVehicleId && !this.onArtillery && !this.carryingCrate;
+    this.tycoon?.update(dt);
+    const showHolo = !this.tycoon?.active && this.deployed && this.cls === 'engineer' && this.toolActive && !this.inTruck && !this.activeVehicleId && !this.onArtillery && !this.carryingCrate;
     if (showHolo) {
       const ft = FORT_ORDER[this.fortIdx];
       const aim = this._getBuildSpot();
       this.world.setHologram(true, ft, aim.x, aim.z, aim.rotY, (this.war?.stockpiles?.frontMaterials ?? 0) >= FORT_COSTS[ft]);
-    } else {
+    } else if (!this.tycoon?.active) {
       this.world.setHologram(false);
     }
 

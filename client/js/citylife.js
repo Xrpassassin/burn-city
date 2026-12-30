@@ -354,17 +354,56 @@ function build() {
       cs.push({ s, m, side, x, z, rx, rz, p, dd, r }); } }
     cs.sort((a, b) => a.dd - b.dd); return cs[0] || null;
   };
+  const bayDetail = new URLSearchParams(location.search).get('stationbays') !== '0';
+  const bayPaint = [];
+  function garage(parts, markings, gx, width, height, face, fire) {
+    if (!bayDetail) {
+      parts.push(box(width, height, .15, gx, height / 2, face - .02, fire ? 0x3a1410 : 0xdfe4ea));
+      return;
+    }
+    // Recess the backing and keep even the glazing inside the original 95 mm projection.
+    const pitch = height / 6, panel = fire ? 0x942c23 : 0xd9dfe1;
+    parts.push(box(width, height, .09, gx, height / 2, face - .02, fire ? 0x4e1c18 : 0x75838a));
+    for (let i = 0; i < 6; i++) {
+      parts.push(box(width - .14, pitch - .035, .02, gx, (i + .5) * pitch, face - .07, panel));
+    }
+    const pane = width * .2, eye = pitch * 3.5;
+    for (const col of [-1.5, -.5, .5, 1.5]) {
+      const x = gx + col * width * .23;
+      parts.push(box(pane, pitch * .6, .018, x, eye, face - .079, 0x192a33),
+        box(pane - .08, .055, .008, x, eye + pitch * .17, face - .09, 0x55707a));
+    }
+    // Painted returns leave the center clear. Stop short of the existing curb stripe.
+    const paint = fire ? 0xe7b552 : 0xeee9d8;
+    const stripe = (w, d, x, z) => colored(new THREE.PlaneGeometry(w, d)
+      .rotateX(-Math.PI / 2).translate(x, .07, z), paint);
+    for (const side of [-1, 1]) {
+      const edge = gx + side * (width / 2 - .28);
+      markings.push(stripe(.12, APRON - 1.5, edge, face - APRON / 2),
+        stripe(.84, .14, edge - side * .36, face - .68));
+    }
+  }
   const station = (kind, w, d, wall, trim) => {
     const o = lot(w, d, 40, 300); if (!o) return null; const yaw = Math.atan2(o.rx, o.rz); claim(o.x, o.z, o.r);
     const parts = [box(w + 2, .06, APRON, 0, .03, -d / 2 - APRON / 2, 0x77726c), box(w + 2, .07, .25, 0, .04, -d / 2 - APRON + .2, 0xd8d2c8), box(w, 7.5, d, 0, 3.75, 0, wall), box(w + .3, .6, d + .3, 0, 7.8, 0, trim), box(w * .9, .25, 1.4, 0, 4.4, -d / 2 - .7, trim)];
-    if (kind === 'fire') { for (const gx of [-w / 4, w / 4]) parts.push(box(w * .38, 4.2, .15, gx, 2.1, -d / 2 - .02, 0x3a1410), box(w * .38, .1, .16, gx, 4.25, -d / 2 - .03, 0xff8a2a)); parts.push(box(1.6, 12, 1.6, w / 2 - 1.2, 6, d / 2 - 1.2, trim)); }
-    else if (kind === 'ems') { for (const gx of [-w / 4, w / 4]) parts.push(box(w * .36, 3.6, .15, gx, 1.8, -d / 2 - .02, 0xdfe4ea)); parts.push(box(3, .9, .2, 0, 8.6, -d / 2 + .5, 0xe82020), box(.9, 3, .2, 0, 8.6, -d / 2 + .5, 0xe82020), box(w * .9, .25, .1, 0, 4.0, -d / 2 - .08, 0xe82020)); }
-    else { parts.push(box(w * .5, 3, .12, 0, 1.9, -d / 2 - .02, 0x14202c), box(2, .4, .4, 0, 8.4, 0, 0x2a4aa8), box(.6, .4, .42, -.7, 8.4, 0, 0xff2a2a), box(.6, .4, .42, .7, 8.4, 0, 0x2a6aff)); }
+    const markings = [];
+    const bayXs = kind === 'police' ? [-w / 3, 0, w / 3] : [-w / 4, w / 4];
+    if (kind === 'fire') {
+      for (const gx of bayXs) {
+        garage(parts, markings, gx, w * .38, 4.2, -d / 2, true);
+        parts.push(box(w * .38, .1, .16, gx, 4.25, -d / 2 - .03, 0xff8a2a));
+      }
+      parts.push(box(1.6, 12, 1.6, w / 2 - 1.2, 6, d / 2 - 1.2, trim));
+    } else if (kind === 'ems') {
+      for (const gx of bayXs) garage(parts, markings, gx, w * .36, 3.6, -d / 2, false);
+      parts.push(box(3, .9, .2, 0, 8.6, -d / 2 + .5, 0xe82020), box(.9, 3, .2, 0, 8.6, -d / 2 + .5, 0xe82020), box(w * .9, .25, .1, 0, 4.0, -d / 2 - .08, 0xe82020));
+    } else { parts.push(box(w * .5, 3, .12, 0, 1.9, -d / 2 - .02, 0x14202c), box(2, .4, .4, 0, 8.4, 0, 0x2a4aa8), box(.6, .4, .42, -.7, 8.4, 0, 0xff2a2a), box(.6, .4, .42, .7, 8.4, 0, 0x2a6aff)); }
+    if (markings.length) bayPaint.push(xf(merge(markings), o.x, o.z, yaw));
     blds.push({ geo: merge(parts), x: o.x, z: o.z, yaw }); signs.push({ slot: 'sign_' + kind, w: 7, h: 1.75, x: o.x, z: o.z, yaw, lx: 0, ly: 6.1, lz: -d / 2 - .1 });
     for (const lz of [-d / 4, d / 4]) for (const lx of [-w / 4, w / 4]) c.colliders.push({ x: o.x + lx * Math.cos(yaw) + lz * Math.sin(yaw), z: o.z - lx * Math.sin(yaw) + lz * Math.cos(yaw), r: Math.min(w, d) / 3.2, h: 8 });
     // where vehicles leave/arrive: the street point in front
     const cs = Math.cos(yaw), sn = Math.sin(yaw), at = (lx, lz) => ({ x: o.x + lx * cs + lz * sn, z: o.z - lx * sn + lz * cs });
-    const bays = (kind === 'police' ? [-w / 3, 0, w / 3] : [-w / 4, w / 4]).map(lx => ({ ...at(lx, -d / 2 - APRON / 2), yaw: yaw + Math.PI }));
+    const bays = bayXs.map(lx => ({ ...at(lx, -d / 2 - APRON / 2), yaw: yaw + Math.PI }));
     return { x: o.x, z: o.z, yaw, bays, s: o.s, u: o.m / streetLen(o.s), door: { x: o.p.x + o.rx * 4.2, z: o.p.z + o.rz * 4.2 }, w, d };
   };
   L.police = station('police', 18, 13, 0xdfe6ee, 0x22345a);
@@ -437,6 +476,16 @@ function build() {
 
   // merged buildings (one draw call) + signs (one draw call, atlas)
   if (blds.length) grp.add(new THREE.Mesh(merge(blds.map(b => xf(b.geo, b.x, b.z, b.yaw))), mat));
+  if (bayPaint.length) {
+    // Match the pavement slope bias with two extra depth units on the paint alone.
+    const paint = mat.clone();
+    paint.polygonOffset = true;
+    paint.polygonOffsetFactor = -2;
+    paint.polygonOffsetUnits = -4;
+    const stripes = new THREE.Mesh(merge(bayPaint), paint);
+    stripes.name = 'station-bay-paint';
+    grp.add(stripes);
+  }
   if (interiors.length) {
     // Baked bounce light under shop fixtures keeps stock legible after sunset,
     // with one batched draw call and no run-time lights or shadows.

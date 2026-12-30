@@ -71,6 +71,68 @@ test('actual citylife builder completes with both default and civic sign paths',
         window.__cityScene='solana';assert.equal(window.__interactors[0](near),null);window.__cityScene='xrpl';
       }
     }
+    for(const tier of ['low','medium']){
+      const build=async off=>{
+        const city=window.__city=fixture();
+        city.TIER=tier;
+        location.search=off?'?stationbays=0':'';
+        await import('../client/js/citylife.js?station-test='+tier+off);
+        const {police,fire,ems,taken,counts,ready}=window.__cityLife;
+        assert(ready&&police&&fire&&ems);
+        const group=city.S.getObjectByName('citylife');
+        const overlays=group.children.filter(m=>m.name==='station-bay-paint');
+        const meshes=group.children.filter(m=>m.isMesh&&!overlays.includes(m));
+        return {layout:{police,fire,ems,taken,counts,colliders:city.colliders,streets:city.streets},
+          overlays,meshes,vertices:meshes.map(m=>m.geometry.attributes.position.count)};
+      };
+      const old=await build(true),updated=await build(false);
+      const counts={...old.layout.counts,drawCalls:old.layout.counts.drawCalls+1};
+      assert.deepEqual(updated.layout,{...old.layout,counts},'same station doors, dispatch poses, roads, claims and colliders');
+      assert.equal(old.overlays.length,0);
+      assert.equal(updated.overlays.length,1);
+      const [overlay]=updated.overlays,m=overlay.material;
+      assert(m.vertexColors&&m.depthTest&&m.depthWrite&&!m.transparent&&m.polygonOffset);
+      assert.deepEqual([m.polygonOffsetFactor,m.polygonOffsetUnits],[-2,-4]);
+      assert.equal(overlay.geometry.groups.length,0);
+      assert.equal(overlay.geometry.attributes.position.count,4*4*6);
+      assert.equal(updated.vertices.length,old.vertices.length);
+      const delta=updated.vertices.map((n,i)=>n-old.vertices[i]).filter(Boolean);
+      assert.deepEqual(delta,[4*14*36],'only the merged buildings gain 14 boxes per bay');
+      const changed=updated.vertices.findIndex((n,i)=>n!==old.vertices[i]);
+      assert(!updated.meshes[changed].material.polygonOffset);
+      assert(m!==updated.meshes[changed].material);
+      for(const kind of ['fire','ems']){
+        const station=updated.layout[kind], paint=new THREE.Color(kind==='fire'?0xe7b552:0xeee9d8);
+        for(const bay of station.bays){
+          const p=new THREE.Vector3(),up=new THREE.Vector3(0,1,0),tint=new THREE.Color();
+          let painted=0,panes=0;
+          let far=0,near=0;
+          for(const mesh of [updated.meshes[changed],overlay]){
+            const {position,color,normal}=mesh.geometry.attributes;
+            for(let i=0;i<position.count;i++){
+              p.fromBufferAttribute(position,i);
+              p.x-=bay.x;p.z-=bay.z;p.applyAxisAngle(up,-bay.yaw);
+              if(Math.abs(p.x)>3.3||Math.abs(p.z)>4.51)continue;
+              const hex=tint.fromBufferAttribute(color,i).getHex();
+              if(hex===paint.getHex()){
+                assert(Math.abs(p.x)>1.9&&p.y>.05&&p.y<.08&&Math.abs(p.z)<4);
+                assert(mesh===overlay&&Math.abs(p.y-.07)<1e-6&&normal.getY(i)>.999);
+                if(Math.abs(p.z-3.75)<.001)far++;
+                if(Math.abs(p.z+3.75)<.001)near++;
+                painted++;
+              }else if(hex===0x192a33){
+                assert(p.z< -4.4&&p.y>1.8&&p.y<2.8);
+                panes++;
+              }
+            }
+          }
+          assert.deepEqual([far,near],[6,12],'two full 7.5m edge lines');
+          assert.deepEqual([painted,panes],[4*6,4*36]);
+        }
+      }
+      console.log(tier,updated.layout.counts.drawCalls,delta);
+    }
+    assert.deepEqual(warnings,[]);
   }finally{
     console.warn=oldWarn;globalThis.setTimeout=timer;hook.deregister();
     delete globalThis.window;delete globalThis.document;delete globalThis.location;delete globalThis.requestAnimationFrame;

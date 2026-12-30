@@ -21,6 +21,7 @@ on:
       - 'client/js/citizens-life.mjs'
       - 'client/js/crowd-panic-*.test.mjs'
       - 'scripts/city-crowd-panic-browser.mjs'
+      - 'scripts/city-named-startle-browser.mjs'
       - 'client/js/infamous-shared*'
       - 'server/infamous-pursuit*'
       - 'server/infamous-events*'
@@ -488,3 +489,43 @@ jobs:
           test "$SHARED_SEAT_RESULT" = success
           test "$CURB_HEARTBEAT_RESULT" = success
           test "$WANTED_VITALS_RESULT" = success
+
+  named-civilian-startle-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm ci --ignore-scripts
+      - run: node --test client/js/crowd-panic-pose.test.mjs client/js/crowd-panic-rig.test.mjs client/js/citizens-motion.test.mjs client/js/citizens-witness-gesture.test.mjs
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Two passive native viewers, actual local named gesture and distant negative
+        run: |
+          for mode in default 2; do
+            data=$(mktemp -d)
+            DATA_DIR="$data" PORT=8610 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_RESIDENT_OFFICER=1 CITY_CIVIC_SIM=1 BURN_UNIVERSE_PILOT=1 MARKET_HOLOGRAM=0 node --require ./scripts/city-officer-mart-visit-local-only.cjs scripts/city-preview-server.cjs >"/tmp/named-startle-server-$mode.log" 2>&1 &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+            for i in {1..60}; do curl -fsS http://127.0.0.1:8610/health && break; sleep .5; done
+            test "$(curl -s -o /tmp/named-startle-market-disabled.json -w "%{http_code}" http://127.0.0.1:8610/api/market-hologram?city=xrpl)" = 404
+            set +e
+            NAMED_STARTLE_AION="$mode" NAMED_STARTLE_SHOTS="/tmp/named-startle-native/$mode" node scripts/city-named-startle-browser.mjs http://127.0.0.1:8610 & testpid=$!
+            wait -n -p ended "$pid" "$testpid"; result=$?
+            if [[ "$ended" == "$pid" ]]; then kill "$testpid" 2>/dev/null || true; [[ "$result" == 0 ]] && result=1; fi
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            rm -rf "$data"
+            set -e
+            if [[ "$result" != 0 ]]; then exit "$result"; fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: named-civilian-startle-native
+          path: |
+            /tmp/named-startle-native/
+            /tmp/named-startle-server-*.log
+          if-no-files-found: ignore
+          retention-days: 7

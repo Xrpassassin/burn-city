@@ -53,7 +53,7 @@ try{
  await press(page.getByRole('button',{name:'Gear',exact:true}));await press(page.getByRole('button',{name:'Pulse sidearm',exact:true}));await page.getByRole('button',{name:'Fire',exact:true}).waitFor({state:'visible',timeout:20000});
  // Read actual live model transforms and prior authored bone quaternions (the
  // existing life-layer saved map), never write a citizen transform or threat.
- await page.evaluate(async qaCloseup=>{const {fleeTarget}=await import('/js/infamous-crowd-core.mjs');const THREE=await import('three'); const matrix=new THREE.Matrix4(),pos=new THREE.Vector3(),rot=new THREE.Quaternion(),scale=new THREE.Vector3(),euler=new THREE.Euler(0,0,0,'YXZ');
+ await page.evaluate(async qaCloseup=>{const {fleeTarget,namedCivilianEligible}=await import('/js/infamous-crowd-core.mjs');const THREE=await import('three'); const matrix=new THREE.Matrix4(),pos=new THREE.Vector3(),rot=new THREE.Quaternion(),scale=new THREE.Vector3(),euler=new THREE.Euler(0,0,0,'YXZ');
   const frames=window.__crowdPoseFrames=[];let last=performance.now();let active=true;window.__endCrowdSampling=()=>active=false;
   // QA-only matched close-up of the actual animated rig and same authored
   // gait without cosmetic additions. Never modify route, camera controls or
@@ -77,7 +77,7 @@ try{
     else{const mesh=cc.far[a.model]?.mesh;if(mesh?.visible){for(let i=0;i<mesh.count;i++){mesh.getMatrixAt(i,matrix);matrix.decompose(pos,rot,scale);if(Math.hypot(pos.x-a.x,pos.z-a.z)<.035){far=euler.setFromQuaternion(rot,'YXZ').x;break;}}}}
     samples.push({slot:a.crowdSlot,model:a.model,x:a.x,z:a.z,y:a.y,v:a.v,walk:a.walkWeight,kind:f.kind,panic:f.panic,near:root!==null,root,far,arm,handsBusy:s?.handsBusy||false,protectedArm:s?.protectedArm||null,weights});
    }}
-   frames.push({at,delta:at-last,time:n,shots:shots.length,samples,stats:{near:cc.stats.near,far:cc.stats.far,draws:c.R.info.render.calls,tris:c.R.info.render.triangles,objects:c.S.children.length},excluded:cc.agents.filter(a=>(a.named||a.beach||a.authorityBound)&&a.crowdPanicPose).length});last=at;
+   frames.push({at,delta:at-last,time:n,shots:shots.length,samples,stats:{near:cc.stats.near,far:cc.stats.far,draws:c.R.info.render.calls,tris:c.R.info.render.triangles,objects:c.S.children.length},excluded:cc.agents.filter(a=>((a.named&&!namedCivilianEligible(a))||a.beach||a.authorityBound)&&a.crowdPanicPose).length});last=at;
    if(qaCloseup&&shots.length&&!window.__crowdCloseup){const a=cc.agents.find(a=>a.slot?.root.visible&&!a.named&&!a.beach&&!a.authorityBound&&a.crowdPanicPose?.flinch>.43&&!a.slot.handsBusy);if(a)try{closeup(c,a);}catch(e){window.__crowdCloseupError=String(e);}}
   }requestAnimationFrame(frame);
  },process.env.CROWD_MATCHED_CLOSEUP==='1');
@@ -90,7 +90,7 @@ try{
  const samples=await page.evaluate(()=>{window.__endCrowdSampling();return window.__crowdPoseFrames;});report.frames=samples;
  const close=await page.evaluate(()=>window.__crowdCloseup||null);if(close){const {before,after,...meta}=close;report.closeup=meta;assert.deepEqual(meta.beforeRender,meta.afterRender,'same actor/scene camera adds no draws or triangles');await writeFile(join(out,'authored-same-frame.png'),Buffer.from(before.split(',')[1],'base64'));await writeFile(join(out,'panic-same-frame.png'),Buffer.from(after.split(',')[1],'base64'));}
  assert.ok(wire.some(m=>m.t==='wanted-shot'&&m.id===self),'actual server shared shot, not synthesized');
- const rows=samples.flatMap(f=>f.samples),near=rows.filter(a=>a.near),far=rows.filter(a=>a.far!==null);assert.ok(rows.length>=4&&near.length>0,'actual city NPC reactions in view');assert.ok(samples.every(f=>f.excluded===0),'shared/named/beach actors never affected by ambient presentation');
+ const rows=samples.flatMap(f=>f.samples),near=rows.filter(a=>a.near),far=rows.filter(a=>a.far!==null);assert.ok(rows.length>=4&&near.length>0,'actual city NPC reactions in view');assert.ok(samples.every(f=>f.excluded===0),'shared, ineligible named and beach actors never affected by ambient presentation');
  const strongest=rows.reduce((a,b)=>a.weights.flinch>b.weights.flinch?a:b);
  if(rollback){assert.ok(rows.every(a=>a.weights.root===0&&a.weights.flinch===0&&a.weights.hurry===0));}
  else{

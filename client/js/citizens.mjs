@@ -7,7 +7,7 @@ import {sharedHelpPresentation} from './shared-help-presentation.mjs';
 //    (a small pool, see BUDGET in citizens-core.mjs).
 //  * NAMED citizens: driven by client/data/citizens/<id>.json life scripts (daily schedule between named places).
 // Disable with ?citizens=0 (capsules come back). Credits: city-credits.html.
-import { fleeTarget, stepCrowdPanicPose, clearCrowdPanicPose } from './infamous-crowd-core.mjs';
+import { fleeTarget, stepCrowdPanicPose, clearCrowdPanicPose, namedCivilianCue, namedCivilianEligible } from './infamous-crowd-core.mjs';
 const THREATS_ON = new URLSearchParams(location.search).get('infamous') !== 'classic';
 // NPC takedowns (npc-takedown.mjs owns a.ko / a.koHit): a knocked-out person lies where they fell (pitch about the
 // feet, same VAT program / near rig, no new programs), then is loaded and SENT TO HOSPITAL. ?npctakedown=0 = off.
@@ -518,7 +518,8 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
       }
       if ((a.mind||a.beach) && !a.scuffling) step += separateCitizen(a, grid, dt, canStep, a.spaceStep || (a.spaceStep={x:0,z:0}));
       // Existing checked movement owns speed/position; the pose only reads it.
-      if (CROWD_POSE_ON && THREATS_ON && !a.hidden && !a.named && !a.beach) stepCrowdPanicPose(a, !a.scuffling && a !== activeNpcChatAgent() ? fleeing : null, dt);
+      if (CROWD_POSE_ON && THREATS_ON && !a.hidden && !a.beach && (!a.named || namedCivilianEligible(a)))
+        stepCrowdPanicPose(a, !a.scuffling && a !== activeNpcChatAgent() ? (a.named ? namedCivilianCue(a, t0, now) : fleeing) : null, dt);
       else clearCrowdPanicPose(a);
       a.y = a.beach ? beachWorld.height : a.place?.startsWith('airport:') ? (c.groundAt?.(a.x, a.z, 0) || 0) : 0;
       // feet step while pivoting on the spot, so turns are not a slide

@@ -1,0 +1,21 @@
+name: Homefront War HTTP contracts
+on:
+  pull_request:
+    paths:
+      - 'server/homefront-war.js'
+      - 'test/homefront-war-http.test.mjs'
+      - 'test/homefront-war.test.mjs'
+      - '.github/workflows/homefront-war-http.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  war-http:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - run: node --test test/homefront-war-http.test.mjs test/homefront-war.test.mjs

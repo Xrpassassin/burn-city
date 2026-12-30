@@ -866,13 +866,18 @@ function createHomefrontWar({ dataDir } = {}) {
 
   async function handleHttp(req, res, url, { json, gate, ip, body }) {
     if (url.pathname === '/api/homefront/war/state' && req.method === 'GET') {
-      return json(res, 200, publicState(url.searchParams.get('owner') || 'default'));
+      json(res, 200, publicState(url.searchParams.get('owner') || 'default'));
+      return true;
     }
     if (url.pathname === '/api/homefront/war/action' && req.method === 'POST') {
-      if (gate && gate('hf-war:' + ip, 120, 60000)) return json(res, 429, { error: 'slow_down' });
+      if (gate && gate('hf-war:' + ip, 120, 60000)) {
+        json(res, 429, { error: 'slow_down' });
+        return true;
+      }
       const b = await body();
       const out = applyAction(b, b?.actor || 'soldier');
-      return json(res, out.ok ? 200 : 400, out);
+      json(res, out.ok ? 200 : 400, out);
+      return true;
     }
     return false;
   }

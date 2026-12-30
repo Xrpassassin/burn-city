@@ -182,3 +182,47 @@ console.log('citizens-core ok:', ids.length, 'models,', idx.citizens.length, 'li
  assert.equal(ambientCitizenTransform(5,120,320),'translate(5px,120px) translate(clamp(-1px,-50%,calc(311px - 100%)),-100%)');
  assert.equal(ambientCitizenTransform(315,120,320),'translate(315px,120px) translate(clamp(-311px,-50%,calc(1px - 100%)),-100%)');
 }
+
+{ // Collision geometry comes from the actual native shared meeting at 390x844.
+ const {layoutAmbientCitizenTags}=await import('./citizens-core.mjs');
+ const item=(key,x,y,w,h,distance)=>({key,x,y,w,h,distance});
+ const center=[item('Morgan',195.244,332.619,74.015625,21.84375,13.787),
+  item('Rowan',195.130,339.776,78.984375,21.84375,12.232),item('Dex',96.983,316.172,113.421875,13,19.840)];
+ const wide=[item('Morgan',195,364.106,74.015625,21.84375,20.097),
+  item('Rowan',195,369.829,78.984375,21.84375,18.529),item('Dex',158.287,348.918,113.421875,13,26.041)];
+ const box=(v,p=v,W=390)=>({l:Math.max(4,Math.min(W-4-v.w,p.x-v.w/2)),t:p.y-v.h,w:v.w,h:v.h});
+ const overlap=(a,b)=>Math.min(a.l+a.w,b.l+b.w)-Math.max(a.l,b.l)>0&&Math.min(a.t+a.h,b.t+b.h)-Math.max(a.t,b.t)>0;
+ for(const input of [center,wide]){
+  assert.ok(overlap(box(input[0]),box(input[1])),'measured natural labels overlap');
+  const out=layoutAmbientCitizenTags(input,390,844),rs=input.map(v=>box(v,out.get(v.key)));
+  assert.equal(out.size,3);
+  assert.deepEqual(out.get('Rowan'),{x:input[1].x,y:input[1].y,dx:0,dy:0},'nearest label retains exact head anchor');
+  for(let i=0;i<rs.length;i++)for(let j=i+1;j<rs.length;j++)assert.ok(!overlap(rs[i],rs[j]),'all three measured labels readable');
+  for(const p of out.values()){assert.ok(Math.abs(p.dx)<=40&&p.dy>=-64&&p.dy<=0,'bounded displacement');}
+  assert.deepEqual([...layoutAmbientCitizenTags(input,390,844)],[...out],'stable layout at identical projection');
+ }
+ const separated=[item('left',5,100,70,20,5),item('middle',160,120,60,20,4),item('right',318,140,74,22,3)];
+ for(const v of separated)assert.deepEqual(layoutAmbientCitizenTags(separated,320,568).get(v.key),{x:v.x,y:v.y,dx:0,dy:0},'no collision keeps original intrinsic edge/center anchoring');
+ const speaker={...item('speaker',160,170,64,20,10),fixed:true,bubble:{w:128,h:38}},quiet=item('quiet',160,150,80,20,2);
+ const speechResult=layoutAmbientCitizenTags([quiet,speaker],320,568);
+ assert.deepEqual(speechResult.get('speaker'),{x:160,y:170,dx:0,dy:0},'speech and tag keep original anchor even when quiet actor is nearer');
+ const qb=box(quiet,speechResult.get('quiet'),320),sb=box(speaker,speaker,320),bb=box({w:128,h:38},{x:160,y:154},320);
+ assert.ok(!overlap(qb,sb)&&!overlap(qb,bb),'quiet label cannot cover visible speech in available space');
+ const saturated=Array.from({length:20},(_,i)=>item(i,30,18,100,15,i));
+ const exhausted=layoutAmbientCitizenTags(saturated,108,100);
+ assert.equal(exhausted.size,saturated.length,'unplaceable dense labels remain visible; no suppression');
+ for(const p of exhausted.values())assert.ok(Number.isFinite(p.x)&&Number.isFinite(p.y)&&Math.abs(p.dx)<=40&&p.dy>=-64&&p.dy<=0);
+}
+
+{ // Unmeasured elements retain their CSS anchor until a positive resize observation.
+ const {layoutAmbientCitizenTags}=await import('./citizens-core.mjs');
+ const valid={key:'valid',x:80,y:50,w:68,h:20,distance:5};
+ assert.deepEqual([...layoutAmbientCitizenTags([{...valid,key:'zero',w:0},{...valid,key:'bad',h:NaN},valid],320,568)], [['valid',{x:80,y:50,dx:0,dy:0}]]);
+ const a={...valid,key:'stable-A'},b={...valid,key:'stable-B'};
+ // Runtime traverses the immutable canonical actor array. Exact distance ties
+ // preserve that order; repeated frames do not oscillate at a tie.
+ assert.deepEqual(layoutAmbientCitizenTags([a,b],320,568).get('stable-A'),{x:80,y:50,dx:0,dy:0});
+ assert.deepEqual([...layoutAmbientCitizenTags([a,b],320,568)],[...layoutAmbientCitizenTags([a,b],320,568)]);
+ const c={...valid,key:'near',distance:4.999},d={...valid,key:'far',distance:5.001};
+ assert.deepEqual([...layoutAmbientCitizenTags([c,d],320,568)],[...layoutAmbientCitizenTags([d,c],320,568)],'non-tied priority independent of input order');
+}

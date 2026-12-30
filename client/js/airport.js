@@ -10,7 +10,7 @@
 // Low graphics tier: smaller textures, half the lights, no pools/stand outlines/approach lights. All procedural (no outside assets).
 import { attachJobNpc, routeJobNpc, jobEvent, cityNpcNavigation } from './npc-life-adapters.mjs';
 import * as THREE from 'three';
-import { FORECOURT, terminalTrip, yieldsAtCrossing } from './airport-forecourt.mjs';
+import { FORECOURT, terminalTrip, yieldsAtCrossing, AIRPORT_PARKING_LOT, airportLotPaintEnabled, airportLotPaint } from './airport-forecourt.mjs';
 import { bannerFlightPose } from './airport-banner-route.mjs';
 import { airportTowerEnabled, airportTowerParts, airportTowerMask, airportTowerMaterial } from './airport-tower-art.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -137,7 +137,8 @@ function build() {
     add(merge(surface),mat).name = 'airport-forecourt-crossings';
     add(merge(fixtures),mat).name = 'airport-forecourt-bollards';
   }
-  const lotM = new THREE.Mesh(new THREE.PlaneGeometry(120, 60).rotateX(-Math.PI / 2).translate(-170, .03, -480), new THREE.MeshStandardMaterial({ color: 0x3a3b40, roughness: .95 })); grp.add(flat(lotM, 2));
+  const lot = AIRPORT_PARKING_LOT;
+  const lotM = new THREE.Mesh(new THREE.PlaneGeometry(lot.w, lot.d).rotateX(-Math.PI / 2).translate(lot.x, .03, lot.z), new THREE.MeshStandardMaterial({ color: 0x3a3b40, roughness: .95 })); lotM.name = 'airport-car-park'; grp.add(flat(lotM, 2));
 
   // ---- painted markings: ONE merged mesh. quad(): four world-plane corners, either winding (double-sided).
   const pv = [], pcl = [], Y_ = .02;
@@ -162,8 +163,11 @@ function build() {
     for (const gt of [-90, -54, -18, 18, 54, 90]) { const x0 = gt - 19, x1 = gt + 19, z0 = -635, z1 = -594; rect(x0, z0, x1, z0 + .3, WHITE); rect(x0, z1 - .3, x1, z1, WHITE); rect(x0, z0, x0 + .3, z1, WHITE); rect(x1 - .3, z0, x1, z1, WHITE); rect(gt - 2.5, -597, gt + 2.5, -596.4, YEL); }   // stand outlines + stop bars
     rect(-145, APRON.z0 + 3, 145, APRON.z0 + 3.4, YEL);   // apron edge line
   }
+  // Append only to the already-rendered pavement batch (no extra draw).
+  const lotPaintStart=pv.length/3;
+  if(airportLotPaintEnabled(Q))for(const p of airportLotPaint().quads)quad(p.points,p.color);
   const paintMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, depthWrite: false });
-  { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pv, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(pcl, 3)); const m = new THREE.Mesh(g, paintMat); m.frustumCulled = false; grp.add(flat(m, 40)); }
+  { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pv, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(pcl, 3)); const m = new THREE.Mesh(g, paintMat); m.name = 'airport-pavement-markings'; m.userData.lotPaintStart=lotPaintStart; m.frustumCulled = false; grp.add(flat(m, 40)); }
   // runway numbers (readable on final: text-up points down the runway)
   for (const [txt, end] of [['09', -1], ['27', 1]]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(18, 11.5).rotateX(-Math.PI / 2).rotateY(end < 0 ? -Math.PI / 2 : Math.PI / 2).translate((end < 0 ? RW.x0 : RW.x1) - end * 55, Y_, RW.z), new THREE.MeshBasicMaterial({ map: numTex(txt), transparent: true, depthWrite: false })); m.userData.paint = 1; grp.add(flat(m, 41)); numMats.push(m.material); }
 

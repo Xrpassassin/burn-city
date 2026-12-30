@@ -339,7 +339,8 @@ export function openNpcChat(npc) {
   if (!conversationAvailable() || !npc?.id || npc.agent?.sharedResidentState==='startled' || !sharedResidentChatAvailable(npc.id,npc.agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled)) return false;
   build();
   stopNpcVoice();
-  if(state.open&&sharedPaused&&current){
+  // A second canvas pick can reopen the same conversation while composing.
+  if(state.open&&current&&(sharedPaused||current.id===npc.id)){
     const draft=sheet.querySelector('input').value;
     if(draft)interruptedDrafts.set(current.id,draft);
   }

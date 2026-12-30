@@ -189,10 +189,73 @@ export function makeEstatesOverlookTerrace(THREE,item,lighting=globalThis.__city
   const mesh=new THREE.Mesh(g,mat);
   mesh.name=item.id+'-terrace';place(mesh,item.position);return mesh;
 }
+// Original public visitor pavilion. The unchanged authored central
+// counter is the collision footprint; no doorway or new route implied.
+// Existing roof/sign envelope remains exact, with a single merged mesh.
+export function estatesKioskPavilionEnabled(query=new URLSearchParams(globalThis.location?.search||'')){return query.get('estatekiosk')!=='0';}
+const KIOSK_LETTERS={
+ E:['11111','10000','10000','11110','10000','10000','11111'],
+ S:['01111','10000','10000','01110','00001','00001','11110'],
+ T:['11111','00100','00100','00100','00100','00100','00100'],
+ A:['01110','10001','10001','11111','10001','10001','10001']
+};
+export function makeEstatesWelcomePavilion(THREE,item){
+ const d=item.dimensions;
+ if(item.id!=='welcome-kiosk'||item.style!=='kiosk'||d.width!==4.2||d.depth!==2.8||d.height!==2.8)throw new Error('unexpected public pavilion dimensions');
+ const pos=[],normal=[],colors=[],idx=[];
+ const append=(g,hex,fluted=false)=>{
+  const a=g.attributes.position,n=g.attributes.normal,base=pos.length/3,c=new THREE.Color(hex);
+  for(let i=0;i<a.count;i++){
+   const x=a.getX(i),y=a.getY(i),z=a.getZ(i),ny=n.getY(i),shade=ny>.5?1:ny<-.5?.69:.91;
+   const flute=fluted?.92+.08*Math.abs(Math.cos(Math.atan2(n.getZ(i),n.getX(i))*4)):1;
+   pos.push(x,y,z);normal.push(n.getX(i),ny,n.getZ(i));colors.push(c.r*shade*flute,c.g*shade*flute,c.b*shade*flute);
+  }
+  for(const k of g.index.array)idx.push(base+k);g.dispose();
+ };
+ const slab=(x,y,z,w,h,l,hex)=>append(new THREE.BoxGeometry(w,h,l).translate(x,y,z),hex);
+ const warm=0xe8cfa6,stone=0xc29d70,edge=0xf5dfba,bronze=0x80613f,teal=0x213833;
+ // Counter remains solid in the exact current 4.2 x 2.8 collision rectangle.
+ slab(0,.065,0,4.2,.13,2.8,stone);
+ slab(0,.255,0,4.06,.25,2.66,warm);
+ for(const side of [-1,1])for(const x of [-1.28,0,1.28])slab(x,.26,side*1.326,1.13,.17,.018,0x977549);
+ slab(0,.405,0,4.12,.05,2.72,bronze);
+ slab(0,.55,0,4.2,.24,2.8,edge);
+ // Four fitted classical tapered columns under original roof.
+ const profile=[[.155,.665],[.155,.72],[.128,.755],[.108,.82],[.095,2.55],[.12,2.61],[.145,2.67],[.145,2.72]];
+ for(const x of [-1.9,1.9])for(const z of [-1.2,1.2]){
+  slab(x,.715,z,.31,.10,.31,stone);
+  append(new THREE.LatheGeometry(profile.map(([r,y])=>new THREE.Vector2(r,y)),8).translate(x,0,z),warm,true);
+  slab(x,2.715,z,.32,.07,.32,edge);
+ }
+ // Same overall roof 4.85 x 3.45 x .28 at y=2.8, same sign
+ // 3.024 x .55 x .16 at y=3.12 z=-1.2, no expanded structure.
+ slab(0,2.69,0,4.60,.06,3.20,stone);
+ slab(0,2.78,0,4.85,.12,3.45,edge);
+ slab(0,2.875,0,4.72,.07,3.30,bronze);
+ slab(0,2.925,0,4.60,.03,3.20,teal);
+ slab(0,3.12,-1.2,3.024,.55,.156,bronze);
+ for(const side of [-1,1]){
+  slab(0,3.12,-1.2+side*.074,2.94,.47,.008,teal);
+  // Original small, readable lettering from geometric glyphs; two flat
+  // faces, no font/texture asset or extra mesh draw.
+  const text='ESTATES',cell=.052,total=(text.length*6-1)*cell;
+  for(let c=0;c<text.length;c++)for(let j=0;j<7;j++)for(let k=0;k<5;k++)if(KIOSK_LETTERS[text[c]][j][k]==='1'){
+   const x=side*(-total/2+(c*6+k+.5)*cell),y=3.12+(3-j)*cell,z=-1.2+side*.0795;
+   const g=new THREE.PlaneGeometry(cell*.94,cell*.94);if(side<0)g.rotateY(Math.PI);g.translate(x,y,z);append(g,0xfff0d5);
+  }
+ }
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(normal,3));g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));g.setIndex(idx);g.computeBoundingBox();g.computeBoundingSphere();
+ const mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.86,metalness:.04,envMapIntensity:1});
+ const mesh=new THREE.Mesh(g,mat);mesh.name='welcome-kiosk-pavilion';
+ // Already merged: do not allow startup material-key batching to absorb it
+ // into the identically keyed overlook mesh and inherit its local grade.
+ mesh.userData.noBatch=1;place(mesh,item.position);return mesh;
+}
 function addLandmark(THREE,parent,item) {
   const {x,y,z}=item.position,d=item.dimensions,style=item.style;
   const made=[];
   if(style==='kiosk'||style==='market') {
+    if(item.id==='welcome-kiosk'&&d.width===4.2&&d.depth===2.8&&d.height===2.8&&typeof THREE.BufferGeometry==='function'&&typeof THREE.LatheGeometry==='function'&&typeof THREE.PlaneGeometry==='function'&&estatesKioskPavilionEnabled()){const pavilion=makeEstatesWelcomePavilion(THREE,item);parent.add(pavilion);return [pavilion];}
     made.push(box(THREE,parent,item.id+'-counter',{x,y:y+.55,z},d.width,.25,d.depth,0x755238));
     const postColor=style==='kiosk'?0x354750:0x4d4030;
     for(const sx of [-1,1]) for(const sz of [-1,1]) made.push(box(THREE,parent,item.id+'-post-'+sx+'-'+sz,{x:x+sx*(d.width/2-.2),y:y+d.height/2,z:z+sz*(d.depth/2-.2)},.22,d.height,.22,postColor));

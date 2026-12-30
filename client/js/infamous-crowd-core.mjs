@@ -36,6 +36,27 @@ export function fleeTarget(x, z, threats, now, out = {}) {
   return out;
 }
 
+// Existing local named civilians may visibly flinch at an actual nearby
+// finite incident presentation. Their movement, schedule, local memory and
+// targets remain completely untouched. Shared/faction/beach actors retain
+// their existing owners; chat and ordinary wanted proximity are excluded.
+export function namedCivilianEligible(a) {
+  return (a?.named?.id === 'maya' || a?.named?.id === 'skye') &&
+    !a.named.faction && !a.authorityBound && !a.sharedResidentMissing &&
+    !a.beach && !a.hidden && !a.ko && !a.scuffling;
+}
+export function namedCivilianCue(a, threats, now, interrupted = false) {
+  if (interrupted || !namedCivilianEligible(a) || !Number.isFinite(now)) return null;
+  let kind = null, panic = 0;
+  for (const t of threats || []) {
+    if ((t.kind !== 'shot' && t.kind !== 'blast') || ![t.x,t.z,t.r,t.until].every(Number.isFinite) ||
+        t.r <= 0 || t.r > CROWD[t.kind] || t.until <= now) continue;
+    const k = 1 - Math.hypot(a.x-t.x,a.z-t.z)/t.r;
+    if (k > panic) { kind = t.kind; panic = k; }
+  }
+  return kind ? { kind, panic, gestureOnly:true } : null;
+}
+
 // Cosmetic panic posture, never a movement target. The same small root angle
 // is applied to near and distant people; only nearby rigs add arm/head beats.
 // A burst reacts once per continuous episode (ordinary wanted proximity and
@@ -60,7 +81,7 @@ export function stepCrowdPanicPose(a, fleeing, dt) {
   const beat = Math.sin(Math.PI * clamp01(p.age / .82)) ** 2;
   const flinchGoal = burst && p.cooldown > .45 ? beat * (.45 + .55 * intensity) : 0;
   const speed = clamp01((Math.max(0, a.v || 0) - .55) / 3.2);
-  const hurryGoal = active ? (.45 + .55 * intensity) * (.85+.15*p.variant) * speed : 0;
+  const hurryGoal = active && !fleeing.gestureOnly ? (.45 + .55 * intensity) * (.85+.15*p.variant) * speed : 0;
   p.flinch = blend(p.flinch, flinchGoal, burst ? 15 : 8, dt);
   p.hurry = blend(p.hurry, hurryGoal, active ? 9 : 4.5+p.variant, dt);
   p.root = .075 * p.hurry - .05 * p.flinch;

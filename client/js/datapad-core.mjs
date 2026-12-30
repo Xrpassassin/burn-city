@@ -54,27 +54,38 @@ export function advanceTour(area, progress, pose, done = {}) {
 // ---- the one-line HUD objective tracker: tour step > main saga objective > active mission > idle hint
 export function trackerLine({ tour = null, saga = [], missions = [], idle = '' } = {}) {
   if (tour) return { kind: 'tour', text: `Tour ${tour.n}/${tour.of} · ${tour.text}`, point: tour.point };
-  const main = saga.find(o => o.main) || saga[0];
+  const story = saga.find(o => o.main) || saga[0];
+  // The accepted objectives list only includes loyalty work for recruited Dax.
+  const main = story?.id === 'done' && story.kind === 'done'
+    ? saga.find(o => o.main === false && loyalty(o.id)) : story;
   if (main && main.kind !== 'done') return { kind: 'saga', text: (main.mission ? `${main.mission.title} · ` : '') + main.text, point: main.npc ? 'crew:' + main.npc : null };
   const m = missions[0]; if (m) return { kind: 'mission', text: m.ready ? `Turn in: ${m.title}` : m.title, point: null };
   return idle ? { kind: 'idle', text: idle, point: null } : null;
 }
 
-// Read-only next-leg advice for the main Far Wake story. Canonical objective,
+const loyalty = id => id === 'l_offer' || id === 'l_go';
+
+// Read-only next-leg advice for the Far Wake story. Canonical objective,
 // station and gate tables are supplied by the flight context; the accepted
 // view must still describe this system. A plot never starts a quest or jump.
 export function storyLeg(view, system, { systems, stations, objectives, stationEnabled = true } = {}) {
   const here = systems && Object.hasOwn(systems, system) ? systems[system] : null;
-  const id = view?.saga?.obj;
+  let id = view?.saga?.obj;
   if (!here || !stations || view?.system !== system || !objectives || !Object.hasOwn(objectives, id) ||
       !Array.isArray(view.saga.objectives) || !view.saga.objectives.some(o => o?.main === true && o.id === id)) return null;
+  const side = id === 'done';
+  if (side) {
+    id = view.saga.side;
+    if (view.saga.comp?.recruited !== true || !loyalty(id) || !Object.hasOwn(objectives, id) ||
+        !view.saga.objectives.some(o => o?.main === false && o.id === id)) return null;
+  }
   const objective = objectives[id];
-  if (objective.side || objective.kind === 'done') return null;
+  if (!objective || !!objective.side !== side || objective.kind === 'done') return null;
   const leg = (waypoint, label) => ({ objective: id, waypoint, label });
   let station = null, target;
   if (objective.kind === 'reach') target = objective.at?.system;
   else if (objective.kind === 'talk') {
-    if (!['sela', 'dax'].includes(objective.npc) || !stationEnabled) return null;
+    if (!['sela', 'dax'].includes(objective.npc) || (!side && !stationEnabled)) return null;
     station = stations['burn-station']; target = station?.system;
   } else if (objective.kind === 'dock' || objective.kind === 'deliver') {
     if (!Object.hasOwn(stations, objective.station)) return null;
@@ -83,7 +94,7 @@ export function storyLeg(view, system, { systems, stations, objectives, stationE
   if (!Object.hasOwn(systems, target)) return null;
   if (target !== system) return Object.hasOwn(here.gates, target)
     ? leg('gof:gate:' + target, systems[target].name + ' gate') : null;
-  if (objective.kind === 'reach') return leg('gof:saga', 'Ember Ledger wreck');
+  if (objective.kind === 'reach') return leg('gof:saga', side ? "Lio's recorder" : 'Ember Ledger wreck');
   if (objective.kind === 'deliver') {
     const cargo = view.cargo;
     if (!cargo || typeof cargo !== 'object' || objective.good !== 'ore') return null;

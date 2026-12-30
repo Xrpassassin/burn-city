@@ -76,3 +76,40 @@ const immutable = story('m2','burn'), beforePlot = JSON.stringify(immutable);
 assert.deepEqual(D.storyLeg(immutable, 'burn', data), { objective:'m2', waypoint:'gof:gate:ashfall', label:'Ashfall Belt gate' });
 assert.equal(JSON.stringify(immutable), beforePlot);
 console.log('read-only story routes: all canonical legs, disabled/malformed/stale receipts and ore threshold passed');
+
+function loyaltyView(system, side, obj = 'done', recruited = true) {
+  const saga = newSaga();
+  Object.assign(saga, { obj, side });
+  saga.comp.recruited = recruited;
+  return { system, saga: { ...saga, objectives: objectives(saga) } };
+}
+const track = v => D.trackerLine({ saga: v.saga.objectives });
+for (const system of Object.keys(SYSTEMS)) {
+  const offer = loyaltyView(system, 'l_offer'), go = loyaltyView(system, 'l_go');
+  const before = JSON.stringify([offer, go]);
+  assert.equal(track(offer).point, 'crew:dax');
+  assert.equal(track(go).text, OBJECTIVES.l_go.text);
+  assert.equal(D.storyLeg(offer, system, data).waypoint, system === 'burn' ? 'burn-station' : 'gof:gate:burn');
+  assert.equal(D.storyLeg(offer, system, { ...data, stationEnabled:false })?.waypoint,
+    system === 'burn' ? undefined : 'gof:gate:burn');
+  assert.deepEqual(D.storyLeg(go, system, data), { objective:'l_go',
+    waypoint:system === 'crimson' ? 'gof:saga' : 'gof:gate:crimson',
+    label:system === 'crimson' ? "Lio's recorder" : 'Crimson Veil gate' });
+  assert.equal(JSON.stringify([offer, go]), before);
+  const active = loyaltyView(system, 'l_go', 'm3');
+  assert.deepEqual(D.storyLeg(active, system, data), D.storyLeg(story('m3', system), system, data));
+  assert.deepEqual(track(active), track(story('m3', system)));
+  for (const v of [loyaltyView(system, 'l_done'), loyaltyView(system, 'l_go', 'done', false)]) {
+    assert.equal(track(v), null);
+    assert.equal(D.storyLeg(v, system, data), null);
+  }
+}
+const stale = loyaltyView('burn', 'l_go');
+assert.equal(D.storyLeg(stale, 'ashfall', data), null);
+assert.equal(D.storyLeg(stale, 'burn', { ...data, systems:{ ...SYSTEMS, burn:{ ...SYSTEMS.burn, gates:{} } } }), null);
+delete stale.saga.comp;
+assert.equal(D.storyLeg(stale, 'burn', data), null);
+stale.saga.comp = { recruited:true };
+stale.saga.side = 'l_offer';
+assert.equal(D.storyLeg(stale, 'burn', data), null);
+console.log('Dax loyalty tracker, route priority, stale receipts and disabled destinations passed');

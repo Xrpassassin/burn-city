@@ -172,7 +172,7 @@ export function getDatapad() {
     const a = area(), step = a ? tourStep(a, tour[a.id] || 0) : null;
     if (step) add(`▸ Station tour ${step.n}/${step.of}`, step.text);
     for (const o of ctx.saga || []) add((o.main ? '★ ' : '◇ ') + (o.mission ? `Mission ${o.mission.n}: ${o.mission.title}` : o.main ? 'The Ember Ledger' : 'Companion · Dax'), o.text,
-      o.main && ctx.storyLeg?.objective === o.id ? ctx.storyLeg : null);
+      ctx.storyLeg?.objective === o.id ? ctx.storyLeg : null);
     for (const m of ctx.missions || []) add('▤ ' + m.title, m.ready ? 'Ready to turn in' : (m.progressText || ''));
     if (!step && !(ctx.saga || []).length && !(ctx.missions || []).length) add('No objectives', 'Check the mission board on the Command deck.');
   }

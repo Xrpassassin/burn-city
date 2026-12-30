@@ -186,6 +186,114 @@
   }
   .btn.primary { background: linear-gradient(120deg, #d97a1e, #9c4312); border-color: #ffbd66; }
   .tips { margin-top: 12px; font-size: 11px; color: var(--muted); line-height: 1.5; }
+
+  /* Touch overlay stays hidden on mouse/keyboard desktops. */
+  #hf-touch { display: none; }
+  html.hf-touch-on, html.hf-touch-on body { touch-action: none; overscroll-behavior: none; }
+  html.hf-touch-on #hf-touch {
+    display: block; position: fixed; inset: 0; z-index: 22; pointer-events: none;
+  }
+  html.hf-touch-on #hf-touch[hidden] { display: none !important; }
+  html.hf-touch-on #hf-touch .hf-tbtn, html.hf-touch-on #hf-joy { pointer-events: auto; }
+  #hf-touch-top {
+    position: absolute; top: calc(8px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left));
+    right: calc(8px + env(safe-area-inset-right));
+    display: flex; flex-wrap: nowrap; gap: 6px; pointer-events: none; justify-content: flex-start;
+  }
+  .hf-tbtn {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 44px; min-height: 44px; padding: 0 10px; border-radius: 12px;
+    border: 1px solid rgba(255,255,255,0.28); background: rgba(14,18,16,0.72);
+    color: #f6f4ee; font: 800 11px/1 system-ui, -apple-system, sans-serif; letter-spacing: 0.06em;
+    touch-action: none; -webkit-user-select: none; user-select: none;
+  }
+  .hf-tbtn.on, .hf-tbtn:active { background: rgba(243,166,59,0.38); border-color: #ffbd66; }
+  #hf-joy {
+    position: absolute; left: calc(12px + env(safe-area-inset-left));
+    bottom: calc(14px + env(safe-area-inset-bottom));
+    width: 120px; height: 120px; border-radius: 50%;
+    border: 2px solid rgba(255,255,255,0.38); background: radial-gradient(circle, rgba(255,255,255,0.12), rgba(0,0,0,0.18) 70%);
+    touch-action: none;
+  }
+  #hf-joy.active { border-color: #ffbd66; }
+  #hf-knob {
+    position: absolute; left: 42px; top: 42px; width: 36px; height: 36px; border-radius: 50%;
+    background: rgba(243,166,59,0.82); pointer-events: none;
+  }
+  #hf-touch-left-actions, #hf-touch-right-actions {
+    position: absolute; display: flex; flex-wrap: wrap; gap: 8px; pointer-events: none;
+    align-items: flex-end; align-content: flex-end;
+  }
+  #hf-touch-left-actions {
+    left: calc(140px + env(safe-area-inset-left));
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    width: 112px;
+  }
+  #hf-touch-right-actions {
+    right: calc(10px + env(safe-area-inset-right));
+    bottom: calc(14px + env(safe-area-inset-bottom));
+    width: 168px; justify-content: flex-end;
+  }
+  #hf-t-fire { min-width: 76px; min-height: 76px; border-radius: 50%; font-size: 13px; background: rgba(168,52,28,0.78); }
+  #hf-t-cycle, #hf-t-rotate, #hf-t-bomb { display: none; }
+  html.hf-touch-on #hf-touch.build-mode #hf-t-cycle,
+  html.hf-touch-on #hf-touch.build-mode #hf-t-rotate { display: inline-flex; align-items: center; justify-content: center; }
+  html.hf-touch-on #hf-touch.in-air #hf-t-bomb { display: inline-flex; align-items: center; justify-content: center; }
+  html.hf-touch-on #hf-touch.in-vehicle #hf-t-sprint,
+  html.hf-touch-on #hf-touch.in-vehicle #hf-t-reload,
+  html.hf-touch-on #hf-touch.in-vehicle #hf-t-tool,
+  html.hf-touch-on #hf-touch.on-arty #hf-t-sprint,
+  html.hf-touch-on #hf-touch.on-arty #hf-t-jump,
+  html.hf-touch-on #hf-touch.on-arty #hf-t-crouch,
+  html.hf-touch-on #hf-touch.on-arty #hf-t-reload,
+  html.hf-touch-on #hf-touch.on-arty #hf-t-nade,
+  html.hf-touch-on #hf-touch.on-arty #hf-t-tool { display: none; }
+  html.hf-touch-on #interact-prompt { pointer-events: none; }
+  html.hf-touch-on #interact-prompt.show { pointer-events: auto; cursor: pointer; }
+
+  @media (max-width: 720px), (pointer: coarse) {
+    .cls-btn, .btn, #back { min-height: 44px; }
+    .deploy-card { max-height: 92svh; overflow: auto; }
+  }
+  html.hf-touch-on #hud-bl, html.hf-touch-on #hud-br, html.hf-touch-on #minimap, html.hf-touch-on #status-col {
+    pointer-events: auto;
+  }
+  html.hf-touch-on #hud-bl { bottom: calc(248px + env(safe-area-inset-bottom)); left: calc(10px + env(safe-area-inset-left)); }
+  html.hf-touch-on #hud-br { bottom: calc(248px + env(safe-area-inset-bottom)); right: calc(10px + env(safe-area-inset-right)); }
+  html.hf-touch-on #interact-prompt { top: 42%; bottom: auto; }
+  html.hf-touch-on #controls-card { display: none !important; }
+  html.hf-touch-on #compass-wrap { top: calc(56px + env(safe-area-inset-top)); }
+
+  @media (orientation: portrait) {
+    html.hf-touch-on #hf-touch-left-actions {
+      left: calc(10px + env(safe-area-inset-left));
+      bottom: calc(140px + env(safe-area-inset-bottom));
+      width: 168px;
+    }
+    html.hf-touch-on #hf-touch-right-actions { width: 160px; }
+    html.hf-touch-on #hud-bl { bottom: calc(252px + env(safe-area-inset-bottom)); }
+    html.hf-touch-on #hud-br { bottom: calc(252px + env(safe-area-inset-bottom)); }
+  }
+  @media (orientation: landscape) and (max-height: 500px) {
+    html.hf-touch-on #hud-bl { bottom: auto; top: calc(58px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left)); }
+    html.hf-touch-on #hud-br { bottom: auto; top: calc(58px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); min-width: 118px; }
+    html.hf-touch-on #minimap { width: 56px; height: 56px; }
+    html.hf-touch-on #interact-prompt { top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); }
+    html.hf-touch-on #hf-joy { width: 108px; height: 108px; }
+    html.hf-touch-on #hf-knob { left: 36px; top: 36px; }
+    html.hf-touch-on #hf-touch-left-actions { left: calc(124px + env(safe-area-inset-left)); width: 168px; bottom: calc(12px + env(safe-area-inset-bottom)); }
+    html.hf-touch-on #hf-touch-right-actions { width: 188px; }
+    html.hf-touch-on #hf-touch-top { top: calc(8px + env(safe-area-inset-top)); right: auto; }
+    html.hf-touch-on #compass-wrap { top: calc(8px + env(safe-area-inset-top)); }
+  }
+  @media (orientation: portrait) and (max-width: 430px) {
+    html.hf-touch-on #hud-bl { gap: 6px; }
+    html.hf-touch-on #minimap { width: 58px; height: 58px; }
+    html.hf-touch-on #status-col { min-width: 108px; padding: 6px 8px; }
+    html.hf-touch-on #hud-settlement { display: none; }
+    html.hf-touch-on #hud-br { min-width: 124px; padding: 6px 9px; }
+    html.hf-touch-on #hud-ammo { font-size: 20px; }
+  }
 </style>
 </head>
 <body>
@@ -259,7 +367,7 @@
       <button class="btn primary" id="deploy-btn" type="button">DEPLOY TO FRONT (LIVE FPS)</button>
     </div>
     <div class="tips">
-      Defend your personal Homefront &amp; recruit survivors (<b>[E]</b>) · Haul crates in your <b>Supply Truck</b> · Scavenge DayZ loot &amp; <b>Vehicle Blueprints</b> (Scout Bike, Armored Car, Heavy Tank, Strike Aircraft) · Build fortifications with <b>[B] Hammer</b> · Shell Ashchurch roofs with <b>Field Artillery</b> · Open PvP beyond Rear Depot.
+      Defend your personal Homefront &amp; recruit survivors (<b>[E]</b> / <b>USE</b>) · Haul crates in your <b>Supply Truck</b> · Scavenge DayZ loot &amp; <b>Vehicle Blueprints</b> (Scout Bike, Armored Car, Heavy Tank, Strike Aircraft) · Build fortifications with <b>[B] Hammer</b> · Shell Ashchurch roofs with <b>Field Artillery</b> · Open PvP beyond Rear Depot. Touch: left stick moves, right side looks, on-screen buttons fire, aim, and interact.
     </div>
   </div>
 </div>

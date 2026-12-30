@@ -163,7 +163,17 @@ export class HomefrontWarApp {
 
     // 3D entity pools
     this.zombieTemplates = new Map(); // model id -> { id, spec, scene, animations }
-    this.zombies = new Map(); // id -> { id, type, group, mixer, walkAction, idleAction, x, z, yaw, hp, maxHp, spotted }
+    this.zombies = new Map();
+    this.boss = null;
+    this.bossMesh = null;
+    this.breachCharges = new Map();
+    this.droneActive = false;
+    this.dronePos = new THREE.Vector3();
+    this.droneYaw = 0;
+    this.dronePitch = 0;
+    this.droneMesh = null;
+    this.taggedMarkers = new Map();
+    this.raidAlertTimer = null; // id -> { id, type, group, mixer, walkAction, idleAction, x, z, yaw, hp, maxHp, spotted }
     this.remotePlayers = new Map();
     this.survivorActors = new Map(); // id -> { id, name, role, group, x, z, yaw, hp, downed, shootCd }
     this.strandedMeshes = new Map();
@@ -291,7 +301,13 @@ export class HomefrontWarApp {
         }
       } else if (e.code === 'KeyE') {
         this.interact();
-      } else if (e.code === 'KeyG' || e.code === 'KeyQ') {
+      } else if (e.code === 'Escape' && this.droneActive) {
+        this.toggleReconDrone(false);
+      } else if (e.code === 'KeyQ') {
+        this.toggleReconDrone();
+      } else if (e.code === 'KeyX') {
+        this.plantBreachCharge();
+      } else if (e.code === 'KeyG') {
         this.useSecondary();
       } else if (e.code === 'KeyT') {
         this.cycleBlueprint();
@@ -300,7 +316,8 @@ export class HomefrontWarApp {
       } else if (e.code === 'KeyN') {
         this.cycleTimeOfDay();
       } else if (e.code === 'KeyV') {
-        this.triggerBloodMoonSiege();
+        if (!this.boss) this.summonWorldBoss();
+        else this.triggerBloodMoonSiege();
       } else if (e.code === 'KeyH') {
         if (this.bleeding) this.useBandageAction();
         else if (this.inTruck) this.audio.horn();
@@ -389,6 +406,11 @@ export class HomefrontWarApp {
       this.triggerBloodMoonSiege();
       this.toggleCampOverlay(false);
     };
+    const bossBtn = $('camp-boss-btn');
+    if (bossBtn) bossBtn.onclick = () => {
+      this.summonWorldBoss();
+      this.toggleCampOverlay(false);
+    };
   }
 
   _getAttachments() {
@@ -447,6 +469,283 @@ export class HomefrontWarApp {
     this.toast('BANDAGED WOUNDS · BLEEDING STOPPED (+32 HP)');
     setTimeout(() => { this.bandaging = false; }, 600);
     if (this.campOpen) this._renderCampUI();
+  }
+
+
+  summonWorldBoss() {
+    this.sendAction({ type: 'spawn_boss', owner: this.ownerKey });
+    this.toast('ASH GOLIATH APPROACHING — ROLLING FOG INCOMING!', 3400);
+  }
+
+  showRaidAlert(msg) {
+    const el = $('raid-alert');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    this.audio.playRaidAlert?.();
+    if (this.raidAlertTimer) clearTimeout(this.raidAlertTimer);
+    this.raidAlertTimer = setTimeout(() => el.classList.remove('show'), 4500);
+  }
+
+  toggleReconDrone(force) {
+    if (!this.deployed || this.inTruck || this.activeVehicleId || this.onArtillery) return;
+    const next = typeof force === 'boolean' ? force : !this.droneActive;
+    if (next === this.droneActive) return;
+    this.droneActive = next;
+    const hud = $('drone-hud');
+    if (hud) hud.classList.toggle('show', this.droneActive);
+    this.rig.root.visible = !this.droneActive;
+    if (this.droneActive) {
+      const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
+      this.dronePos.set(this.pos.x + fx * 2.0, getTerrainHeight(this.pos.x + fx * 2.0, this.pos.z + fz * 2.0) + 0.55, this.pos.z + fz * 2.0);
+      this.droneYaw = this.yaw;
+      this.dronePitch = -0.05;
+      if (!this.droneMesh) {
+        const dg = new THREE.Group();
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.34), new THREE.MeshStandardMaterial({ color: 0x222830, metalness: 0.7, roughness: 0.35 }));
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), new THREE.MeshBasicMaterial({ color: 0x38f2cc }));
+        eye.position.set(0, 0.02, -0.18);
+        const wGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.06, 10); wGeo.rotateZ(Math.PI / 2);
+        const wMat = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.9 });
+        for (const [wx, wz] of [[-0.24, -0.12], [0.24, -0.12], [-0.24, 0.12], [0.24, 0.12]]) {
+          const wh = new THREE.Mesh(wGeo, wMat); wh.position.set(wx, -0.02, wz); dg.add(wh);
+        }
+        const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.01, 0.34, 6), wMat);
+        ant.position.set(0.14, 0.22, 0.10);
+        dg.add(body, eye, ant);
+        this.scene.add(dg);
+        this.droneMesh = dg;
+      }
+      this.droneMesh.visible = false; // First-person drone camera looks cleanly ahead without self-clipping
+      this.audio.playDroneDeploy?.();
+      this.toast('RECON DRONE DEPLOYED — AUTO-TAGGING RIVAL DEFENSES', 2400);
+    } else {
+      if (this.droneMesh) this.droneMesh.visible = false;
+      this.toast('RETURNED TO OPERATOR', 1400);
+    }
+  }
+
+  _tagObject(id, x, y, z, colorHex = 0xff4b3e) {
+    let mk = this.taggedMarkers.get(id);
+    if (!mk) {
+      const g = new THREE.Group();
+      const mat = new THREE.MeshBasicMaterial({ color: colorHex, depthTest: false, transparent: true, opacity: 0.92 });
+      const dia = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), mat);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.56, 16), mat);
+      g.add(dia, ring);
+      g.renderOrder = 999;
+      this.scene.add(g);
+      mk = { group: g, expiresAt: performance.now() + 25000 };
+      this.taggedMarkers.set(id, mk);
+    }
+    mk.group.position.set(x, y, z);
+    mk.expiresAt = performance.now() + 25000;
+  }
+
+  _updateDrone(dt) {
+    const keys = this.touch?.enabled ? this.touch.mergeKeys(this.keys) : this.keys;
+    const fwd = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
+    const str = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+    const spd = 14.5;
+    const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
+    const vx = (-sinY * fwd + cosY * str) * spd;
+    const vz = (-cosY * fwd - sinY * str) * spd;
+    this.dronePos.x = Math.max(-160, Math.min(160, this.dronePos.x + vx * dt));
+    this.dronePos.z = Math.max(-110, Math.min(110, this.dronePos.z + vz * dt));
+    this.dronePos.y = getTerrainHeight(this.dronePos.x, this.dronePos.z) + 0.58;
+    this.camera.position.copy(this.dronePos);
+    this.camera.rotation.order = 'YXZ';
+    this.camera.rotation.set(this.pitch, this.yaw, 0);
+    if (this.droneMesh) {
+      this.droneMesh.position.set(this.dronePos.x, this.dronePos.y - 0.18, this.dronePos.z);
+      this.droneMesh.rotation.y = this.yaw;
+    }
+    // Auto-tag rival fortifications & rival Vault Cores within 45m!
+    const myKey = this.ownerKey;
+    for (const f of (this.war?.fortifications || [])) {
+      const fOwn = f.ownerKey || f.owner || 'default';
+      if (fOwn === myKey) continue;
+      if (Math.hypot(f.x - this.dronePos.x, f.z - this.dronePos.z) < 45) {
+        const col = f.type === 'turret' ? 0xff3030 : 0xffaa2b;
+        this._tagObject('f:' + f.id, f.x, getTerrainHeight(f.x, f.z) + 2.4, f.z, col);
+      }
+    }
+    for (const pl of (this.war?.plots || [])) {
+      if (!pl.ownerKey || pl.ownerKey === myKey) continue;
+      if (Math.hypot(pl.x - this.dronePos.x, pl.z - this.dronePos.z) < 48) {
+        this._tagObject('p:' + pl.id, pl.x, getTerrainHeight(pl.x, pl.z) + 3.4, pl.z, 0xff3b8d);
+      }
+    }
+  }
+
+  _findNearestRivalFort(maxDist = 6.5) {
+    const myKey = this.ownerKey;
+    let best = null, bestD = maxDist;
+    for (const f of (this.war?.fortifications || [])) {
+      const fOwn = f.ownerKey || f.owner || 'default';
+      if (fOwn === myKey) continue;
+      const d = Math.hypot(f.x - this.pos.x, f.z - this.pos.z);
+      if (d < bestD) { bestD = d; best = f; }
+    }
+    return best;
+  }
+
+  plantBreachCharge() {
+    if (!this.deployed || this.droneActive) return;
+    const fort = this._findNearestRivalFort(6.5);
+    if (!fort) {
+      this.toast('Move near a RIVAL wall or gate to plant a Breaching Charge [X]', 2200);
+      return;
+    }
+    this.sendAction({ type: 'plant_breach', fortId: fort.id, owner: this.ownerKey });
+    this.audio.playBreachBeep?.(false);
+    this.toast(`BREACHING CHARGE ARMED ON TIER ${fort.tier || 1} ${fort.type.toUpperCase()} — STAND BACK!`, 2400);
+  }
+
+  _syncBreachCharges(list = []) {
+    const keep = new Set();
+    for (const ch of list) {
+      if (ch.detonated) continue;
+      keep.add(ch.id);
+      let entry = this.breachCharges.get(ch.id);
+      if (!entry) {
+        const g = new THREE.Group();
+        const pack = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.56, 0.14), new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.5, metalness: 0.55 }));
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.10, 0.16), new THREE.MeshStandardMaterial({ color: 0xd99420, roughness: 0.5 }));
+        const ledMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
+        const led = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), ledMat);
+        led.position.set(0, 0.18, 0.08);
+        const light = new THREE.PointLight(0xff2a20, 2.2, 6);
+        light.position.set(0, 0.18, 0.25);
+        g.add(pack, stripe, led, light);
+        g.position.set(ch.x, getTerrainHeight(ch.x, ch.z) + 1.15, ch.z);
+        this.scene.add(g);
+        entry = { group: g, ledMat, light, data: ch, lastBeep: 0 };
+        this.breachCharges.set(ch.id, entry);
+      }
+      entry.data = ch;
+    }
+    for (const [id, entry] of this.breachCharges) {
+      if (!keep.has(id)) {
+        this.scene.remove(entry.group);
+        this.breachCharges.delete(id);
+      }
+    }
+  }
+
+
+  _applyRiggedBossVisual() {
+    if (!this.bossMesh || this.bossMesh.userData.riggedLoaded) return;
+    const tpl = this.zombieTemplates?.get?.('hazmat') || this.zombieTemplates?.get?.('aiden');
+    if (!tpl || !tpl.scene) return;
+    try {
+      const clone = SkeletonUtils.clone(tpl.scene);
+      clone.traverse(o => {
+        if (o.isMesh && o.material) {
+          const nm = o.material.clone();
+          nm.color?.multiplyScalar(0.55);
+          nm.roughness = 0.88;
+          o.material = nm;
+          o.castShadow = true;
+        }
+      });
+      const box = new THREE.Box3().setFromObject(clone);
+      const h = Math.max(0.5, box.max.y - box.min.y);
+      const sc = 3.65 / h;
+      clone.scale.setScalar(sc);
+      clone.position.y = -box.min.y * sc;
+      const coreF = this.bossMesh.userData.coreF;
+      const coreB = this.bossMesh.userData.coreB;
+      const aura = this.bossMesh.userData.aura;
+      this.bossMesh.clear();
+      this.bossMesh.add(clone);
+      if (coreF) this.bossMesh.add(coreF);
+      if (coreB) this.bossMesh.add(coreB);
+      if (aura) this.bossMesh.add(aura);
+      this.bossMesh.userData.riggedLoaded = true;
+    } catch {}
+  }
+
+  _syncWorldBoss(bossData) {
+    const bar = $('boss-bar');
+    if (!bossData || !bossData.active) {
+      if (this.bossMesh) {
+        this.scene.remove(this.bossMesh);
+        this.bossMesh = null;
+      }
+      this.boss = null;
+      if (bar) bar.classList.remove('show');
+      return;
+    }
+    const isNew = !this.boss || this.boss.id !== bossData.id;
+    this.boss = { ...bossData };
+    if (bar) {
+      bar.classList.add('show');
+      const nm = $('boss-bar-name');
+      const hpEl = $('boss-bar-hp');
+      const fill = $('boss-bar-fill');
+      if (nm) nm.textContent = `${bossData.name || 'ASH GOLIATH'} · WORLD BOSS`;
+      if (hpEl) hpEl.textContent = `${Math.max(0, Math.round(bossData.hp))} / ${bossData.maxHp}`;
+      if (fill) fill.style.width = `${Math.max(0, Math.min(100, (bossData.hp / Math.max(1, bossData.maxHp)) * 100))}%`;
+    }
+    if (!this.bossMesh) {
+      const g = new THREE.Group();
+      const darkChar = new THREE.MeshStandardMaterial({ color: 0x262022, roughness: 0.88, metalness: 0.12 });
+      const magmaMat = new THREE.MeshStandardMaterial({ color: 0xff4c1e, emissive: 0xff3a10, emissiveIntensity: 2.8, roughness: 0.2 });
+      // Towering 3.6m scarred infected juggernaut silhouette + glowing magma weakpoint core on chest/back
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(1.45, 1.55, 0.92), darkChar);
+      torso.position.y = 2.05; torso.castShadow = true;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.68, 0.66), darkChar);
+      head.position.y = 3.18; head.castShadow = true;
+      const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), magmaMat); eyeL.position.set(-0.16, 3.22, 0.34);
+      const eyeR = eyeL.clone(); eyeR.position.x = 0.16;
+      const coreF = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 1), magmaMat);
+      coreF.position.set(0, 2.12, 0.48);
+      const coreB = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 1), magmaMat);
+      coreB.position.set(0, 2.18, -0.48);
+      const aura = new THREE.PointLight(0xff4a1c, 5.2, 22);
+      aura.position.set(0, 2.3, 0.4);
+      for (const sx of [-0.95, 0.95]) {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.65, 0.48), darkChar);
+        arm.position.set(sx, 1.85, 0.15); arm.castShadow = true;
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.32, 0.56), darkChar);
+        leg.position.set(sx * 0.48, 0.66, 0); leg.castShadow = true;
+        g.add(arm, leg);
+      }
+      g.add(torso, head, eyeL, eyeR, coreF, coreB, aura);
+      g.userData.coreF = coreF;
+      g.userData.coreB = coreB;
+      g.userData.aura = aura;
+      this.scene.add(g);
+      this.bossMesh = g;
+      // Upgrade with realistic rigged zombie-hazmat GLB scaled to 3.6m if loaded!
+      const tpl = this.zombieTemplates?.get?.('hazmat') || this.zombieTemplates?.get?.('aiden');
+      if (tpl && tpl.scene) {
+        try {
+          const clone = SkeletonUtils.clone(tpl.scene);
+          clone.traverse(o => {
+            if (o.isMesh && o.material) {
+              const nm = o.material.clone();
+              nm.color?.multiplyScalar(0.52);
+              nm.roughness = 0.88;
+              o.material = nm;
+              o.castShadow = true;
+            }
+          });
+          const box = new THREE.Box3().setFromObject(clone);
+          const h = Math.max(0.5, box.max.y - box.min.y);
+          const sc = 3.65 / h;
+          clone.scale.setScalar(sc);
+          clone.position.y = -box.min.y * sc;
+          g.clear();
+          g.add(clone, coreF, coreB, aura);
+        } catch {}
+      }
+    }
+    this._applyRiggedBossVisual();
+    this.bossMesh.position.set(bossData.x, getTerrainHeight(bossData.x, bossData.z), bossData.z);
+    this.bossMesh.rotation.y = bossData.yaw || 0;
+    if (isNew) this.audio.playBossRoar?.();
   }
 
   triggerBloodMoonSiege() {
@@ -782,6 +1081,7 @@ export class HomefrontWarApp {
         // Re-evaluate every zombie: fallbacks get a model, and zombies shown on an interim
         // realistic model switch to their archetype's designated model once it arrives.
         for (const z of this.zombies.values()) this._upgradeZombieVisual(z);
+        this._applyRiggedBossVisual();
       }, undefined, () => {});
     }
   }
@@ -1063,6 +1363,10 @@ export class HomefrontWarApp {
     this._syncWorldLoot(war.worldLoot || []);
     this._syncLootBags(war.lootBags || []);
     this.world.setBloodMoon(!!war.bloodMoonActive);
+    this.world.syncPlots(war.plots || [], war.settlement?.plotId || 'plot-1');
+    this._syncWorldBoss(war.worldBoss || null);
+    this._syncBreachCharges(war.breachCharges || []);
+    this.world.setEventFog(!!(war.eventFog?.active || war.bloodMoonActive || (war.worldBoss && war.worldBoss.active)), war.eventFog?.mode || (war.worldBoss ? 'boss' : (war.bloodMoonActive ? 'bloodmoon' : 'clear')));
     this.rig.setAttachments(war.settlement?.equippedAttachments || {});
     if (this.campOpen) this._renderCampUI();
   }
@@ -1091,6 +1395,11 @@ export class HomefrontWarApp {
         this._syncZombies(list);
       }
       if (typeof m.bm === 'number') this.world.setBloodMoon(!!m.bm);
+      if (m.boss && this.boss) {
+        this.boss.x = m.boss[1]; this.boss.z = m.boss[2]; this.boss.yaw = m.boss[3];
+        this.boss.hp = m.boss[4]; this.boss.maxHp = m.boss[5];
+        this._syncWorldBoss(this.boss);
+      }
       if (m.p) this._syncRemotePlayers(m.p);
     } else if (m.t === 'fort_add' && this.war) {
       this.war.fortifications.push(m.fort);
@@ -1103,6 +1412,39 @@ export class HomefrontWarApp {
       if (m.stockpiles) this.war.stockpiles = m.stockpiles;
       this.world.syncFortifications(this.war.fortifications);
       if (this.campOpen) this._renderCampUI();
+    } else if (m.t === 'boss_spawn') {
+      this._syncWorldBoss(m.boss);
+      this.world.setEventFog(true, 'boss');
+      this.toast(`WORLD BOSS: ${m.boss?.name || 'ASH GOLIATH'} HAS ENTERED THE VALLEY!`, 3600);
+    } else if (m.t === 'boss_hp' && this.boss) {
+      this.boss.hp = m.hp;
+      this._syncWorldBoss(this.boss);
+    } else if (m.t === 'boss_defeated') {
+      this._syncWorldBoss(null);
+      this.world.setEventFog(!!this.war?.bloodMoonActive, this.war?.bloodMoonActive ? 'bloodmoon' : 'clear');
+      this.toast(`${m.bossName || 'WORLD BOSS'} DEFEATED! +${m.rewards?.materials || 180} MAT${m.rewards?.blueprint ? ' + ' + m.rewards.blueprint.toUpperCase() + ' BP' : ''}`, 4200);
+    } else if (m.t === 'boss_slam') {
+      this.audio.explosion?.();
+      this._spawnParticles(new THREE.Vector3(m.x, getTerrainHeight(m.x, m.z) + 0.5, m.z), 0xff6228, 22, 9, 0.38);
+      if (Math.hypot(this.pos.x - m.x, this.pos.z - m.z) < (m.radius || 13)) {
+        this.shake = Math.min(1, this.shake + 0.75);
+        this.hp = Math.max(0, this.hp - (m.dmg || 22));
+      }
+    } else if (m.t === 'breach_planted' && m.charge) {
+      const list = [...this.breachCharges.values()].map(e => e.data);
+      list.push(m.charge);
+      this._syncBreachCharges(list);
+    } else if (m.t === 'breach_detonated') {
+      const entry = this.breachCharges.get(m.chargeId);
+      if (entry) { this.scene.remove(entry.group); this.breachCharges.delete(m.chargeId); }
+      this.audio.explosion?.();
+      this._spawnParticles(new THREE.Vector3(m.x, getTerrainHeight(m.x, m.z) + 1.2, m.z), 0xff9238, 24, 10, 0.34);
+      if (Math.hypot(this.pos.x - m.x, this.pos.z - m.z) < 28) this.shake = Math.min(1, this.shake + 0.65);
+      this.toast(m.destroyed ? 'BREACH COMPLETE — WALL BLOWN OPEN!' : `BREACH HIT TIER ${m.tier} FORT — PLANT ANOTHER CHARGE!`, 2800);
+    } else if (m.t === 'raid_alert') {
+      if (m.targetOwner === this.ownerKey) {
+        this.showRaidAlert(`RAID ALERT: ${m.attacker || 'RIVAL'} ${m.kind === 'vault_siphoned' ? 'SIPHONED YOUR VAULT CORE!' : 'PLANTED A BREACHING CHARGE!'}`);
+      }
     } else if (m.t === 'fort_del' && this.war) {
       this.war.fortifications = this.war.fortifications.filter(f => f.id !== m.id);
       this.world.syncFortifications(this.war.fortifications);
@@ -1550,7 +1892,27 @@ export class HomefrontWarApp {
       }));
     }
 
-    if (hitZombie) {
+    let hitBoss = false, hitBossWeak = false;
+    if (this.boss && this.boss.active && this.bossMesh) {
+      const bp = this.bossMesh.position;
+      const toB = new THREE.Vector3(bp.x - origin.x, (bp.y + 2.1) - origin.y, bp.z - origin.z);
+      const proj = toB.dot(dir);
+      if (proj > 0 && proj < bestDist) {
+        const cl = origin.clone().addScaledVector(dir, proj);
+        if (Math.hypot(cl.x - bp.x, cl.z - bp.z) < 1.35 && cl.y >= bp.y && cl.y <= bp.y + 3.8) {
+          bestDist = proj;
+          hitBoss = true;
+          hitBossWeak = (cl.y >= bp.y + 1.75 && cl.y <= bp.y + 3.6);
+          hitZombie = null; hitNest = null; hitPlayer = null;
+          endPt = cl;
+        }
+      }
+    }
+    if (hitBoss) {
+      this.audio.hitZombie(hitBossWeak);
+      this._spawnParticles(endPt, hitBossWeak ? 0xff7824 : 0x8c1414, hitBossWeak ? 16 : 9, 5.5, 0.24);
+      this.sendAction({ type: 'boss_hit', damage, weakpoint: hitBossWeak, owner: this.ownerKey });
+    } else if (hitZombie) {
       const dmg = Math.round(damage * (isHead ? CLASS_CONFIG[this.cls].headMult : 1));
       this.audio.hitZombie(isHead);
       this._spawnParticles(endPt, 0x8c1414, isHead ? 14 : 8, 4.5); // dark-red ichor splatter
@@ -1645,6 +2007,16 @@ export class HomefrontWarApp {
   }
 
   interact() {
+    if (this.droneActive) { this.toggleReconDrone(false); return; }
+    // Check rival Vault Core Siphon
+    for (const pl of (this.war?.plots || [])) {
+      if (!pl.ownerKey || pl.ownerKey === this.ownerKey) continue;
+      if (Math.hypot(pl.x - this.pos.x, pl.z - this.pos.z) < 5.5) {
+        this.sendAction({ type: 'siphon_vault', plotId: pl.id, owner: this.ownerKey });
+        this.toast(`SIPHONING VAULT CORE AT ${pl.name.toUpperCase()}!`, 2800);
+        return;
+      }
+    }
     // 1. Exit truck / vehicle / artillery if currently inside
     if (this.inTruck) {
       this.inTruck = false;
@@ -2454,7 +2826,7 @@ export class HomefrontWarApp {
       this.camera.updateProjectionMatrix();
     }
 
-    const mv = this.deployed ? this._updateMovement(dt) : (() => {
+    const mv = (this.deployed && this.droneActive) ? (this._updateDrone(dt), { moving: false, sprinting: false }) : this.deployed ? this._updateMovement(dt) : (() => {
       const a = this.elapsed * 0.12;
       this.camera.position.set(-72 + Math.cos(a) * 18, 13.5, -10 + Math.sin(a) * 16);
       this.camera.lookAt(-18, 2.5, -4);
@@ -2471,7 +2843,8 @@ export class HomefrontWarApp {
     }
 
     const scoped = this.deployed && this.cls === 'scout' && this.adsDown && !this.reloading && !this.inTruck && !this.activeVehicleId && !this.onArtillery;
-    if (!this.inTruck && !this.activeVehicleId && !this.onArtillery) {
+    this.rig.root.visible = !this.droneActive && !this.inTruck && !this.activeVehicleId && !this.onArtillery;
+    if (this.rig.root.visible) {
       this.rig.update(dt, {
         moving: mv.moving,
         sprinting: mv.sprinting,
@@ -2522,6 +2895,43 @@ export class HomefrontWarApp {
           this.discoveredPois.add(poi.id);
           this.toast(`DISCOVERED: ${poi.name}`, 2600);
         }
+      }
+    }
+
+    // Spatial chunk streaming centered on active camera (Recon Drone or Operator)
+    const focusX = this.droneActive ? this.dronePos.x : this.pos.x;
+    const focusZ = this.droneActive ? this.dronePos.z : this.pos.z;
+    this.world.updateChunkStreaming(focusX, focusZ);
+
+    // Animate armed Breaching Charge blinking LEDs & countdown beeps
+    const nowMs = Date.now();
+    for (const entry of this.breachCharges.values()) {
+      const rem = Math.max(0, (entry.data.detonateAt || 0) - nowMs);
+      const blinkHz = rem < 900 ? 12 : 4;
+      const on = Math.sin(this.elapsed * Math.PI * 2 * blinkHz) > 0;
+      entry.ledMat.color.setHex(on ? 0xff2620 : 0x3b0808);
+      entry.light.intensity = on ? 3.2 : 0.2;
+      if (nowMs - entry.lastBeep > (rem < 900 ? 220 : 600)) {
+        entry.lastBeep = nowMs;
+        if (Math.hypot(this.pos.x - entry.data.x, this.pos.z - entry.data.z) < 35) {
+          this.audio.playBreachBeep?.(rem < 900);
+        }
+      }
+    }
+
+    // Animate Boss weakpoint core pulse + clean up expired Recon Drone tag markers
+    if (this.bossMesh && this.bossMesh.userData.coreF) {
+      const pulse = 1 + Math.sin(this.elapsed * 5.2) * 0.16;
+      this.bossMesh.userData.coreF.scale.setScalar(pulse);
+      if (this.bossMesh.userData.aura) this.bossMesh.userData.aura.intensity = 4.6 + Math.sin(this.elapsed * 5.2) * 1.6;
+    }
+    const perfNow = performance.now();
+    for (const [tid, mk] of this.taggedMarkers) {
+      if (perfNow > mk.expiresAt) {
+        this.scene.remove(mk.group);
+        this.taggedMarkers.delete(tid);
+      } else {
+        mk.group.rotation.y = this.elapsed * 2.4;
       }
     }
 

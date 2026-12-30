@@ -176,5 +176,128 @@ const s3 = war2.publicState('shini');
 assert.equal(s3.warNumber, 2);
 assert.equal(s3.history.length, 1);
 
+
+// ── Multi-plot per-player Homefronts & Rival Outpost isolation ─────────
+const pAlpha = war2.publicState('player-alpha');
+const pBravo = war2.publicState('player-bravo');
+assert.ok(Array.isArray(pAlpha.plots) && pAlpha.plots.length === 6, 'should expose 6 Homefront plots');
+assert.notEqual(pAlpha.settlement.plotId, pBravo.settlement.plotId, 'distinct players get distinct Homefront plots');
+const rivalPlot = pAlpha.plots.find(pl => pl.ownerKey === 'rival-syndicate');
+assert.ok(rivalPlot && rivalPlot.id === 'plot-2', 'AI Rival Outpost should occupy plot-2');
+
+// ── R6 Siege Breaching Charges & Tier-Scaled Breach Resistance ─────────
+const rivalGate = pAlpha.fortifications.find(f => f.ownerKey === 'rival-syndicate' && f.type === 'gate');
+assert.ok(rivalGate, 'rival outpost should have a defendable Fortified Gate');
+
+// Cannot breach your own fortification
+const ownBuild = war2.applyAction({ type: 'build', fortType: 'sandbag', x: -112, z: -2, owner: 'player-alpha', ownerKey: 'player-alpha' }, 'Alpha');
+assert.equal(ownBuild.ok, true);
+const selfBreach = war2.applyAction({ type: 'plant_breach', fortId: ownBuild.fort.id, owner: 'player-alpha' }, 'Alpha');
+assert.equal(selfBreach.ok, false);
+assert.equal(selfBreach.error, 'cannot_breach_own');
+
+// Tier 1 rival gate breaches in 1 charge
+const now0 = Date.now();
+const ch1 = war2.applyAction({ type: 'plant_breach', fortId: rivalGate.id, owner: 'player-alpha' }, 'Alpha', now0);
+assert.equal(ch1.ok, true);
+war2.tick(now0 + 3000);
+assert.equal(war2.publicState('player-alpha').fortifications.some(f => f.id === rivalGate.id), false, 'Tier 1 fort should breach in 1 charge');
+
+// Tier 2 rival wall survives 1 charge and breaches on 2nd charge
+const rivalT2 = war2.publicState('player-alpha').fortifications.find(f => f.ownerKey === 'rival-syndicate' && f.tier === 2);
+assert.ok(rivalT2, 'rival outpost should have a Tier 2 wall');
+const ch2a = war2.applyAction({ type: 'plant_breach', fortId: rivalT2.id, owner: 'player-alpha' }, 'Alpha', now0 + 4000);
+assert.equal(ch2a.ok, true);
+war2.tick(now0 + 7000);
+assert.equal(war2.publicState('player-alpha').fortifications.some(f => f.id === rivalT2.id), true, 'Tier 2 fort should survive 1 breach charge');
+const ch2b = war2.applyAction({ type: 'plant_breach', fortId: rivalT2.id, owner: 'player-alpha' }, 'Alpha', now0 + 8000);
+assert.equal(ch2b.ok, true);
+war2.tick(now0 + 11000);
+assert.equal(war2.publicState('player-alpha').fortifications.some(f => f.id === rivalT2.id), false, 'Tier 2 fort should breach on 2nd charge');
+
+// ── Vault Core Siphon & Cooldown ───────────────────────────────────────
+const rivalBpBefore = [...war2.publicState('rival-syndicate').settlement.unlockedBlueprints];
+const siphonOwn = war2.applyAction({ type: 'siphon_vault', plotId: pAlpha.settlement.plotId, owner: 'player-alpha' }, 'Alpha', now0 + 12000);
+assert.equal(siphonOwn.ok, false);
+assert.equal(siphonOwn.error, 'cannot_siphon_own');
+
+const siphonRes = war2.applyAction({ type: 'siphon_vault', plotId: 'plot-2', owner: 'player-alpha' }, 'Alpha', now0 + 12000);
+assert.equal(siphonRes.ok, true);
+assert.ok(siphonRes.loot.materials >= 15, 'siphon should award raidable materials');
+assert.deepEqual(war2.publicState('rival-syndicate').settlement.unlockedBlueprints, rivalBpBefore, 'siphon must never wipe permanent blueprints');
+const siphonCd = war2.applyAction({ type: 'siphon_vault', plotId: 'plot-2', owner: 'player-alpha' }, 'Alpha', now0 + 13000);
+assert.equal(siphonCd.ok, false);
+assert.equal(siphonCd.error, 'vault_cooldown');
+
+// ── World Boss Spawn, Weakpoint Damage, Event Fog & Kill Rewards ───────
+const bossSpawn = war2.applyAction({ type: 'spawn_boss' }, 'Alpha', now0 + 15000);
+assert.equal(bossSpawn.ok, true);
+assert.equal(bossSpawn.boss.name, 'ASH GOLIATH');
+const bossState = war2.publicState('player-alpha');
+assert.ok(bossState.worldBoss && bossState.worldBoss.active, 'world boss should be active');
+assert.equal(bossState.eventFog.active, true, 'eventFog should activate during World Boss');
+assert.equal(bossState.eventFog.mode, 'boss');
+
+const hitBody = war2.applyAction({ type: 'boss_hit', damage: 100, weakpoint: false, owner: 'player-alpha' }, 'Alpha', now0 + 16000);
+assert.equal(hitBody.ok, true);
+assert.equal(hitBody.hp, bossSpawn.boss.maxHp - 100);
+
+const hitWeak = war2.applyAction({ type: 'boss_hit', damage: 100, weakpoint: true, owner: 'player-alpha' }, 'Alpha', now0 + 16500);
+assert.equal(hitWeak.ok, true);
+assert.equal(hitWeak.hp, bossSpawn.boss.maxHp - 320, 'weakpoint hit should apply 2.2x multiplier');
+
+// Kill the boss
+const matBeforeBoss = war2.publicState('player-alpha').settlement.fieldPack.materials;
+const killHit = war2.applyAction({ type: 'boss_hit', damage: 600, weakpoint: true, owner: 'player-alpha' }, 'Alpha', now0 + 17000);
+let finalHit = killHit;
+if (!finalHit.defeated) {
+  finalHit = war2.applyAction({ type: 'boss_hit', damage: 600, weakpoint: true, owner: 'player-alpha' }, 'Alpha', now0 + 17500);
+}
+assert.equal(finalHit.defeated, true, 'boss should be defeated when HP reaches 0');
+assert.ok(finalHit.rewards.materials >= 180, 'defeating boss should award materials');
+assert.ok(war2.publicState('player-alpha').settlement.fieldPack.materials >= matBeforeBoss + 180);
+assert.equal(war2.publicState('player-alpha').worldBoss, null, 'defeated boss should clear from publicState');
+
 fs.rmSync(tmpDir, { recursive: true, force: true });
+
+// ── Roblox-Tycoon Persistent Plot Claiming, Save-on-Leave & Vacate-for-Next-Player ──
+const tycoonDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-tycoon-'));
+const tycoonWar = createHomefrontWar({ dataDir: tycoonDir });
+// Player A joins and claims Plot 1 (West Ridge) with preset starter Homefront
+const claimA1 = tycoonWar.applyAction({ type: 'claim_plot', owner: 'tycoon-a' }, 'TycoonA');
+assert.equal(claimA1.ok, true);
+assert.equal(claimA1.plot.id, 'plot-1', 'Player A should claim first open slot plot-1');
+// Player A builds and upgrades an Auto-Turret on Plot 1
+const tBuild = tycoonWar.applyAction({ type: 'build', fortType: 'turret', x: claimA1.plot.x + 4, z: claimA1.plot.z + 4, owner: 'tycoon-a', ownerKey: 'tycoon-a' }, 'TycoonA');
+assert.equal(tBuild.ok, true);
+const tUpg = tycoonWar.applyAction({ type: 'upgrade_fort', fortId: tBuild.fort.id }, 'TycoonA');
+assert.equal(tUpg.ok, true);
+assert.equal(tUpg.fort.tier, 2);
+
+// Player A leaves: server saves their base in plot-local coords & vacates Plot 1
+const leaveA = tycoonWar.applyAction({ type: 'leave_plot', owner: 'tycoon-a' }, 'TycoonA');
+assert.equal(leaveA.ok, true);
+assert.equal(leaveA.releasedPlotId, 'plot-1');
+const afterLeave = tycoonWar.publicState('tycoon-a');
+assert.equal(afterLeave.plots.find(p => p.id === 'plot-1').ownerKey, null, 'Plot 1 should be OPEN after Player A leaves');
+assert.equal(afterLeave.fortifications.some(f => f.ownerKey === 'tycoon-a'), false, 'Player A active forts should clear from world on leave');
+
+// Player B joins and immediately claims the exact spot Player A just left (Plot 1)!
+const claimB = tycoonWar.applyAction({ type: 'claim_plot', owner: 'tycoon-b' }, 'TycoonB');
+assert.equal(claimB.ok, true);
+assert.equal(claimB.plot.id, 'plot-1', 'Player B should claim vacated Plot 1');
+const stateB = tycoonWar.publicState('tycoon-b');
+assert.equal(stateB.plots.find(p => p.id === 'plot-1').ownerKey, 'tycoon-b');
+
+// Player A rejoins later while Plot 1 is taken -> gets next open plot (Plot 3, since rival holds Plot 2) with saved Tier-2 Turret intact!
+const claimA2 = tycoonWar.applyAction({ type: 'claim_plot', owner: 'tycoon-a' }, 'TycoonA');
+assert.equal(claimA2.ok, true);
+assert.notEqual(claimA2.plot.id, 'plot-1', 'Player A should land on another open plot while Player B occupies Plot 1');
+const restoredTurret = tycoonWar.publicState('tycoon-a').fortifications.find(
+  f => f.ownerKey === 'tycoon-a' && f.plotId === claimA2.plot.id && f.type === 'turret'
+);
+assert.ok(restoredTurret, 'Player A saved Auto-Turret should materialize on their newly claimed plot');
+assert.equal(restoredTurret.tier, 2, 'Restored Auto-Turret should retain its upgraded Tier 2');
+fs.rmSync(tycoonDir, { recursive: true, force: true });
+
 console.log('HOMEFRONT: ZOMBIE WAR SERVER & PERSISTENCE TESTS PASSED');

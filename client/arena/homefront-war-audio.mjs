@@ -165,6 +165,33 @@ export class WarAudio {
     this._tone('sawtooth', 233, 230, 0.42, 0.20);
   }
 
+
+  playBreachBeep(urgent = false) {
+    this.unlock();
+    if (!this.ctx || this.muted) return;
+    this._tone('square', urgent ? 1320 : 940, urgent ? 1320 : 940, 0.09, 0.20);
+  }
+
+  playRaidAlert() {
+    this.unlock();
+    if (!this.ctx || this.muted) return;
+    this._tone('sawtooth', 620, 440, 0.22, 0.24);
+    setTimeout(() => this._tone('sawtooth', 620, 440, 0.22, 0.24), 240);
+  }
+
+  playDroneDeploy() {
+    this.unlock();
+    if (!this.ctx || this.muted) return;
+    this._tone('sine', 340, 760, 0.16, 0.14);
+  }
+
+  playBossRoar() {
+    this.unlock();
+    if (!this.ctx || this.muted) return;
+    this._tone('sawtooth', 120, 42, 0.85, 0.30);
+    this._tone('triangle', 76, 36, 0.90, 0.26);
+  }
+
   zombieGroan() {
     this.unlock();
     if (!this.ctx || this.muted) return;

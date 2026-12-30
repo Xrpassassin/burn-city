@@ -52,7 +52,16 @@ export function createNpcNavigation({ colliders = () => [], isForbidden = () => 
     a.status='queued';pending.set(a.id,{a,version:a.version,it:search({x:a.x,z:a.z},a.goal,a.id)});stats.searches++;stats.queued=pending.size;return true;
   }
   function pump(budgetMs=2,now=()=>performance.now()) {sync();const end=now()+budgetMs;let steps=0;
-    for(const [id,job] of pending){if(steps>=8||now()>end)break;const r=job.it.next();steps++;if(r.done){pending.delete(id);const a=job.a;if(a.version!==job.version)continue;a.path=r.value;a.status=r.value?'moving':'unreachable';if(!r.value)stats.failed++;}}
+    // Give yielded jobs another turn only after the other queued actors.
+    // Limit this pass to its original jobs so rotating a job cannot resume it
+    // twice in one pump, even when fewer than eight actors are waiting.
+    const initialSize=pending.size;
+    for(const [id,job] of pending){
+      if(steps>=initialSize||steps>=8||now()>end)break;
+      const r=job.it.next();steps++;
+      if(r.done){pending.delete(id);const a=job.a;if(a.version!==job.version)continue;a.path=r.value;a.status=r.value?'moving':'unreachable';if(!r.value)stats.failed++;}
+      else {pending.delete(id);pending.set(id,job);}
+    }
     stats.queued=pending.size;
   }
   function advance(a,dt,speed=1.3,now=0){sync();if(!Number.isFinite(dt)||dt<=0)return a;dt=Math.min(dt,.1);if(a.status!=='moving'||!a.path)return a;

@@ -28,7 +28,7 @@ import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, shared
 import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, MOTION, wrap, stepCitizenChatPose, sharedSocialFrameDelta, stepSharedSocialMotion } from './citizens-motion.mjs';
 import { DISTRICT_CAST, districtTargets, makeDistrict } from './citizens-district.mjs';
 import { activeNpcChatAgent, syncSharedNpcChat } from './npc-chat.mjs';
-import { makeLifeLayer, stepSharedWitnessGesture, clearSharedWitnessGesture } from './citizens-life.mjs';
+import { makeLifeLayer, stepSharedWitnessGesture, clearSharedWitnessGesture, stepDexSurvey, makeDexSurveyPresentation } from './citizens-life.mjs';
 import { makeCitizenMemory, observeVisit, recallLine } from './citizens-aion.mjs';
 import { npcRecall, npcProfile } from './npc-life-core.mjs';
 import { createCitizenLives } from './npc-city-routines.mjs';
@@ -56,6 +56,7 @@ const CROWD_POSE_ON=Q.get('crowdreaction')!=='0';
 // Optional visual only; the stock receipt and ownership are independent.
 const MART_BAG_ON=Q.get('aionbag')!=='0';
 const FIELD_LOCKER_ON=Q.get('aionlocker')!=='0';
+const DEX_SURVEY_ON=Q.get('dexsurvey')!=='0';
 const gaitAsset = file => new URL((GAIT_ON ? file : file.replace(/\.(gltf|far\.json|far\.bin)$/, '.classic.$1')) + (GAIT_ON ? '?gait=4' : '?gait=3c'), ASSETS);
 const idleSway = (a, now, out) => { const k = GAIT_ON ? 1 - a.walkWeight : 0, t = now * .001 + a.pace * 37; out.x = k * .016 * Math.sin(t * 1.3 + a.habit); out.z = k * .022 * Math.sin(t * .55 + a.pace * 11); return out; };
 const _sw = { x: 0, z: 0 };
@@ -200,6 +201,7 @@ async function init() {
   const want = model => { if (!loading[model]) loading[model] = gl.loadAsync(gaitAsset(model + '.gltf').href).then(g => { NEAR[model] = g; }).catch(e => { NEAR[model] = null; console.warn('citizens near', model, e); }); };
   const slots = [];
   const martBag=MART_BAG_ON?makeMartBagPresentation(THREE):null;
+  const dexSurvey=DEX_SURVEY_ON?makeDexSurveyPresentation(THREE):null;
   const fieldLocker=FIELD_LOCKER_ON?makeFieldLockerPresentation(THREE,c.S):null;
   const protectedArm = model => ['casual-m-b', 'keys-portrait'].includes(model) ? 'R' : null;
   const getSlot = model => {
@@ -361,8 +363,8 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
     const socialEnabled=window.__citySharedSocialEnabled===true,socialPair=socialEnabled?sharedSocialPair(window.__citySharedResidents):null;
     for (const a of agents) {
       let tx, tz, tyaw;
-      if (KO_ON && a.koHit && now - a.koHit < KO.stunMs && !a.ko) { clearCrowdPanicPose(a); a.v = 0; a.walkWeight *= .85; continue; }   // dazed by a hit
-      if (KO_ON && a.ko) { clearCrowdPanicPose(a); const k = a.ko; a.x = k.x; a.z = k.z; a.y = k.y || 0; a.yaw = k.yaw; a.v = 0; a.walkWeight = 0; a.hidden = !!k.gone; a.init = false; a.ptx = undefined; continue; }
+      if (KO_ON && a.koHit && now - a.koHit < KO.stunMs && !a.ko) { a.dexSurveyW=0;clearCrowdPanicPose(a); a.v = 0; a.walkWeight *= .85; continue; }   // dazed by a hit
+      if (KO_ON && a.ko) { clearCrowdPanicPose(a); const k = a.ko; a.x = k.x; a.z = k.z; a.y = k.y || 0; a.yaw = k.yaw; a.v = 0; a.walkWeight = 0; a.hidden = !!k.gone; a.dexSurveyW=0; a.init = false; a.ptx = undefined; continue; }
       const social=!!a.sharedSocialId&&socialEnabled;
       const sharedId=social?a.sharedSocialId:a.named?.id;
       // Server-shared preview replaces the existing actor's route, not their identity/model.
@@ -374,7 +376,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         if(!row){
           // Keep the same actor hidden while awaiting a server receipt. Do
           // not swap in a cosmetic local resident on visibility/reconnect.
-          a.hidden=true;a.walkWeight=0;a.authorityBound=false;a.sharedLifeActivity='';delete a.martBinding;delete a.martBindingCheckAt;
+          a.hidden=true;a.walkWeight=0;a.authorityBound=false;a.dexSurveyW=0;a.sharedLifeActivity='';delete a.martBinding;delete a.martBindingCheckAt;
           delete a.sharedHelpReturnRevision;delete a.sharedHelpReturnSeq;delete a.sharedHelpApproachVisual;delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedDutyW;delete a.sharedIncidentW;delete a.sharedObserveW;delete a.sharedSupportW;delete a.sharedResidentState;
           clearSharedWitnessGesture(a);
           a.sharedResidentMissing=true;a.sharedSocial=social;a.sharedSocialMeeting=false;
@@ -478,11 +480,12 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         const ww=Math.min(1,Math.max(a.v/.75,pivot>0?Math.min(.6,Math.abs(a.yawRate)*.4):0));
         a.walkWeight+=(ww*ww*(3-2*ww)-a.walkWeight)*ease;
         a.still=a.v<.08?(a.still||0)+dt:0;
+        if(sharedId==='dex')stepDexSurvey(a,row,receiptDt,{enabled:DEX_SURVEY_ON,interrupted:state!=='normal'||activeNpcChatAgent()===a||a.chatW>.02||!!a.ko||(!!a.koHit&&now-a.koHit<KO.stunMs)});
         continue;
       }
       if (a.authorityBound || a.sharedLifeActivity || a.sharedResidentMissing) {
         syncSharedNpcChat(a,null);a.tag?.classList.remove('czSharedStartled');
-        a.authorityBound=false;a.sharedSocial=false;a.sharedSocialMeeting=false;a.hidden=false;a.init=false;a.ptx=undefined;a.ptz=undefined;
+        a.authorityBound=false;a.dexSurveyW=0;a.sharedSocial=false;a.sharedSocialMeeting=false;a.hidden=false;a.init=false;a.ptx=undefined;a.ptz=undefined;
         delete a.sharedHelpReturnRevision;delete a.sharedHelpReturnSeq;delete a.sharedHelpApproachVisual;delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedDutyW;delete a.sharedIncidentW;delete a.sharedObserveW;delete a.sharedSupportW;delete a.sharedResidentState;delete a.sharedLifeActivity;delete a.sharedResidentMissing;a.entry=null;a.place=null;
         clearSharedWitnessGesture(a);delete a.sharedWitnessSeq;
         restoreSocialLocal(a);
@@ -556,6 +559,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
       lifeLayer.restore(s); s.walk.setEffectiveWeight(weight); s.idle.setEffectiveWeight(1 - weight); s.mixer.update(dt);
       lifeLayer(s, a, dt, now, P, affectNow);
     }
+    dexSurvey?.sync(slots);
     martBag?.sync(slots,window.__cityAionMartStock,window.__cityAionEconomy,window.__cityScene==='xrpl'?window.__cityRoom:null,window.__cityAionMartLocker);
     fieldLocker?.sync(window.__cityAionMartStock,window.__cityAionEconomy,window.__cityAionMartLocker,window.__cityScene==='xrpl'?window.__cityRoom:null,c.C.position,now,window.__cityLife?.aionFieldLockerLocation);
     for (const id in FAR) FAR[id].mesh.count = 0;

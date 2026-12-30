@@ -236,6 +236,11 @@ export function validSharedRoutine(row){
     (row[9]===0||row[9]===1)&&['recent-disturbance','rest-need','route-interest','role-preference'].includes(row[10])&&row[2]===0&&
     (row[0]==='calloway'?row[1]>=-9&&row[1]<=-6&&row[3]===54:row[0]==='dex'&&row[1]===4&&row[3]>=54&&row[3]<=57.5);
 }
+// This is an actual accepted arrival at Dex's existing north plaza endpoint,
+// not another simulated job/site. The server's ordinary routine stays sole authority.
+export function dexSurveyReceipt(row){
+  return validSharedRoutine(row)&&row[0]==='dex'&&row[5]===0&&row[9]===1&&row[10]==='role-preference'&&row[3]===57.5;
+}
 export function sharedRoutineActivity(row){
   if(!validSharedRoutine(row))return '';
   if(row[10]==='recent-disturbance')return row[5]?'Seeking a quieter spot':'Taking space after disturbance';

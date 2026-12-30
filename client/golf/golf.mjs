@@ -226,13 +226,20 @@ if(compactPreview){
   updateClubLabels();
 }
 const getStorage=()=>{try{return localStorage}catch{return null}};
-function setAim(n){n=clamp(Number(n)||0,-180,180);$aim.value=n;$fineAim.value=$aim.value;$('aimOut').textContent=$aim.value+'°'}
-function setPower(n){n=clamp(Math.round(Number(n)||1),1,100);$power.value=$finePower.value=n;$('powerOut').textContent=n+'%'}
+function setAim(n,editing=false){n=clamp(Number(n)||0,-180,180);$aim.value=n;if(!editing)$fineAim.value=$aim.value;$('aimOut').textContent=$aim.value+'°'}
+function setPower(n,editing=false){n=clamp(Math.round(Number(n)||1),1,100);$power.value=n;if(!editing)$finePower.value=n;$('powerOut').textContent=n+'%'}
 function resetInputs(){
   const b=game.state.ball;const c=recommend(b,course);
   $club.value=c;if(spinChoice){spinChoice.disabled=c==='putter';if(c==='putter')spinChoice.value='neutral';}setAim(0);setPower(c==='putter'?Math.max(12,Math.min(100,Math.round(Math.sqrt(distance(b,course.pin)/14)*100))):95);
 }
 on($aim,'input',()=>setAim($aim.value));on($power,'input',()=>setPower($power.value));
+// Feed the range and coalesced map preview before blur. Leave the number
+// field alone while editing so typing a decimal or a minus sign still works.
+for(const [field,set] of [[$fineAim,setAim],[$finePower,setPower]]){
+  on(field,'input',()=>{
+    if(field.validity.valid&&Number.isFinite(field.valueAsNumber))set(field.valueAsNumber,true);
+  });
+}
 on($fineAim,'change',()=>setAim($fineAim.value));on($finePower,'change',()=>setPower($finePower.value));
 on($club,'change',()=>{releaseGesture();if($club.value==='putter')setPower(Math.max(8,Math.min(100,Math.round(Math.sqrt(distance(game.state.ball,course.pin)/14)*100))));if(spinChoice){spinChoice.disabled=$club.value==='putter';if($club.value==='putter')spinChoice.value='neutral';}});
 on($('controls'),'submit',e=>{e.preventDefault();if(gestureMode)return;setAim($fineAim.value);setPower($finePower.value);takeShot(Number($aim.value),Number($power.value));});

@@ -43,6 +43,8 @@ jobs:
           GOLF_SHOTS=/tmp/golf-shots node scripts/golf-practice-browser.mjs http://127.0.0.1:8382
           GOLF_SHOTS=/tmp/golf-shots node scripts/golf-flight-trace-browser.cjs http://127.0.0.1:8382
           GOLF_SHOTS=/tmp/golf-shots node scripts/golf-fine-browser.mjs http://127.0.0.1:8382
+          mkdir -p /tmp/golf-shots/live-fine
+          GOLF_SHOTS=/tmp/golf-shots/live-fine node scripts/golf-live-fine-browser.cjs http://127.0.0.1:8382
           GOLF_SHOTS=/tmp/golf-shots node scripts/golf-wind-browser.mjs http://127.0.0.1:8382
           GOLF_SHOTS=/tmp/golf-shots node scripts/golf-club-browser.mjs http://127.0.0.1:8382
           GOLF_SHOTS=/tmp/golf-shots node scripts/golf-swing-browser.mjs http://127.0.0.1:8382

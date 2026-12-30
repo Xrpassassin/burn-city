@@ -61,10 +61,33 @@ function route(G, a, b) {   // Dijkstra -> polyline of points
 function lane(pts, off) { return pts.map((p, i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1; return { x: p.x - dz / l * off, z: p.z + dx / l * off }; }); }
 
 // ------------------------------------------------------------ models
+// Static +Z fascia. Depths measured from the cab face (EMS stripe projects 10 mm).
+function cabFront(fire) {
+  const nose = fire ? 4.5 : 3.11, glass = fire ? 4.5 : 3;
+  const w = fire ? 2.4 : 2.1, y = fire ? 1.34 : 1.11;
+  const grille = w * .46, h = fire ? .86 : .52;
+  const steel = 0xb6bec2, rubber = 0x242d36, enamel = fire ? 0xc8201a : 0xf4f4f2;
+  const parts = [
+    box(w, fire ? .24 : .18, .07, 0, .64, nose - .008, steel),
+    box(grille, h, .04, 0, y, nose - .003, steel),
+    box(grille - .08, h - .08, .03, 0, y, nose + .006, 0x131a20),
+    box(.075, fire ? .66 : .56, .04, 0, fire ? 2.42 : 1.77, glass, enamel),
+    box(w - .1, .065, .04, 0, fire ? 2.715 : 2.015, glass + .004, enamel),
+  ];
+  for (const row of [-1.5, -.5, .5, 1.5])
+    parts.push(box(grille - .08, .032, .02, 0, y + row * (h - .08) / 5, nose + .016, 0x82909a));
+  for (const side of [-1, 1]) {
+    const x = side * w * .36;
+    parts.push(box(.46, .25, .04, x, y, nose - .003, rubber),
+      box(.29, .16, .02, x - side * .045, y, nose + .015, 0xfff3ce),
+      box(.065, .16, .02, x + side * .155, y, nose + .015, 0xf69328));
+  }
+  return parts;
+}
 const MODELS = {
   police: () => merge([box(1.85, .55, 4.6, 0, .55, 0, 0xf2f4f6), box(1.87, .3, 1.6, 0, .6, 0, 0x14161a), box(1.6, .5, 2.2, 0, 1.05, -.2, 0x10141c), box(1.62, .05, 2.1, 0, 1.31, -.2, 0xf2f4f6), box(1.9, .12, .12, 0, .45, 2.33, 0x222222), ...wheels([-.9, .9], [-1.45, 1.45])]),
-  fire: () => merge([box(2.4, 1.6, 2.6, 0, 1.3, 3.2, 0xc8201a), box(2.3, .7, 2.4, 0, 2.4, 3.3, 0x14181f), box(2.5, 2.0, 6.2, 0, 1.5, -1.3, 0xc8201a), box(2.52, .14, 6.22, 0, 1.0, -1.3, 0xf2f0e6), box(.5, .3, 6.6, -.45, 2.7, -1.1, 0xc0c4ca), box(.5, .3, 6.6, .45, 2.7, -1.1, 0xc0c4ca), ...Array.from({ length: 9 }, (_, i) => box(1.3, .08, .08, 0, 2.86, -4.1 + i * .75, 0xc0c4ca)), ...wheels([-1.15, 1.15], [3.2, -2.6, -3.6], .5)]),
-  ambulance: () => merge([box(2.1, 1.0, 1.8, 0, 1.0, 2.2, 0xf4f4f2), box(2.0, .6, 1.4, 0, 1.75, 2.3, 0x10141c), box(2.2, 2.3, 3.8, 0, 1.45, -.6, 0xf4f4f2), box(2.22, .3, 3.82, 0, 1.1, -.6, 0xd8241a), box(2.22, .3, 1.82, 0, 1.1, 2.2, 0xd8241a), ...wheels([-1, 1], [2.1, -1.6], .42)]),
+  fire: () => merge([box(2.4, 1.6, 2.6, 0, 1.3, 3.2, 0xc8201a), box(2.3, .7, 2.4, 0, 2.4, 3.3, 0x14181f), box(2.5, 2.0, 6.2, 0, 1.5, -1.3, 0xc8201a), box(2.52, .14, 6.22, 0, 1.0, -1.3, 0xf2f0e6), box(.5, .3, 6.6, -.45, 2.7, -1.1, 0xc0c4ca), box(.5, .3, 6.6, .45, 2.7, -1.1, 0xc0c4ca), ...Array.from({ length: 9 }, (_, i) => box(1.3, .08, .08, 0, 2.86, -4.1 + i * .75, 0xc0c4ca)), ...wheels([-1.15, 1.15], [3.2, -2.6, -3.6], .5), ...cabFront(true)]),
+  ambulance: () => merge([box(2.1, 1.0, 1.8, 0, 1.0, 2.2, 0xf4f4f2), box(2.0, .6, 1.4, 0, 1.75, 2.3, 0x10141c), box(2.2, 2.3, 3.8, 0, 1.45, -.6, 0xf4f4f2), box(2.22, .3, 3.82, 0, 1.1, -.6, 0xd8241a), box(2.22, .3, 1.82, 0, 1.1, 2.2, 0xd8241a), ...wheels([-1, 1], [2.1, -1.6], .42), ...cabFront(false)]),
 };
 const LIGHTBAR = { police: [.95, 1.42, -.2, 1.3], fire: [1.0, 3.25, 3.4, 2.1], ambulance: [.9, 2.65, 1.1, 1.8] };
 const PCOL = { cop: [0x1a2a4a, 0x10182a, 0x1a2a4a, 0x0c0e14], fire: [0xc8a24a, 0x2a2a2a, 0xffd23a, 0x14100a], medic: [0x2a6ad8, 0x1a2a4a, 0xf4f4f2, 0x14161a], suspect: [0x3a3a3a, 0x202020, 0x202020, 0x101010], fan: [0xe0a030, 0x22252b, 0x22252b, 0x16181e] };

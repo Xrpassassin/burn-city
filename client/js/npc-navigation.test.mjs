@@ -21,3 +21,55 @@ const corner=createNpcNavigation({colliders:()=>[{x:1,z:0,r:.6,h:2},{x:0,z:1,r:.
 const invalid=nav.agent('resident-5',0,0);nav.request(invalid,{x:20,z:0});assert.equal(invalid.status,'unreachable');
 assert.equal(nav.request(a,{x:NaN,z:0}),false);
 console.log('NPC navigation: obstacles, independent routes, live replanning, water, no corner cutting or teleports passed');
+
+// A yielded long search must not hold up cheap routes behind it on a slow
+// render thread. Real layout/tower circles and recorded short Dex endpoints
+// make the scheduler regression deterministic without using a timing race.
+const {readFileSync}=await import('node:fs');
+const {buildFightLayout}=await import('./city-layout-core.mjs');
+const text=readFileSync(new URL('../data.js',import.meta.url),'utf8');
+const layout=buildFightLayout(JSON.parse(text.slice(text.indexOf('{'),text.lastIndexOf('}')+1)));
+const towers=layout.nodes.map(n=>({x:n.x,z:n.z,r:n.w*1.05,h:n.h*.42}));
+const options={colliders:()=>towers};
+const fair=createNpcNavigation(options);
+const points=layout.streets.filter(s=>s.a&&s.b).flatMap(s=>[s.a,s.b]).map(p=>fair.stand(p)).filter(Boolean);
+const specs=[];
+for(const p of points)for(const q of points){
+  if(specs.length>=12||Math.hypot(p.x-q.x,p.z-q.z)<180||fair.segment(p,q))continue;
+  specs.push({id:'long-'+specs.length,start:p,goal:q});
+}
+assert.equal(specs.length,12);
+const short={start:{x:-136.73536506790845,z:164.16845567650617},goal:{x:-139.69094715455833,z:161.16918243134668}};
+assert.ok(fair.segment(short.start,short.goal));
+for(let i=0;i<12;i++)specs.push({id:'short-'+i,...short});
+function requestSpec(n,s){const a=n.agent(s.id,s.start.x,s.start.z);assert(n.request(a,s.goal));return a;}
+function oneResume(n){let t=0;n.pump(2,()=>t+=1.1);}
+const fairJobs=specs.map(s=>requestSpec(fair,s));
+for(let i=0;i<specs.length;i++)oneResume(fair);
+assert.ok(fairJobs.slice(12).every(a=>a.status==='moving'),'every short route first-served after at most one queue pass');
+assert.ok(fairJobs.slice(0,12).some(a=>a.status==='queued'),'long searches still in progress when short tail is served');
+for(let i=0;i<1500&&fair.stats.queued;i++)oneResume(fair);
+assert.equal(fair.stats.queued,0);
+let standaloneExpansions=0;
+for(let i=0;i<specs.length;i++){
+  const single=createNpcNavigation(options),job=requestSpec(single,specs[i]);drain(single);
+  assert.deepEqual({status:fairJobs[i].status,path:fairJobs[i].path},{status:job.status,path:job.path},'each route matches its isolated completion on identical geometry');
+  standaloneExpansions+=single.stats.expanded;
+}
+assert.equal(fair.stats.expanded,standaloneExpansions,'no duplicated expansion work');
+const small=createNpcNavigation(options),long=requestSpec(small,specs[0]);
+small.pump(2,()=>0);assert.equal(long.status,'queued');assert.equal(small.stats.expanded,64,'lone yielded job resumed just once');
+small.cancel(long);
+assert.equal(long.status,'idle');assert.equal(long.path,null);small.pump(2,()=>0);
+assert.equal(small.stats.queued,0);assert.equal(small.stats.expanded,64,'cancelled search never resumed');
+const cap=createNpcNavigation(options),direct=Array.from({length:10},(_,i)=>requestSpec(cap,{id:'cap-'+i,...short}));
+cap.pump(2,()=>0);assert.equal(direct.filter(a=>a.status==='moving').length,8);
+oneResume(cap);assert.equal(direct.filter(a=>a.status==='moving').length,9);
+oneResume(cap);assert.equal(direct.filter(a=>a.status==='moving').length,10);
+assert.equal(cap.stats.queued,0);
+const replace=createNpcNavigation(options),old=requestSpec(replace,specs[0]);
+replace.pump(2,()=>0);assert.equal(old.status,'queued');
+const oldVersion=old.version;assert.ok(replace.request(old,specs[0].start));assert.equal(old.version,oldVersion+1);
+replace.pump(2,()=>0);assert.deepEqual(old.path,[specs[0].start]);assert.equal(old.status,'moving');
+assert.equal(replace.stats.queued,0);assert.equal(replace.stats.expanded,64,'superseded old generator did not resume');
+console.log('NPC navigation: fair first service, identical isolated routes, deadline/8-resume cap, cancellation and replacement passed');

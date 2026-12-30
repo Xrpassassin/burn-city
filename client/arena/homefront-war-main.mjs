@@ -18,13 +18,55 @@ import { createWarTouchControls } from './homefront-war-touch.mjs';
 const FORT_ORDER = ['sandbag', 'wire', 'trench', 'ammo', 'guardpost', 'artillery'];
 const FORT_COSTS = { sandbag: 25, wire: 20, trench: 35, ammo: 30, guardpost: 40, artillery: 50 };
 const SURVIVOR_ROLES = ['guard', 'scavenger', 'medic', 'artillery'];
-const ZOMBIE_GLBS = [
-  './assets/zombies/quaternius-zombie.glb',
-  './assets/zombies/zombie-aiden.glb',
-  './assets/zombies/zombie-hazmat.glb',
-  './assets/zombies/zombie-ash.glb',
-  './assets/zombies/zombie-rust.glb',
-];
+// Realistic, rigged CC-BY infected only (see assets/zombies/ATTRIBUTION-SKETCHFAB.md).
+// The blocky Quaternius / Ash / Rust / Frost models are intentionally NOT used in Homefront: Zombie War.
+const ZOMBIE_MODELS = {
+  aiden: {
+    url: './assets/zombies/zombie-aiden.glb',
+    clips: { idle: ['Idle'], walk: ['Walk1'], run: ['Walk1'], attack: ['Attack1.001'] },
+    head: /^head\.?x/i, eyes: /^Sphere/i,
+  },
+  hazmat: {
+    url: './assets/zombies/zombie-hazmat.glb',
+    clips: { idle: ['Zombie_Idle'], walk: ['Zombie_Walk_Root'], run: ['Zombie_Walk_Root'], attack: ['Zombie_Skill'] },
+    head: /Head_06$/i, eyes: null,
+  },
+  thin: {
+    url: './assets/zombies/zombie-thin.glb',
+    clips: { idle: ['idle'], walk: ['walk2', 'walk'], run: ['run', 'walk2'], attack: ['attack1_r', 'attack1_l'] },
+    head: /^head$/i, eyes: null,
+  },
+};
+// Each archetype gets its own designated realistic model (+ scale / grime tint for readability).
+const ZOMBIE_ARCHETYPE_LOOK = {
+  shambler: { model: 'aiden', height: 1.80, tint: 0xffffff },
+  sprinter: { model: 'thin', height: 1.74, tint: 0xf0e6e0 },
+  brute:    { model: 'hazmat', height: 2.18, tint: 0xd9d2b8 },
+  spitter:  { model: 'aiden', height: 1.84, tint: 0xc6d6a6 },
+  breaker:  { model: 'hazmat', height: 2.42, tint: 0xb9a79c },
+};
+const zombieLook = type => ZOMBIE_ARCHETYPE_LOOK[type] || ZOMBIE_ARCHETYPE_LOOK.shambler;
+
+// Gameplay moves zombies server-side; strip horizontal root/hip travel so walk cycles stay in place.
+function stripHorizontalRootMotion(clip) {
+  const c = clip.clone();
+  for (const track of c.tracks) {
+    if (!track.name.endsWith('.position') || !/(root|hips|armature)/i.test(track.name)) continue;
+    const v = track.values;
+    if (!v || v.length < 6) continue;
+    const x = v[0], z = v[2];
+    for (let i = 0; i < v.length; i += 3) { v[i] = x; v[i + 2] = z; }
+  }
+  return c;
+}
+
+function findClip(anims, names) {
+  for (const n of names || []) {
+    const c = anims.find(a => a.name === n);
+    if (c) return c;
+  }
+  return null;
+}
 
 const $ = id => document.getElementById(id);
 
@@ -109,7 +151,7 @@ export class HomefrontWarApp {
     this.hintUntil = 0;
 
     // 3D entity pools
-    this.zombieTemplates = [];
+    this.zombieTemplates = new Map(); // model id -> { id, spec, scene, animations }
     this.zombies = new Map(); // id -> { id, type, group, mixer, walkAction, idleAction, x, z, yaw, hp, maxHp, spotted }
     this.remotePlayers = new Map();
     this.survivorActors = new Map(); // id -> { id, name, role, group, x, z, yaw, hp, downed, shootCd }
@@ -394,17 +436,32 @@ export class HomefrontWarApp {
     }
   }
 
-  _attachZombieEyes(group, type) {
-    if (group.userData.eyeMat) return;
-    const eyeMat = new THREE.MeshBasicMaterial({ color: type === 'breaker' || type === 'brute' ? 0xffaa22 : 0xff2c24 });
-    const eyeGeo = new THREE.SphereGeometry(0.045, 6, 6);
-    const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
-    const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
-    const eyeY = type === 'breaker' || type === 'brute' ? 2.02 : 1.56;
-    eyeL.position.set(-0.085, eyeY, 0.24);
-    eyeR.position.set(0.085, eyeY, 0.24);
-    group.add(eyeL, eyeR);
-    group.userData.eyeMat = eyeMat;
+  _attachZombieEyes(z, tpl) {
+    // Night glow uses the model's OWN eyeball meshes (Aiden ships two eye spheres), so the glow sits
+    // exactly in the eye sockets and follows the head animation. Models without separate eyeballs
+    // (Hazmat hood, Thin) get no added glow geometry: floating glow spheres read as ugly blobs.
+    const eyes = [];
+    z.eyes = eyes;
+    z.group.userData.eyeMat = null;
+    if (!z.model || !tpl.spec.eyes) return;
+    z.model.traverse(o => {
+      if (!o.isMesh) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      if (!mats.some(m => m && tpl.spec.eyes.test(m.name || ''))) return;
+      const m = new THREE.MeshStandardMaterial({
+        color: 0x2a0806, emissive: z.type === 'spitter' ? 0x8dff3a : 0xff2a1a,
+        emissiveIntensity: 0, roughness: 0.35, metalness: 0,
+      });
+      o.material = m;
+      eyes.push({ mesh: o, mat: m });
+    });
+  }
+
+  _updateZombieEyes(z) {
+    if (!z.eyes || !z.eyes.length) return;
+    const nf = this.world?.nightFactor ?? 0;
+    const glow = Math.max(0, Math.min(1, (nf - 0.25) / 0.5));
+    for (const e of z.eyes) e.mat.emissiveIntensity = glow * 1.8;
   }
 
   toast(msg, dur = 2600) {
@@ -455,67 +512,127 @@ export class HomefrontWarApp {
 
   _loadZombieModels() {
     const loader = new GLTFLoader();
-    for (const url of ZOMBIE_GLBS) {
-      loader.load(url, gltf => {
-        const animations = GC.pick(gltf.animations || []);
-        this.zombieTemplates.push({ scene: gltf.scene, animations });
-        // Upgrade any already-spawned placeholder zombies
-        for (const z of this.zombies.values()) {
-          if (z.isFallback) this._upgradeZombieVisual(z);
-        }
+    for (const [id, spec] of Object.entries(ZOMBIE_MODELS)) {
+      loader.load(spec.url, gltf => {
+        const animations = GC.pick(gltf.animations || []).map(stripHorizontalRootMotion);
+        this.zombieTemplates.set(id, { id, spec, scene: gltf.scene, animations });
+        // Re-evaluate every zombie: fallbacks get a model, and zombies shown on an interim
+        // realistic model switch to their archetype's designated model once it arrives.
+        for (const z of this.zombies.values()) this._upgradeZombieVisual(z);
       }, undefined, () => {});
     }
   }
 
   _makeFallbackZombie(type) {
+    // Invisible stand-in only while the realistic GLBs stream in (never a visible blocky box).
     const g = new THREE.Group();
-    const cols = { shambler: 0x5c6e4c, sprinter: 0x8a5244, brute: 0x454a52, spitter: 0x628c3b, breaker: 0x6e3a32 };
-    const mat = new THREE.MeshStandardMaterial({ color: cols[type] || 0x5c6e4c, roughness: 0.88 });
-    const sc = type === 'brute' ? 1.35 : type === 'breaker' ? 1.5 : type === 'sprinter' ? 0.92 : 1.0;
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.55 * sc, 0.85 * sc, 0.32 * sc), mat);
-    torso.position.y = 1.15 * sc; torso.castShadow = true;
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.34 * sc, 0.34 * sc, 0.34 * sc), mat);
-    head.position.y = 1.76 * sc; head.castShadow = true;
-    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.45 * sc, 0.75 * sc, 0.28 * sc), new THREE.MeshStandardMaterial({ color: 0x3b3530 }));
-    legs.position.y = 0.38 * sc;
-    const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.55 * sc, 10), new THREE.MeshBasicMaterial({ color: 0x1a1510, transparent: true, opacity: 0.35 }));
-    shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.04;
-    g.add(torso, head, legs, shadow);
+    g.name = 'zombie-loading';
+    g.visible = false;
     return g;
   }
 
+  _pickZombieTemplate(z) {
+    const want = zombieLook(z.type).model;
+    if (this.zombieTemplates.has(want)) return this.zombieTemplates.get(want);
+    // Designated model still loading: show another realistic model meanwhile, never a box.
+    for (const id of ['aiden', 'thin', 'hazmat']) if (this.zombieTemplates.has(id)) return this.zombieTemplates.get(id);
+    return null;
+  }
+
   _upgradeZombieVisual(z) {
-    if (!this.zombieTemplates.length) return;
-    const tpl = this.zombieTemplates[Math.abs(z.numId) % this.zombieTemplates.length];
+    const tpl = this._pickZombieTemplate(z);
+    if (!tpl) return;
+    if (z.modelId === tpl.id) return;
+    const look = zombieLook(z.type);
     const model = SkeletonUtils.clone(tpl.scene);
+    model.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(model);
     const h = Math.max(0.5, box.max.y - box.min.y);
-    const targetH = z.type === 'breaker' ? 2.55 : z.type === 'brute' ? 2.25 : z.type === 'sprinter' ? 1.65 : 1.82;
-    const s = targetH / h;
+    const s = look.height / h;
     model.scale.setScalar(s);
     model.position.y = -box.min.y * s;
-    model.traverse(ch => { if (ch.isMesh) { ch.castShadow = true; ch.userData.zombieId = z.id; } });
+    const tint = new THREE.Color(look.tint);
+    model.traverse(ch => {
+      if (!ch.isMesh) return;
+      ch.castShadow = true;
+      ch.receiveShadow = true;
+      ch.frustumCulled = false; // skinned bounds can lag the pose
+      ch.userData.zombieId = z.id;
+      const mats = Array.isArray(ch.material) ? ch.material : [ch.material];
+      const tuned = mats.map(m => {
+        if (!m) return m;
+        const c = m.clone();
+        if (c.color) c.color.multiply(tint);
+        // Gritty, weathered skin/cloth: keep PBR maps but avoid plastic shine.
+        if ('roughness' in c) c.roughness = Math.max(c.roughness ?? 1, c.roughnessMap ? 0.9 : 0.96);
+        if ('metalness' in c && !c.metalnessMap) c.metalness = Math.min(c.metalness ?? 0, 0.05);
+        if ('envMapIntensity' in c) c.envMapIntensity = tpl.id === 'thin' ? 0.18 : 0.4;
+        if ('specularIntensity' in c) c.specularIntensity = tpl.id === 'thin' ? 0.25 : 0.6;
+        return c;
+      });
+      ch.material = Array.isArray(ch.material) ? tuned : tuned[0];
+    });
 
     const mixer = new THREE.AnimationMixer(model);
-    const walkClip = tpl.animations.find(a => /walk|run/i.test(a.name)) || tpl.animations[0];
-    const idleClip = tpl.animations.find(a => /idle/i.test(a.name)) || walkClip;
-    const walkAction = walkClip ? mixer.clipAction(walkClip) : null;
-    const idleAction = idleClip ? mixer.clipAction(idleClip) : null;
+    const anims = tpl.animations;
+    const clips = {
+      idle: findClip(anims, tpl.spec.clips.idle),
+      walk: findClip(anims, tpl.spec.clips.walk),
+      run: findClip(anims, tpl.spec.clips.run),
+      attack: findClip(anims, tpl.spec.clips.attack),
+    };
+    clips.walk = clips.walk || clips.run || anims[0] || null;
+    clips.idle = clips.idle || clips.walk;
+    clips.run = clips.run || clips.walk;
+    clips.attack = clips.attack || clips.idle;
+    const actions = {};
+    for (const [k, clip] of Object.entries(clips)) if (clip) actions[k] = mixer.clipAction(clip);
     const zid = z.id;
-    if (walkAction && walkClip) {
-      walkAction.time = ZG.startPhase(zid) * walkClip.duration;
-      walkAction.timeScale = ZG.walkRate(z.type === 'sprinter' ? 5.2 : 2.8, walkClip);
-      GC.fadeIn(walkAction, .18);
+    if (actions.walk && clips.walk) {
+      actions.walk.time = ZG.startPhase(zid) * clips.walk.duration;
+      actions.walk.timeScale = ZG.walkRate(z.type === 'sprinter' ? 5.2 : 2.8, clips.walk, zid);
     }
+    if (actions.run && clips.run && z.type === 'sprinter') actions.run.timeScale = ZG.walkRate(5.2, clips.run, zid, true);
 
-    z.group.clear();
-    const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.6, 10), new THREE.MeshBasicMaterial({ color: 0x181410, transparent: true, opacity: 0.35 }));
-    shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.04;
-    z.group.add(model, shadow);
+    // Keep blob shadow; drop old model / placeholder.
+    const shadow = z.group.children.find(c => c.userData.isBlobShadow) || null;
+    for (const c of [...z.group.children]) if (c !== shadow) z.group.remove(c);
+    z.group.add(model);
+    if (!shadow) {
+      const sh = new THREE.Mesh(new THREE.CircleGeometry(0.6, 10), new THREE.MeshBasicMaterial({ color: 0x181410, transparent: true, opacity: 0.35 }));
+      sh.rotation.x = -Math.PI / 2; sh.position.y = 0.04;
+      sh.userData.isBlobShadow = true;
+      z.group.add(sh);
+    }
+    z.group.visible = true;
+    z.model = model;
+    z.modelId = tpl.id;
     z.mixer = mixer;
-    z.walkAction = walkAction;
-    z.idleAction = idleAction;
+    z.actions = actions;
+    z.clips = clips;
+    z.currentAction = null;
+    z.walkAction = actions.walk || null;
+    z.idleAction = actions.idle || null;
     z.isFallback = false;
+    this._setZombieAnim(z, 'walk', 0);
+    this._attachZombieEyes(z, tpl);
+  }
+
+  _setZombieAnim(z, name, fade = 0.2) {
+    const next = z.actions?.[name] || z.actions?.walk;
+    if (!next || z.currentAction === next) return;
+    if (!z.currentAction) {
+      next.enabled = true;
+      next.setEffectiveWeight(1);
+      next.play();
+    } else {
+      next.enabled = true;
+      next.setEffectiveWeight(1);
+      next.play();
+      z.currentAction.crossFadeTo(next, fade, false);
+    }
+    z.currentAction = next;
+    z.animName = name;
   }
 
   _connect() {
@@ -672,9 +789,7 @@ export class HomefrontWarApp {
       if (!z) {
         const g = new THREE.Group();
         const fb = this._makeFallbackZombie(zd.type);
-        fb.traverse(c => { if (c.isMesh) c.userData.zombieId = zd.id; });
         g.add(fb);
-        this._attachZombieEyes(g, zd.type);
         g.position.set(zd.x, getTerrainHeight(zd.x, zd.z), zd.z);
         this.scene.add(g);
         z = {
@@ -685,7 +800,7 @@ export class HomefrontWarApp {
           mixer: null, walkAction: null, idleAction: null,
         };
         this.zombies.set(zd.id, z);
-        if (this.zombieTemplates.length) this._upgradeZombieVisual(z);
+        this._upgradeZombieVisual(z);
       } else {
         z.tx = zd.x; z.tz = zd.z; z.hp = zd.hp; z.spotted = !!zd.spotted;
       }
@@ -1409,6 +1524,27 @@ export class HomefrontWarApp {
     return { moving, sprinting };
   }
 
+  _groundZombieFeet(z) {
+    // Keep the soles on the terrain: animated poses differ from the bind-pose bounds used at spawn.
+    // Uses the posed skinned-mesh bounds (the actual lowest vertex), sampled a few times a second.
+    if (!z.model) return;
+    const now = performance.now();
+    if (z.groundCheckAt && now < z.groundCheckAt) return;
+    z.groundCheckAt = now + 120;
+    z.model.updateMatrixWorld(true);
+    let minY = Infinity;
+    z.model.traverse(o => {
+      if (!o.isMesh) return;
+      let box;
+      if (o.isSkinnedMesh) { o.computeBoundingBox(); box = o.boundingBox.clone().applyMatrix4(o.matrixWorld); }
+      else { box = new THREE.Box3().setFromObject(o); }
+      if (box.min.y < minY) minY = box.min.y;
+    });
+    if (!Number.isFinite(minY)) return;
+    const delta = z.group.position.y - minY;
+    if (Math.abs(delta) > 0.004 && Math.abs(delta) < 0.6) z.model.position.y += delta;
+  }
+
   _updateEntities(dt) {
     for (const z of this.zombies.values()) {
       z.x += (z.tx - z.x) * Math.min(1, dt * 4.5);
@@ -1424,7 +1560,24 @@ export class HomefrontWarApp {
       } else {
         z.group.rotation.x = 0;
       }
-      if (z.mixer) z.mixer.update(dt);
+      if (z.mixer) {
+        const movingNow = Math.hypot(z.tx - z.x, z.tz - z.z) > 0.12;
+        const distP = Math.hypot(this.pos.x - z.x, this.pos.z - z.z);
+        const attacking = this.deployed && !this.inTruck && !this.activeVehicleId && distP < 2.4;
+        if (attacking) {
+          // Face the player while swiping at them.
+          z.yaw = ZG.easeYaw(z.yaw, Math.atan2(this.pos.x - z.x, this.pos.z - z.z), dt);
+          z.group.rotation.y = z.yaw;
+          this._setZombieAnim(z, 'attack', 0.15);
+        } else if (movingNow) {
+          this._setZombieAnim(z, z.type === 'sprinter' ? 'run' : 'walk', 0.2);
+        } else {
+          this._setZombieAnim(z, 'idle', 0.25);
+        }
+        z.mixer.update(dt);
+        this._groundZombieFeet(z);
+        this._updateZombieEyes(z);
+      }
 
       if (this.deployed && !this.inTruck && !this.activeVehicleId && Math.hypot(this.pos.x - z.x, this.pos.z - z.z) < 2.1) {
         this.hp = Math.max(0, this.hp - 14 * dt);

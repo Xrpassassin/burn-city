@@ -19,3 +19,5 @@ The original `zombie-ash.glb`, `zombie-frost.glb`, `zombie-rust.glb` and `quater
 ## License reminder
 
 Creative Commons Attribution permits commercial reuse and adaptations, **with proper credit, license links and indication of modifications**. This notice must stay visible to end users. No asset is claimed as original BURN City artwork. Third-party animations may carry additional provenance considerations: retain named creators and source pages and verify licensed usage of supplied animation data.
+
+**Homefront: Zombie War:** the same three realistic infected are used there too — Aiden Studios for shamblers and spitters, Rosswet Mobile Thin Zombie for sprinters, and LxNazarov Hazmat for brutes and breakers. Models are rescaled per archetype and tinted slightly; horizontal root/hip travel is removed at runtime. The blocky Quaternius, Ash, Rust and Frost models are not used in Homefront: Zombie War.

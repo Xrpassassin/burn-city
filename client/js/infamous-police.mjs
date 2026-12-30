@@ -74,17 +74,28 @@ export function makeInfamousPolice() {
     C.updateMatrixWorld(); pv.multiplyMatrices(C.projectionMatrix, C.matrixWorldInverse); frustum.setFromProjectionMatrix(pv);
     const want = pursuits.map(p => ({ ...p, want: wantedCruisers(p.heat, p.ev), camDist: p.pos ? Math.hypot(p.pos.x - cam.x, p.pos.z - cam.z) : 1e9, target: chaseTarget(p.pos, p.ev, p.seen) }))
       .filter(p => p.target && (p.local || p.camDist < POLICE.viewCull + 60));
-    const share = allocate(want, tierCap(w.TIER || window.__city?.TIER));
+    const cap = tierCap(w.TIER || window.__city?.TIER);
+    const share = allocate(want, cap);
     const byId = new Map(want.map(p => [p.id, p]));
     // Cars whose pursuit ended or shrank head off.
     for (const id of new Set(cars.map(c => c.id))) {
       const mine = cars.filter(c => c.id === id && c.state !== 'leave'), n = share.get(id) ?? 0;
       for (let j = n; j < mine.length; j++) leave(k, mine[j], cam);
     }
-    // Top up (one spawn per frame keeps the cost flat).
-    for (const p of want) {
+    // Departing cars still occupy mesh slots until removed. Top up one per frame.
+    // A finished exit may stay on camera indefinitely. Reuse one stopped
+    // group in place only after a successful plan, never interrupt a moving exit.
+    const idle = cars.length === cap && cars.find(c => c.state === 'leave' &&
+      c.speed === 0 && (!c.path || c.i >= c.path.length - 1) && now - c.leaveAt >= POLICE.rerouteMs &&
+      now >= (c.retryAt ?? 0) && inView(C, c.x, c.z));
+    if (cars.length < cap || idle) for (const p of want) {
       const have = cars.filter(c => c.id === p.id && c.state !== 'leave').length;
-      if (have < (share.get(p.id) ?? 0)) { spawn(k, p.id, p.target, cam, C, ground); break; }
+      if (have >= (share.get(p.id) ?? 0)) continue;
+      if (!idle) spawn(k, p.id, p.target, cam, C, ground);
+      else if (plan(k, idle, p.target)) {
+        idle.id = p.id; idle.state = 'in'; idle.plannedAt = now; idle.leaveTo = null;
+      } else idle.retryAt = now + POLICE.rerouteMs;
+      break;
     }
     let nearest = Infinity;
     const flash = Math.floor(now / 140) % 2 === 0;

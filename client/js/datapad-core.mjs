@@ -59,3 +59,38 @@ export function trackerLine({ tour = null, saga = [], missions = [], idle = '' }
   const m = missions[0]; if (m) return { kind: 'mission', text: m.ready ? `Turn in: ${m.title}` : m.title, point: null };
   return idle ? { kind: 'idle', text: idle, point: null } : null;
 }
+
+// Read-only next-leg advice for the main Far Wake story. Canonical objective,
+// station and gate tables are supplied by the flight context; the accepted
+// view must still describe this system. A plot never starts a quest or jump.
+export function storyLeg(view, system, { systems, stations, objectives, stationEnabled = true } = {}) {
+  const here = systems && Object.hasOwn(systems, system) ? systems[system] : null;
+  const id = view?.saga?.obj;
+  if (!here || !stations || view?.system !== system || !objectives || !Object.hasOwn(objectives, id) ||
+      !Array.isArray(view.saga.objectives) || !view.saga.objectives.some(o => o?.main === true && o.id === id)) return null;
+  const objective = objectives[id];
+  if (objective.side || objective.kind === 'done') return null;
+  const leg = (waypoint, label) => ({ objective: id, waypoint, label });
+  let station = null, target;
+  if (objective.kind === 'reach') target = objective.at?.system;
+  else if (objective.kind === 'talk') {
+    if (!['sela', 'dax'].includes(objective.npc) || !stationEnabled) return null;
+    station = stations['burn-station']; target = station?.system;
+  } else if (objective.kind === 'dock' || objective.kind === 'deliver') {
+    if (!Object.hasOwn(stations, objective.station)) return null;
+    station = stations[objective.station]; target = station.system;
+  } else return null;
+  if (!Object.hasOwn(systems, target)) return null;
+  if (target !== system) return Object.hasOwn(here.gates, target)
+    ? leg('gof:gate:' + target, systems[target].name + ' gate') : null;
+  if (objective.kind === 'reach') return leg('gof:saga', 'Ember Ledger wreck');
+  if (objective.kind === 'deliver') {
+    const cargo = view.cargo;
+    if (!cargo || typeof cargo !== 'object' || objective.good !== 'ore') return null;
+    const count = cargo.ore ?? 0;
+    if (!Number.isSafeInteger(count) || count < 0) return null;
+    if (count < objective.n) return here.field ? leg('gof:field', 'Ashfall ore field') : null;
+  }
+  if (station.id === 'burn-station') return stationEnabled ? leg('burn-station', station.name) : null;
+  return here.stations.includes(station.id) ? leg('gof:st:' + station.id, station.name) : null;
+}

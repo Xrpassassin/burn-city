@@ -24,7 +24,7 @@ const koView = (a, now) => {
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, sharedResidentRequired, sharedResidentRow, SHARED_OFFICER, socialResidentSlots, sharedSocialPair, sharedSocialActivity, sharedRoutineActivity, validSharedRoutine, validSharedWithdrawal, sharedOfficerActivity, validOfficerRoutine, preserveSocialLocal, restoreSocialLocal, citizenRenderYaw, ambientCitizenPaintable, ambientCitizenTransform } from './citizens-core.mjs';
+import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, sharedResidentRequired, sharedResidentRow, SHARED_OFFICER, socialResidentSlots, sharedSocialPair, sharedSocialActivity, sharedRoutineActivity, validSharedRoutine, validSharedWithdrawal, sharedOfficerActivity, validOfficerRoutine, preserveSocialLocal, restoreSocialLocal, citizenRenderYaw, ambientCitizenPaintable, ambientCitizenTransform, layoutAmbientCitizenTags } from './citizens-core.mjs';
 import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, MOTION, wrap, stepCitizenChatPose, sharedSocialFrameDelta, stepSharedSocialMotion } from './citizens-motion.mjs';
 import { DISTRICT_CAST, districtTargets, makeDistrict } from './citizens-district.mjs';
 import { activeNpcChatAgent, syncSharedNpcChat } from './npc-chat.mjs';
@@ -232,7 +232,14 @@ body:has(> #npcChat:not([hidden])) > .czAmbient{visibility:hidden!important}
 .czTag.czSharedStartled{color:#ffe2b8;background:#231711df;border:1px solid #a8673d;border-radius:5px;padding:2px 5px}
 body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedStartled{visibility:visible!important}
 @media (max-width:600px){.czBub{max-width:160px;font-size:10.5px}.czBub.czAmbient{max-width:min(160px,calc(100vw - 28px))}.czTag{font-size:9.5px}}`; document.head.append(css);
-  const addTag = a => { a.tag = document.createElement('div'); a.tag.className = 'czTag czAmbient'; a.bub = document.createElement('div'); a.bub.className = 'czBub czAmbient'; document.body.append(a.tag, a.bub); a.next = 0; };
+  // Layout dimensions are delivered asynchronously only when an intrinsic
+  // box changes (text, viewport, visibility or font). No per-frame DOM size
+  // reads. Keep the old anchors until a real positive size is known.
+  const tagSize=new WeakMap();
+  const tagObserver=typeof ResizeObserver==='function'?new ResizeObserver(entries=>{
+    for(const entry of entries){const b=entry.borderBoxSize?.[0]||entry.borderBoxSize;if(b?.inlineSize>0&&b.blockSize>0)tagSize.set(entry.target,{w:b.inlineSize,h:b.blockSize});}
+  }):null;
+  const addTag = a => { a.tag = document.createElement('div'); a.tag.className = 'czTag czAmbient'; a.bub = document.createElement('div'); a.bub.className = 'czBub czAmbient'; document.body.append(a.tag, a.bub); tagObserver?.observe(a.tag); tagObserver?.observe(a.bub); a.next = 0; };
   for (const a of agents) if (a.named || a.mind || a.sharedSocialId) addTag(a);
   const districtAgents = district ? new Map(agents.filter(a => a.named).map(a => [a.named.id, a])) : null;
   const closureSign = district ? document.createElement('div') : null;
@@ -578,17 +585,29 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         v.z >= 1 || Math.abs(v.x) >= 1 || Math.abs(v.y) >= 1;
       closureSign.style.transform = `translate(${(v.x + 1) * W / 2}px,${(1 - v.y) * H / 2}px) translate(-50%,-100%)`;
     } else if (closureSign) closureSign.hidden = true;
-    let crowdTags = 0;
+    let crowdTags = 0;const paintedTags=[];
     for (const a of agents) if (a.named || a.mind || a.sharedSocialId) {
       const d = Math.hypot(a.x - cx, a.z - cz); v.set(a.x, a.y + 2.15, a.z).project(cam); const on = !a.hidden && (a.named || a.mind || a.sharedSocial) && d < (a.named || a.sharedSocial ? 28 : 9) && (a.named || a.sharedSocial || crowdTags++ < 4) && v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
       const paint=on&&ambientCitizenPaintable(v);
-      a.tag.style.display = a.bub.style.display = paint ? '' : 'none'; if (!on) continue;
-      const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H; a.tag.classList.toggle('czSharedSocial',!!a.sharedSocial); a.tag.textContent = a.sharedSocial?a.sharedSocialProfile.name+'\n'+a.sharedLifeActivity:(a.named?.name || a.mind.profile.name) + (a.named?.faction ? ' · ' + a.named.faction : '') + (a.sharedLifeActivity || a.entry?.activity || a.lifeState ? ' · ' + (a.sharedLifeActivity || a.entry?.activity || a.lifeState) : '');
-      if(paint){a.tag.style.transform=ambientCitizenTransform(x,y,W);a.bub.style.transform=ambientCitizenTransform(x,y-16,W);}
+      const display=paint?'':'none';if(a.tag.style.display!==display)a.tag.style.display=display;if(a.bub.style.display!==display)a.bub.style.display=display;if(!on)continue;
+      const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H; a.tag.classList.toggle('czSharedSocial',!!a.sharedSocial); const label = a.sharedSocial?a.sharedSocialProfile.name+'\n'+a.sharedLifeActivity:(a.named?.name || a.mind.profile.name) + (a.named?.faction ? ' · ' + a.named.faction : '') + (a.sharedLifeActivity || a.entry?.activity || a.lifeState ? ' · ' + (a.sharedLifeActivity || a.entry?.activity || a.lifeState) : '');
+      if(a.tag.textContent!==label)a.tag.textContent=label;
+      if(paint){paintedTags.push({a,x,y,distance:Math.hypot(a.x-cam.position.x,a.y-cam.position.y,a.z-cam.position.z)});a.bub.style.transform=ambientCitizenTransform(x,y-16,W);}
       if(a.sharedSocial||['startled','observing','reassured','withdrawing'].includes(a.sharedResidentState)||a.named?.id===SHARED_OFFICER.id){a.bub.classList.remove('on');a.bub.textContent='';a.hideAt=0;continue;}
       if (d < 10 && now > a.next) { const D = a.named?.dialogue || []; const line = district?.recall(a.named?.id) || a.pending || (a.arrived && recallLine(a.memory, a.place)) || (a.mind && (P && Math.hypot(P.x-a.x,P.z-a.z)<6 ? npcGreeting(a.mind, a.place || a.lifeTarget?.id || 'spawn') : npcRecall(a.mind, a.place || a.lifeTarget?.id || 'spawn'))) || D[(Math.random() * D.length) | 0]; a.pending = null; if (line) { a.bub.textContent = line; a.bub.classList.add('on'); a.hideAt = now + 5000; } a.next = now + 9000 + Math.random() * 6000; }
       if (a.hideAt && now > a.hideAt) { a.bub.classList.remove('on'); a.hideAt = 0; }
     }
+    // Dialogue retains the original anchor and timing; its measured visible
+    // box reserves room for the quieter name/activity labels. The chat sheet
+    // owns the screen while open, including the existing startled exception.
+    const measured=[];
+    for(const item of paintedTags){const {a,x,y,distance}=item;
+      if(a.bub.classList.contains('on'))a.speechLayoutUntil=now+400;
+      const speech=!!a.bub.textContent&&now<(a.speechLayoutUntil||0),size=tagSize.get(a.tag);
+      if(size)measured.push({key:a,x,y,distance,...size,fixed:speech,bubble:speech?tagSize.get(a.bub):null});
+    }
+    const positions=measured.length>1&&!window.__npcChatOpen?layoutAmbientCitizenTags(measured,W,H):null;
+    for(const {a,x,y} of paintedTags){const p=positions?.get(a);a.tag.style.transform=ambientCitizenTransform(p?.x??x,p?.y??y,W);}
     CC.socialFrameAt=frameAt; // same rAF clock as the completed visible state
     CC.stats = { agents: agents.length, far: drawn, near: nearSet, named: named.length, learning: agents.filter(a => a.mind).length, navigation: lives ? cityNpcNavigation().stats : null, budget: B };
   }

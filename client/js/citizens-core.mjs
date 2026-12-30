@@ -295,3 +295,48 @@ export function ambientCitizenPaintable({x,y,z}) {
 export function ambientCitizenTransform(x,y,width) {
   return `translate(${x}px,${y}px) translate(clamp(${4-x}px,-50%,calc(${width-4-x}px - 100%)),-100%)`;
 }
+// Presentation-only positions for already measured quiet citizen labels.
+// Every natural rect is retained when it has room. Fixed speech tags/bubbles
+// reserve their exact rendered bounds. The finite, nearest-first placement
+// search keeps all labels visible rather than hiding actors in a crowd.
+export function layoutAmbientCitizenTags(items,width,height) {
+  const gap=3,maxX=40,maxUp=64;
+  const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+  const rect=(x,y,w,h)=>({left:clamp(x-w/2,4,Math.max(4,width-4-w)),top:y-h,w,h});
+  const hits=(a,b)=>a.left < b.left+b.w+gap && a.left+a.w+gap > b.left &&
+                    a.top < b.top+b.h+gap && a.top+a.h+gap > b.top;
+  const valid=i=>Number.isFinite(i.x)&&Number.isFinite(i.y)&&Number.isFinite(i.w)&&Number.isFinite(i.h)&&i.w>0&&i.h>0;
+  const prepared=items.filter(valid).map((i,index)=>({i,index,base:rect(i.x,i.y,i.w,i.h)}));
+  const depth=i=>Number.isFinite(i.distance)?i.distance:Number.MAX_SAFE_INTEGER;
+  const ordered=prepared.slice().sort((a,b)=>Number(!!b.i.fixed)-Number(!!a.i.fixed)||depth(a.i)-depth(b.i)||a.index-b.index);
+  const placed=[],result=new Map();
+  for(const {i,base} of ordered){
+    let selected=base;
+    if(!i.fixed&&placed.some(p=>hits(base,p))){
+      const xs=[base.left],ys=[base.top];
+      // Only nearby blockers can affect this bounded placement.
+      for(const p of placed){
+        if(p.left+p.w+gap<base.left-maxX||p.left>base.left+base.w+maxX+gap||
+          p.top+p.h+gap<base.top-maxUp||p.top>base.top+base.h+gap)continue;
+        xs.push(p.left-base.w-gap,p.left+p.w+gap);
+        ys.push(p.top-base.h-gap);
+      }
+      const pick=(values,origin,valid)=>[...new Set(values)].filter(valid)
+        .sort((a,b)=>Math.abs(a-origin)-Math.abs(b-origin)||a-b).slice(0,8);
+      const lefts=pick(xs,base.left,x=>x>=4&&x+base.w<=width-4&&Math.abs(x-base.left)<=maxX);
+      const tops=pick(ys,base.top,y=>y>=4&&base.top-y>=0&&base.top-y<=maxUp);
+      let cost=Infinity;
+      for(const left of lefts)for(const top of tops){
+        const candidate={...base,left,top},score=Math.abs(left-base.left)+Math.abs(top-base.top)*1.3;
+        if(score<cost&&!placed.some(p=>hits(candidate,p))){selected=candidate;cost=score;}
+      }
+    }
+    // Preserve the exact projected anchor when no displacement is needed.
+    const dx=selected.left-base.left,dy=selected.top-base.top;
+    result.set(i.key,{x:dx?selected.left+base.w/2:i.x,y:i.y+dy,dx,dy});
+    placed.push(selected);
+    if(i.bubble&&Number.isFinite(i.bubble.w)&&Number.isFinite(i.bubble.h)&&i.bubble.w>0&&i.bubble.h>0)
+      placed.push(rect(i.x,i.y-16,i.bubble.w,i.bubble.h));
+  }
+  return result;
+}

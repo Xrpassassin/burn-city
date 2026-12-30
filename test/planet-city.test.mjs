@@ -1,3 +1,4 @@
+import '../client/js/planet-entry-policy.test.mjs'; // Also run the route-recovery regression in existing planet CI.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {cityGraph,loadPlanetCity,planetUrl} from '../client/js/planet-city.mjs';

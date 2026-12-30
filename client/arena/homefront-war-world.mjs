@@ -5,6 +5,7 @@
 // Emplaced Field Artillery, and Engineer Holographic Blueprint / Fortification builder.
 
 import * as THREE from 'three';
+import { getWarPBR } from './homefront-war-pbr.mjs';
 
 export const WORLD_BOUNDS = { minX: -165, maxX: 165, minZ: -115, maxZ: 115 };
 
@@ -173,12 +174,21 @@ export class WarWorld {
     this.fortMeshes = new Map(); // id -> THREE.Group
     this.craterMeshes = [];
     this.clouds = [];
+    this.burnBarrels = [];
+    this.smokePlumes = [];
+    this.beaconLights = [];
+    this.nestMeshes = new Map();
+    this.watchtowers = [];
+    this.pois = [];
+    this.timeOfDay = 0.24; // Starts in bright golden daylight
+    this.nightFactor = 0;
     this.swayUniform = { value: 0 };
 
-    this.plankTex = makePlankTexture();
-    this.stoneTex = makeStoneTexture();
-    this.tileTex = makeTileTexture();
-    this.sandbagTex = makePainterlyTexture('#c7b18a', '#a38d68', 18);
+    this.pbr = getWarPBR();
+    this.plankTex = this.pbr.wood.map;
+    this.stoneTex = this.pbr.stone.map;
+    this.tileTex = this.pbr.tile.map;
+    this.sandbagTex = this.pbr.burlap.map;
 
     this.buildSkyAndLighting();
     this.buildTerrain();
@@ -187,25 +197,26 @@ export class WarWorld {
     this.buildRearDepot();
     this.buildAshchurchAndCitadel();
     this.buildTreesAndWalls();
+    this.buildOpenWorldPOIs();
+    this.buildBurnBarrels();
     this.buildSupplyTruck();
     this.buildFieldArtillery();
     this.buildHologramPreview();
+    this.setTimeOfDay(this.timeOfDay);
   }
 
   buildSkyAndLighting() {
-    // Bright sunlit daytime atmosphere with warm distant horizon haze
     this.scene.background = new THREE.Color(0x88c2f2);
-    this.scene.fog = new THREE.FogExp2(0xc4ddf0, 0.0042);
+    this.scene.fog = new THREE.FogExp2(0xc4ddf0, 0.0038);
 
-    // Vivid sky dome shader (cerulean zenith -> sunlit cream-blue horizon)
-    const skyGeo = new THREE.SphereGeometry(420, 28, 16);
-    const skyMat = new THREE.ShaderMaterial({
+    const skyGeo = new THREE.SphereGeometry(430, 28, 16);
+    this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       uniforms: {
-        topColor: { value: new THREE.Color(0x2d7bd6) },
-        midColor: { value: new THREE.Color(0x7ec0f5) },
-        horizonColor: { value: new THREE.Color(0xe9e6d5) },
+        topColor: { value: new THREE.Color(0x2874cc) },
+        midColor: { value: new THREE.Color(0x7ac0f5) },
+        horizonColor: { value: new THREE.Color(0xeae6d2) },
       },
       vertexShader: `
         varying vec3 vWorldPos;
@@ -228,21 +239,38 @@ export class WarWorld {
         }
       `,
     });
-    this.scene.add(new THREE.Mesh(skyGeo, skyMat));
+    this.scene.add(new THREE.Mesh(skyGeo, this.skyMat));
 
-    // Sun disc
-    const sunDisc = new THREE.Mesh(
-      new THREE.SphereGeometry(14, 16, 12),
-      new THREE.MeshBasicMaterial({ color: 0xfff5cf, fog: false })
-    );
-    sunDisc.position.set(160, 195, -140);
-    this.scene.add(sunDisc);
+    // Sun & Moon discs
+    this.sunDiscMat = new THREE.MeshBasicMaterial({ color: 0xfff4c8, fog: false });
+    this.sunDisc = new THREE.Mesh(new THREE.SphereGeometry(14, 16, 12), this.sunDiscMat);
+    this.sunDisc.position.set(160, 195, -140);
+    this.scene.add(this.sunDisc);
 
-    // Hemisphere sky/ground bounce + crisp golden sunlight with shadows
-    const hemi = new THREE.HemisphereLight(0xcde8ff, 0x6c5d43, 0.92);
-    this.scene.add(hemi);
+    this.moonDiscMat = new THREE.MeshBasicMaterial({ color: 0xd6e6ff, fog: false });
+    this.moonDisc = new THREE.Mesh(new THREE.SphereGeometry(10, 14, 10), this.moonDiscMat);
+    this.moonDisc.position.set(-160, -100, 120);
+    this.scene.add(this.moonDisc);
 
-    const sun = new THREE.DirectionalLight(0xfff1d2, 1.75);
+    // Subtle night starfield dome
+    const starPositions = new Float32Array(260 * 3);
+    for (let i = 0; i < 260; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * Math.PI * 0.44;
+      const r = 395;
+      starPositions[i * 3] = Math.cos(theta) * Math.sin(phi) * r;
+      starPositions[i * 3 + 1] = Math.cos(phi) * r;
+      starPositions[i * 3 + 2] = Math.sin(theta) * Math.sin(phi) * r;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    this.starMat = new THREE.PointsMaterial({ color: 0xe6f0ff, size: 2.2, transparent: true, opacity: 0, fog: false });
+    this.scene.add(new THREE.Points(starGeo, this.starMat));
+
+    this.hemiLight = new THREE.HemisphereLight(0xcde8ff, 0x6c5d43, 0.96);
+    this.scene.add(this.hemiLight);
+
+    const sun = new THREE.DirectionalLight(0xfff1d2, 1.82);
     sun.position.set(110, 145, -95);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -257,22 +285,89 @@ export class WarWorld {
     this.scene.add(sun);
     this.sunLight = sun;
 
-    // Layered procedural cumulus clouds drifting across the sky
-    const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, fog: false });
-    for (let i = 0; i < 22; i++) {
+    // Soft bright sunlit cumulus clouds (unlit bright top + warm-tinted base so they NEVER look dark grey!)
+    this.cloudTopMat = new THREE.MeshBasicMaterial({ color: 0xfffcf5, transparent: true, opacity: 0.92, fog: true });
+    this.cloudBaseMat = new THREE.MeshBasicMaterial({ color: 0xe8eff8, transparent: true, opacity: 0.85, fog: true });
+    for (let i = 0; i < 20; i++) {
       const grp = new THREE.Group();
-      const puffs = 3 + (i % 4);
+      const puffs = 4 + (i % 3);
       for (let p = 0; p < puffs; p++) {
-        const r = 7 + Math.random() * 8;
-        const m = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), cloudMat);
-        m.position.set((p - puffs * 0.5) * 8.5, Math.random() * 2.5, (Math.random() - 0.5) * 6);
-        m.scale.set(1.4, 0.52, 1.0);
+        const r = 6.5 + (p % 3) * 3.2;
+        const m = new THREE.Mesh(
+          new THREE.IcosahedronGeometry(r, 2),
+          p === 0 ? this.cloudBaseMat : this.cloudTopMat
+        );
+        m.position.set((p - puffs * 0.5) * 7.8, p === 0 ? -1.4 : 1.0 + (p % 2) * 1.8, ((p * 37) % 7 - 3) * 1.6);
+        m.scale.set(1.55, 0.44, 1.05);
         grp.add(m);
       }
-      grp.position.set((Math.random() - 0.5) * 520, 78 + Math.random() * 38, (Math.random() - 0.5) * 380);
+      grp.position.set(((i * 53) % 500) - 250, 88 + (i % 5) * 8, ((i * 71) % 340) - 170);
       this.scene.add(grp);
       this.clouds.push(grp);
     }
+  }
+
+  setTimeOfDay(t) {
+    this.timeOfDay = ((t % 1) + 1) % 1;
+    // Keyframes: 0.00 dawn, 0.24 bright golden daylight, 0.50 golden sunset, 0.62 twilight, 0.80 moonlit night
+    const stops = [
+      { t: 0.00, top: 0x223866, mid: 0x99655c, hor: 0xf0a672, fog: 0xd99b76, fogD: 0.0054, sunC: 0xffb36b, sunI: 1.05, hemiSky: 0xd9b09a, hemiGnd: 0x4b3f35, hemiI: 0.62, clTop: 0xffe2c6, clBase: 0xc2998e, night: 0.28 },
+      { t: 0.24, top: 0x2774cf, mid: 0x7dc2f6, hor: 0xebe8d5, fog: 0xc7dff0, fogD: 0.0036, sunC: 0xfff2d6, sunI: 1.82, hemiSky: 0xcfe9ff, hemiGnd: 0x6e5f45, hemiI: 0.96, clTop: 0xfffdf8, clBase: 0xe4edf7, night: 0.00 },
+      { t: 0.50, top: 0x243b6e, mid: 0xb85c4a, hor: 0xf5a25d, fog: 0xd68963, fogD: 0.0058, sunC: 0xff944d, sunI: 1.15, hemiSky: 0xf2ad82, hemiGnd: 0x47382f, hemiI: 0.62, clTop: 0xffd2a8, clBase: 0xb57b70, night: 0.32 },
+      { t: 0.62, top: 0x0e1830, mid: 0x293252, hor: 0x5c475e, fog: 0x252c40, fogD: 0.0082, sunC: 0x9db8e6, sunI: 0.42, hemiSky: 0x4d6491, hemiGnd: 0x1d1c22, hemiI: 0.34, clTop: 0x596582, clBase: 0x343c52, night: 0.78 },
+      { t: 0.80, top: 0x040812, mid: 0x0a1222, hor: 0x121b2e, fog: 0x0a101c, fogD: 0.0135, sunC: 0x8fb2eb, sunI: 0.18, hemiSky: 0x263856, hemiGnd: 0x0c0e14, hemiI: 0.15, clTop: 0x232e44, clBase: 0x141b2a, night: 1.00 },
+      { t: 1.00, top: 0x223866, mid: 0x99655c, hor: 0xf0a672, fog: 0xd99b76, fogD: 0.0054, sunC: 0xffb36b, sunI: 1.05, hemiSky: 0xd9b09a, hemiGnd: 0x4b3f35, hemiI: 0.62, clTop: 0xffe2c6, clBase: 0xc2998e, night: 0.28 },
+    ];
+    let a = stops[0], b = stops[1];
+    for (let i = 0; i < stops.length - 1; i++) {
+      if (this.timeOfDay >= stops[i].t && this.timeOfDay <= stops[i + 1].t) {
+        a = stops[i]; b = stops[i + 1]; break;
+      }
+    }
+    const u = b.t > a.t ? (this.timeOfDay - a.t) / (b.t - a.t) : 0;
+    const lerpC = (c1, c2) => new THREE.Color(c1).lerp(new THREE.Color(c2), u);
+
+    this.skyMat.uniforms.topColor.value.copy(lerpC(a.top, b.top));
+    this.skyMat.uniforms.midColor.value.copy(lerpC(a.mid, b.mid));
+    this.skyMat.uniforms.horizonColor.value.copy(lerpC(a.hor, b.hor));
+    const fogCol = lerpC(a.fog, b.fog);
+    this.scene.background.copy(fogCol);
+    this.scene.fog.color.copy(fogCol);
+    this.scene.fog.density = a.fogD + (b.fogD - a.fogD) * u;
+
+    this.sunLight.color.copy(lerpC(a.sunC, b.sunC));
+    this.sunLight.intensity = a.sunI + (b.sunI - a.sunI) * u;
+    this.hemiLight.color.copy(lerpC(a.hemiSky, b.hemiSky));
+    this.hemiLight.groundColor.copy(lerpC(a.hemiGnd, b.hemiGnd));
+    this.hemiLight.intensity = a.hemiI + (b.hemiI - a.hemiI) * u;
+
+    this.cloudTopMat.color.copy(lerpC(a.clTop, b.clTop));
+    this.cloudBaseMat.color.copy(lerpC(a.clBase, b.clBase));
+    this.nightFactor = a.night + (b.night - a.night) * u;
+    if (this.starMat) this.starMat.opacity = Math.max(0, (this.nightFactor - 0.35) * 1.45);
+
+    // Sun & moon arc
+    const ang = this.timeOfDay * Math.PI * 2;
+    const sy = Math.sin(ang) * 210;
+    const sx = Math.cos(ang) * 210;
+    this.sunDisc.position.set(sx, sy, -140);
+    this.sunDisc.visible = sy > -18;
+    this.moonDisc.position.set(-sx, -sy, 140);
+    this.moonDisc.visible = -sy > -18;
+    if (sy > 15) {
+      this.sunLight.position.set(sx * 0.65, Math.max(30, sy * 0.75), -95);
+    } else {
+      this.sunLight.position.set(-sx * 0.65, Math.max(45, -sy * 0.75), 95);
+    }
+  }
+
+  getTimeLabel() {
+    const t = this.timeOfDay;
+    if (t < 0.09) return 'DAWN';
+    if (t < 0.42) return 'DAY';
+    if (t < 0.57) return 'DUSK';
+    if (t < 0.68) return 'TWILIGHT';
+    return 'NIGHT';
   }
 
   buildTerrain() {
@@ -325,11 +420,11 @@ export class WarWorld {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
 
-    const groundTex = makePainterlyTexture('#ffffff', '#e6e2d5', 14, 128);
-    groundTex.repeat.set(36, 25);
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      map: groundTex,
+      map: this.pbr.terrain.map,
+      bumpMap: this.pbr.terrain.bumpMap,
+      bumpScale: 0.22,
       roughness: 0.92,
       metalness: 0.02,
     });
@@ -627,33 +722,483 @@ export class WarWorld {
   }
 
   buildTreesAndWalls() {
-    // Stylized painterly cypress & oak trees framing the valley
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c422c, roughness: 0.95 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x456e35, roughness: 0.88 });
-    const leafLight = new THREE.MeshStandardMaterial({ color: 0x5f8c3d, roughness: 0.88 });
+    const trunkMat = new THREE.MeshStandardMaterial({
+      color: 0x6b5038,
+      map: this.pbr.bark.map,
+      bumpMap: this.pbr.bark.bumpMap,
+      bumpScale: 0.08,
+      roughness: 0.94,
+    });
+    const pineDark = new THREE.MeshStandardMaterial({ color: 0x2f5330, roughness: 0.88 });
+    const pineMid = new THREE.MeshStandardMaterial({ color: 0x3e6936, roughness: 0.86 });
+    const oakGreen = new THREE.MeshStandardMaterial({ color: 0x4c7435, roughness: 0.85 });
+    const oakWarm = new THREE.MeshStandardMaterial({ color: 0x777d34, roughness: 0.85 });
+    const autumnMat = new THREE.MeshStandardMaterial({ color: 0x9b6432, roughness: 0.86 });
 
     const treeSpots = [
       [-132, -32], [-115, 34], [-96, -38], [-88, 28], [-64, 34], [-38, -56],
-      [-20, -48], [-12, 48], [18, -46], [34, 48], [52, 36], [88, -38],
+      [-20, -60], [-12, 48], [18, -58], [34, 48], [52, 48], [88, -38],
       [96, 32], [116, -34], [142, -24], [144, 38], [-140, 26], [-78, -54],
-      [26, -54], [74, 36], [108, 42], [-44, 44],
+      [42, -52], [74, 44], [108, 42], [-44, 44], [-58, -42], [2, 46],
     ];
     for (let i = 0; i < treeSpots.length; i++) {
       const [tx, tz] = treeSpots[i];
       const ty = getTerrainHeight(tx, tz);
       const grp = new THREE.Group();
       grp.position.set(tx, ty, tz);
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 3.6, 6), trunkMat);
-      trunk.position.y = 1.8;
-      trunk.castShadow = true;
-      grp.add(trunk);
-      const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(2.3 + (i % 3) * 0.5, 1), i % 2 === 0 ? leafMat : leafLight);
-      crown.position.y = 4.6;
-      crown.scale.set(1, 1.15, 1);
-      crown.castShadow = true;
-      grp.add(crown);
+
+      if (i % 2 === 0) {
+        // Layered Stylized Pine / Conifer
+        const hScale = 0.9 + (i % 3) * 0.22;
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.42, 4.2 * hScale, 7), trunkMat);
+        trunk.position.y = 2.1 * hScale;
+        trunk.castShadow = true;
+        grp.add(trunk);
+        const tiers = [
+          { y: 3.4, r: 2.35, h: 2.6, mat: pineDark },
+          { y: 5.1, r: 1.85, h: 2.4, mat: pineMid },
+          { y: 6.6, r: 1.25, h: 2.0, mat: pineDark },
+          { y: 7.8, r: 0.65, h: 1.4, mat: pineMid },
+        ];
+        for (const tr of tiers) {
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(tr.r * hScale, tr.h * hScale, 7), tr.mat);
+          cone.position.y = tr.y * hScale;
+          cone.rotation.y = (i * 0.7) + tr.y;
+          cone.castShadow = true;
+          cone.receiveShadow = true;
+          grp.add(cone);
+        }
+      } else {
+        // Multi-cluster Oak / Autumn Tree
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.48, 3.8, 7), trunkMat);
+        trunk.position.y = 1.9;
+        trunk.castShadow = true;
+        grp.add(trunk);
+        const mat = i % 5 === 0 ? autumnMat : (i % 3 === 0 ? oakWarm : oakGreen);
+        const clusters = [
+          [0, 4.8, 0, 2.05],
+          [-1.35, 4.2, 0.6, 1.45],
+          [1.25, 4.3, -0.5, 1.55],
+          [0.3, 4.4, 1.25, 1.35],
+          [-0.4, 5.6, -0.4, 1.25],
+        ];
+        for (const [cx, cy, cz, cr] of clusters) {
+          const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(cr, 1), mat);
+          puff.position.set(cx, cy, cz);
+          puff.scale.set(1.1, 0.86, 1.05);
+          puff.castShadow = true;
+          puff.receiveShadow = true;
+          grp.add(puff);
+        }
+      }
       this.scene.add(grp);
       this.colliders.push({ x: tx, z: tz, r: 0.9 });
+    }
+  }
+
+  _makeSignTexture(title, subtitle, bg = '#243038', fg = '#f3d479') {
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 512, 128);
+    ctx.strokeStyle = fg;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(8, 8, 496, 112);
+    ctx.fillStyle = fg;
+    ctx.font = 'bold 44px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(title, 256, 62);
+    ctx.fillStyle = '#e8e4d8';
+    ctx.font = 'bold 24px system-ui, sans-serif';
+    ctx.fillText(subtitle, 256, 100);
+    const tex = new THREE.CanvasTexture(c);
+    if ('SRGBColorSpace' in THREE) tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  buildOpenWorldPOIs() {
+    const matRust = new THREE.MeshStandardMaterial({
+      color: 0xa68d7a,
+      map: this.pbr.rustedSteel.map,
+      bumpMap: this.pbr.rustedSteel.bumpMap,
+      bumpScale: 0.04,
+      roughness: 0.78,
+      metalness: 0.42,
+    });
+    const matConcrete = new THREE.MeshStandardMaterial({
+      color: 0x9b988e,
+      map: this.pbr.stone.map,
+      bumpMap: this.pbr.stone.bumpMap,
+      bumpScale: 0.05,
+      roughness: 0.92,
+    });
+    const matAsphalt = new THREE.MeshStandardMaterial({
+      color: 0x7a7d82,
+      map: this.pbr.asphalt.map,
+      bumpMap: this.pbr.asphalt.bumpMap,
+      bumpScale: 0.03,
+      roughness: 0.94,
+    });
+    const matWood = new THREE.MeshStandardMaterial({
+      color: 0x8a6544,
+      map: this.pbr.wood.map,
+      bumpMap: this.pbr.wood.bumpMap,
+      bumpScale: 0.04,
+      roughness: 0.86,
+    });
+    const matTire = new THREE.MeshStandardMaterial({ color: 0x191a1d, roughness: 0.95 });
+    const matSand = new THREE.MeshStandardMaterial({
+      color: 0xc2aa7c,
+      map: this.pbr.burlap.map,
+      bumpMap: this.pbr.burlap.bumpMap,
+      bumpScale: 0.03,
+      roughness: 0.95,
+    });
+
+    // 1. ABANDONED HIGHWAY WRECK CHECKPOINT (-18, -48)
+    {
+      const cx = -18, cz = -48, cy = getTerrainHeight(cx, cz);
+      const grp = new THREE.Group();
+      grp.position.set(cx, cy, cz);
+
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(30, 0.16, 8.5), matAsphalt);
+      strip.position.y = 0.06;
+      strip.receiveShadow = true;
+      grp.add(strip);
+
+      // Concrete Jersey barriers
+      for (const [bx, bz, rot] of [[-10, 3.6, 0.12], [-4, 3.8, -0.06], [5, -3.5, 0.18], [11, -3.2, -0.1]]) {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.05, 0.72), matConcrete);
+        b.position.set(bx, 0.55, bz);
+        b.rotation.y = rot;
+        b.castShadow = true; b.receiveShadow = true;
+        grp.add(b);
+      }
+
+      // 3 rusted car wrecks
+      for (const [wx, wz, rot, tint] of [[-6.5, -1.2, 0.35, 0x8a5442], [2.5, 1.4, -0.45, 0x526470], [9.5, 0.4, 2.75, 0x7d7254]]) {
+        const wreck = new THREE.Group();
+        const wMat = matRust.clone();
+        wMat.color.setHex(tint);
+        const body = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.85, 1.9), wMat);
+        body.position.y = 0.68;
+        const cab = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.68, 1.72), wMat);
+        cab.position.set(0.15, 1.38, 0);
+        wreck.add(body, cab);
+        for (const [tx, tz] of [[-1.3, -0.95], [1.3, -0.95], [-1.3, 0.95], [1.3, 0.95]]) {
+          const wh = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.24, 10), matTire);
+          wh.rotation.x = Math.PI / 2;
+          wh.position.set(tx, 0.36, tz);
+          wreck.add(wh);
+        }
+        wreck.position.set(wx, 0.08, wz);
+        wreck.rotation.y = rot;
+        wreck.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
+        grp.add(wreck);
+        this.colliders.push({ x: cx + wx, z: cz + wz, r: 2.1 });
+      }
+
+      // Flickering amber road-hazard beacon
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.6, 8), matRust);
+      pole.position.set(-12, 1.3, -3.2);
+      const beaconMat = new THREE.MeshBasicMaterial({ color: 0xffa824 });
+      const beaconBulb = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), beaconMat);
+      beaconBulb.position.set(-12, 2.75, -3.2);
+      const beaconLight = new THREE.PointLight(0xffa420, 2.6, 24, 1.8);
+      beaconLight.position.set(-12, 2.8, -3.2);
+      grp.add(pole, beaconBulb, beaconLight);
+      this.beaconLights.push({ light: beaconLight, bulb: beaconBulb, phase: 0 });
+
+      this.scene.add(grp);
+      this.pois.push({ id: 'poi-highway', name: 'ABANDONED HIGHWAY CHECKPOINT', x: cx, z: cz, r: 17 });
+    }
+
+    // 2. ROADSIDE GAS STATION & PHARMACY (24, -42)
+    {
+      const gx = 24, gz = -42, gy = getTerrainHeight(gx, gz);
+      const grp = new THREE.Group();
+      grp.position.set(gx, gy, gz);
+
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(18, 0.18, 15), matAsphalt);
+      pad.position.y = 0.06;
+      pad.receiveShadow = true;
+      grp.add(pad);
+
+      // Canopy + 4 steel pillars + painted sign
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.45, 6.2), matConcrete);
+      canopy.position.set(-2.2, 4.4, 2.8);
+      canopy.castShadow = true;
+      grp.add(canopy);
+      const signTex = this._makeSignTexture('FUEL & PHARMACY', 'QUARANTINE SUPPLY STOP', '#1d3238', '#f5cb5c');
+      const signMesh = new THREE.Mesh(new THREE.PlaneGeometry(8.8, 1.7), new THREE.MeshBasicMaterial({ map: signTex }));
+      signMesh.position.set(-2.2, 4.45, 5.95);
+      grp.add(signMesh);
+
+      for (const [px, pz] of [[-7.2, 0.4], [2.8, 0.4], [-7.2, 5.2], [2.8, 5.2]]) {
+        const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 4.3, 8), matRust);
+        pil.position.set(px, 2.2, pz);
+        pil.castShadow = true;
+        grp.add(pil);
+      }
+
+      // Twin fuel pumps
+      const pumpMat = new THREE.MeshStandardMaterial({ color: 0xb83e32, map: this.pbr.rustedSteel.map, roughness: 0.72, metalness: 0.3 });
+      for (const px of [-4.2, -0.4]) {
+        const pump = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.85, 0.68), pumpMat);
+        pump.position.set(px, 1.0, 2.8);
+        pump.castShadow = true;
+        grp.add(pump);
+      }
+
+      // Enterable Pharmacy / Store building (open front doorway!)
+      const bBack = new THREE.Mesh(new THREE.BoxGeometry(10.5, 3.8, 0.4), matConcrete);
+      bBack.position.set(1.5, 1.9, -6.2);
+      const bLeft = new THREE.Mesh(new THREE.BoxGeometry(0.4, 3.8, 5.8), matConcrete);
+      bLeft.position.set(-3.6, 1.9, -3.4);
+      const bRight = new THREE.Mesh(new THREE.BoxGeometry(0.4, 3.8, 5.8), matConcrete);
+      bRight.position.set(6.6, 1.9, -3.4);
+      const bRoof = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.38, 6.4), matRust);
+      bRoof.position.set(1.5, 3.95, -3.4);
+      const counter = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.05, 0.85), matWood);
+      counter.position.set(3.4, 0.6, -4.6);
+      const shelf = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.1, 0.55), matWood);
+      shelf.position.set(-1.2, 1.1, -5.6);
+      const intLight = new THREE.PointLight(0xffd28e, 2.2, 18, 1.7);
+      intLight.position.set(1.5, 3.3, -3.4);
+      grp.add(bBack, bLeft, bRight, bRoof, counter, shelf, intLight);
+
+      grp.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
+      this.scene.add(grp);
+      this.pois.push({ id: 'poi-gas', name: 'ROADSIDE GAS STATION & PHARMACY', x: gx, z: gz, r: 15 });
+    }
+
+    // 3. OVERTURNED MILITARY CONVOY (56, 34)
+    {
+      const mx = 56, mz = 34, my = getTerrainHeight(mx, mz);
+      const grp = new THREE.Group();
+      grp.position.set(mx, my, mz);
+
+      // Tilted armored transport hulk
+      const hulk = new THREE.Group();
+      const oliveRust = matRust.clone();
+      oliveRust.color.setHex(0x526145);
+      const hull = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.7, 7.2), oliveRust);
+      hull.position.y = 1.25;
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.15, 2.2), oliveRust);
+      cab.position.set(0, 2.1, -2.2);
+      hulk.add(hull, cab);
+      hulk.rotation.set(0.08, 0.55, 0.62); // Overturned on its side!
+      hulk.position.set(0, 0.55, 0);
+      hulk.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
+      grp.add(hulk);
+      this.colliders.push({ x: mx, z: mz, r: 3.4 });
+
+      // Sandbag defensive perimeter
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2;
+        const sb = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.85, 0.72), matSand);
+        sb.position.set(Math.cos(ang) * 5.6, 0.42, Math.sin(ang) * 5.6);
+        sb.rotation.y = -ang + Math.PI / 2;
+        sb.castShadow = true; sb.receiveShadow = true;
+        grp.add(sb);
+      }
+
+      // Rising dark smoke plume puffs
+      const smokeMat = new THREE.MeshBasicMaterial({ color: 0x222226, transparent: true, opacity: 0.48 });
+      for (let i = 0; i < 7; i++) {
+        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(0.9 + i * 0.28, 1), smokeMat);
+        puff.position.set(mx + (Math.random() - 0.5) * 1.2, my + 2.2 + i * 2.1, mz + (Math.random() - 0.5) * 1.2);
+        this.scene.add(puff);
+        this.smokePlumes.push({ mesh: puff, baseX: mx, baseY: my + 2.0, baseZ: mz, phase: i / 7 });
+      }
+
+      this.scene.add(grp);
+      this.pois.push({ id: 'poi-convoy', name: 'OVERTURNED MILITARY CONVOY', x: mx, z: mz, r: 15 });
+    }
+
+    // 4. WOODEN WATCHTOWERS (walkable sniper vantage points!)
+    const towerSpots = [
+      { x: -72, z: 18, name: 'WEST WATCHTOWER' },
+      { x: 6,   z: -12, name: 'CENTRAL WATCHTOWER' },
+      { x: 82,  z: -26, name: 'EAST WATCHTOWER' },
+    ];
+    for (const tw of towerSpots) {
+      const ty = getTerrainHeight(tw.x, tw.z);
+      const grp = new THREE.Group();
+      grp.position.set(tw.x, ty, tw.z);
+      const platH = 4.6;
+      const half = 2.2;
+
+      // 4 corner posts
+      for (const [px, pz] of [[-half, -half], [half, -half], [-half, half], [half, half]]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.20, platH + 2.6, 7), matWood);
+        post.position.set(px, (platH + 2.6) * 0.5, pz);
+        post.castShadow = true;
+        grp.add(post);
+      }
+      // Platform deck
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + 0.4, 0.28, half * 2 + 0.4), matWood);
+      deck.position.y = platH;
+      deck.castShadow = true; deck.receiveShadow = true;
+      grp.add(deck);
+
+      // Railings (leave +Z side open for ramp entry)
+      for (const [rx, rz, rw, rd] of [[0, -half, half * 2, 0.16], [-half, 0, 0.16, half * 2], [half, 0, 0.16, half * 2]]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.95, rd), matWood);
+        rail.position.set(rx, platH + 0.55, rz);
+        rail.castShadow = true;
+        grp.add(rail);
+      }
+      // Roof overhang
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(3.6, 1.5, 4), matWood);
+      roof.position.y = platH + 3.2;
+      roof.rotation.y = Math.PI / 4;
+      roof.castShadow = true;
+      grp.add(roof);
+
+      // Walkable sloped wooden ramp on +Z side (from z = +2.2 to z = +9.4)
+      const rampLen = 7.6;
+      const rampAngle = Math.atan2(platH, rampLen);
+      const ramp = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.2, Math.hypot(platH, rampLen)), matWood);
+      ramp.position.set(0, platH * 0.5, half + rampLen * 0.5);
+      ramp.rotation.x = rampAngle;
+      ramp.castShadow = true; ramp.receiveShadow = true;
+      grp.add(ramp);
+
+      this.scene.add(grp);
+      this.watchtowers.push({ x: tw.x, z: tw.z, baseY: ty, platH, half, rampLen });
+      this.pois.push({ id: 'poi-wt-' + tw.x, name: tw.name, x: tw.x, z: tw.z, r: 9 });
+    }
+  }
+
+  getWalkableHeight(x, z) {
+    let h = getTerrainHeight(x, z);
+    for (const wt of this.watchtowers) {
+      const dx = x - wt.x;
+      const dz = z - wt.z;
+      if (Math.abs(dx) <= wt.half + 0.25 && Math.abs(dz) <= wt.half + 0.25) {
+        h = Math.max(h, wt.baseY + wt.platH + 0.14);
+      } else if (Math.abs(dx) <= 1.05 && dz > wt.half && dz <= wt.half + wt.rampLen) {
+        const frac = 1 - (dz - wt.half) / wt.rampLen;
+        h = Math.max(h, wt.baseY + wt.platH * frac + 0.14);
+      }
+    }
+    return h;
+  }
+
+  buildBurnBarrels() {
+    const barrelMat = new THREE.MeshStandardMaterial({
+      color: 0x6b5d54,
+      map: this.pbr.rustedSteel.map,
+      bumpMap: this.pbr.rustedSteel.bumpMap,
+      bumpScale: 0.03,
+      roughness: 0.8,
+      metalness: 0.45,
+    });
+    const emberMat = new THREE.MeshBasicMaterial({ color: 0xff5a12 });
+    const flameMat = new THREE.MeshBasicMaterial({
+      color: 0xffb838,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const spots = [
+      [-112, 2],   // Rear Depot
+      [-118, -14], // Homefront Settlement
+      [-46, -24],  // Frontline Survivor Camp
+      [-22, -45],  // Highway Wreck Checkpoint
+      [20, -39],   // Gas Station & Pharmacy
+      [-68, 17],   // West Watchtower Base
+    ];
+    for (let i = 0; i < spots.length; i++) {
+      const [bx, bz] = spots[i];
+      const by = getTerrainHeight(bx, bz);
+      const grp = new THREE.Group();
+      grp.position.set(bx, by, bz);
+
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.44, 1.08, 10), barrelMat);
+      drum.position.y = 0.54;
+      drum.castShadow = true; drum.receiveShadow = true;
+      const ember = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.08, 10), emberMat);
+      ember.position.y = 1.04;
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.30, 0.85, 6), flameMat);
+      flame.position.y = 1.46;
+      const light = new THREE.PointLight(0xff7e26, 2.4, 24, 1.7);
+      light.position.y = 1.85;
+
+      grp.add(drum, ember, flame, light);
+      this.scene.add(grp);
+      this.burnBarrels.push({ light, flame, phase: i * 1.37 });
+      this.colliders.push({ x: bx, z: bz, r: 0.6 });
+    }
+  }
+
+  syncNests(list = []) {
+    const keep = new Set();
+    for (const nd of list) {
+      if (nd.destroyed) continue;
+      keep.add(nd.id);
+      let entry = this.nestMeshes.get(nd.id);
+      if (!entry) {
+        const grp = new THREE.Group();
+        const ny = getTerrainHeight(nd.x, nd.z);
+        grp.position.set(nd.x, ny, nd.z);
+
+        const fleshMat = new THREE.MeshStandardMaterial({
+          color: 0x6e1820,
+          emissive: 0x9e1c24,
+          emissiveIntensity: 0.55,
+          roughness: 0.62,
+        });
+        const coreMat = new THREE.MeshStandardMaterial({
+          color: 0xff5a2a,
+          emissive: 0xff3b1f,
+          emissiveIntensity: 1.85,
+          roughness: 0.25,
+        });
+
+        const base = new THREE.Mesh(new THREE.DodecahedronGeometry(1.75, 1), fleshMat);
+        base.scale.set(1.25, 0.72, 1.25);
+        base.position.y = 0.72;
+        const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.82, 1), coreMat);
+        core.position.y = 1.45;
+        grp.add(base, core);
+
+        // Organic tendrils / plague pods
+        const spores = [];
+        for (let i = 0; i < 5; i++) {
+          const ang = (i / 5) * Math.PI * 2;
+          const pod = new THREE.Mesh(new THREE.SphereGeometry(0.46, 8, 6), i % 2 === 0 ? coreMat : fleshMat);
+          pod.position.set(Math.cos(ang) * 1.35, 0.65 + (i % 2) * 0.35, Math.sin(ang) * 1.35);
+          grp.add(pod);
+
+          const sp = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 6), new THREE.MeshBasicMaterial({ color: 0xff7e42 }));
+          sp.position.set(Math.cos(ang) * 0.9, 1.6 + i * 0.35, Math.sin(ang) * 0.9);
+          grp.add(sp);
+          spores.push({ mesh: sp, ang, idx: i });
+        }
+
+        const light = new THREE.PointLight(0xff3824, 3.2, 26, 1.6);
+        light.position.y = 2.2;
+        grp.add(light);
+
+        grp.traverse(c => { if (c.isMesh) { c.userData.nestId = nd.id; c.castShadow = true; } });
+        this.scene.add(grp);
+        entry = { id: nd.id, group: grp, core, light, spores, hp: nd.hp, maxHp: nd.maxHp, data: nd };
+        this.nestMeshes.set(nd.id, entry);
+      } else {
+        entry.hp = nd.hp;
+        entry.data = nd;
+      }
+    }
+    for (const [id, entry] of this.nestMeshes) {
+      if (!keep.has(id)) {
+        this.scene.remove(entry.group);
+        this.nestMeshes.delete(id);
+      }
     }
   }
 
@@ -750,6 +1295,21 @@ export class WarWorld {
     }
 
     truck.position.set(-108, getTerrainHeight(-108, 10), 10);
+    // Supply Truck twin headlights (auto-on at dusk/night)
+    this.truckHeadlightMats = [];
+    const hlMat = new THREE.MeshStandardMaterial({ color: 0xffefc2, emissive: 0xffe49c, emissiveIntensity: 0.2, roughness: 0.2 });
+    for (const sx of [-0.92, 0.92]) {
+      const hl = new THREE.Mesh(new THREE.CircleGeometry(0.16, 10), hlMat);
+      hl.position.set(sx, 1.15, -3.52);
+      hl.rotation.y = Math.PI;
+      truck.add(hl);
+      this.truckHeadlightMats.push(hlMat);
+    }
+    this.truckBeamLight = new THREE.SpotLight(0xfff1cf, 0, 75, 0.56, 0.5, 1.4);
+    this.truckBeamTarget = new THREE.Object3D();
+    this.scene.add(this.truckBeamLight, this.truckBeamTarget);
+    this.truckBeamLight.target = this.truckBeamTarget;
+
     this.scene.add(truck);
     this.truck = truck;
   }
@@ -945,11 +1505,60 @@ export class WarWorld {
     }
   }
 
+  setTruckHeadlights(on, isDriven = false) {
+    for (const m of (this.truckHeadlightMats || [])) m.emissiveIntensity = on ? 2.5 : 0.15;
+    if (this.truckBeamLight) {
+      if (on && isDriven && this.truck) {
+        const fx = -Math.sin(this.truck.rotation.y), fz = -Math.cos(this.truck.rotation.y);
+        this.truckBeamLight.intensity = 4.2;
+        this.truckBeamLight.position.set(this.truck.position.x + fx * 3.4, this.truck.position.y + 1.45, this.truck.position.z + fz * 3.4);
+        this.truckBeamTarget.position.set(this.truck.position.x + fx * 30, this.truck.position.y + 0.3, this.truck.position.z + fz * 30);
+      } else {
+        this.truckBeamLight.intensity = 0;
+      }
+    }
+  }
+
   update(dt, elapsed) {
     this.swayUniform.value = elapsed;
     for (const cl of this.clouds) {
       cl.position.x += dt * 1.4;
       if (cl.position.x > 260) cl.position.x = -260;
+    }
+    const nightBoost = 0.65 + this.nightFactor * 1.35;
+    for (const b of this.burnBarrels) {
+      const flick = 0.82 + Math.sin(elapsed * 9.5 + b.phase) * 0.14 + Math.sin(elapsed * 21.3 + b.phase) * 0.08;
+      b.light.intensity = 2.6 * flick * nightBoost;
+      b.flame.scale.set(0.92 + flick * 0.14, 0.85 + flick * 0.35, 0.92 + flick * 0.14);
+      b.flame.rotation.y = elapsed * 2.4 + b.phase;
+    }
+    for (const bk of this.beaconLights) {
+      const pulse = Math.sin(elapsed * 5.2 + bk.phase) > 0.1 ? 1 : 0.12;
+      bk.light.intensity = pulse * 3.2 * nightBoost;
+      bk.bulb.visible = pulse > 0.2;
+    }
+    for (const sp of this.smokePlumes) {
+      const p = (sp.phase + elapsed * 0.12) % 1;
+      sp.mesh.position.set(
+        sp.baseX + Math.sin(elapsed * 0.7 + sp.phase * 6) * (0.6 + p * 2.4) + p * 3.2,
+        sp.baseY + p * 15,
+        sp.baseZ + Math.cos(elapsed * 0.5 + sp.phase * 6) * (0.5 + p * 1.5)
+      );
+      const sc = 0.65 + p * 1.85;
+      sp.mesh.scale.set(sc, sc, sc);
+    }
+    for (const n of this.nestMeshes.values()) {
+      const pulse = 1 + Math.sin(elapsed * 3.6) * 0.12;
+      n.core.scale.set(pulse, pulse, pulse);
+      n.light.intensity = (2.6 + Math.sin(elapsed * 3.6) * 0.9) * nightBoost;
+      for (const sp of n.spores) {
+        const yOff = ((elapsed * 0.45 + sp.idx * 0.2) % 1) * 2.4;
+        sp.mesh.position.set(
+          Math.cos(sp.ang + elapsed * 0.8) * (0.9 + yOff * 0.22),
+          1.2 + yOff,
+          Math.sin(sp.ang + elapsed * 0.8) * (0.9 + yOff * 0.22)
+        );
+      }
     }
   }
 }

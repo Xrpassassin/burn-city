@@ -68,6 +68,19 @@ assert.equal(tankBuilt.ok, true);
 assert.equal(tankBuilt.vehicle.type, 'tank');
 assert.equal(VEHICLE_COSTS.aircraft, 200);
 
+// 6b. Open-world Infestation Nests & Noise Alert
+assert.ok(Array.isArray(war1.publicState('shini').nests) && war1.publicState('shini').nests.length >= 4, 'infestation nests present');
+const nestHit = war1.applyAction({ type: 'damage_nest', nestId: 'nest-gas', dmg: 120, owner: 'shini' }, 'shini');
+assert.equal(nestHit.ok, true);
+assert.equal(nestHit.destroyed, false);
+assert.ok(nestHit.spawnedDefenders >= 1, 'damaging nest spawns zombie defenders');
+const nestClear = war1.applyAction({ type: 'damage_nest', nestId: 'nest-gas', dmg: 200, owner: 'shini' }, 'shini');
+assert.equal(nestClear.ok, true);
+assert.equal(nestClear.destroyed, true);
+assert.equal(nestClear.reward.blueprint, 'car');
+const noiseRes = war1.applyAction({ type: 'noise_alert', x: 20, z: -30, radius: 60 }, 'shini');
+assert.equal(noiseRes.ok, true);
+
 // 7. Persistence across restart
 war1.flush();
 const war2 = createHomefrontWar({ dataDir: tmpDir });

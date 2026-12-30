@@ -56,6 +56,7 @@ export function createWarTouchControls(app) {
   root.innerHTML = `
     <div id="hf-touch-top">
       ${btn('hf-t-menu', 'MENU')}
+      ${btn('hf-t-light', 'LIGHT')}
       ${btn('hf-t-class', 'CLASS')}
       ${btn('hf-t-siege', 'SIEGE')}
       ${btn('hf-t-fab', 'FAB')}
@@ -258,6 +259,7 @@ export function createWarTouchControls(app) {
   tap(root.querySelector('#hf-t-rotate'), () => app.rotateFort?.(Math.PI / 4));
   tap(root.querySelector('#hf-t-bomb'), () => app.useSecondary());
   tap(root.querySelector('#hf-t-menu'), () => app.toggleOverlay());
+  tap(root.querySelector('#hf-t-light'), () => app.toggleFlashlight?.());
   tap(root.querySelector('#hf-t-class'), () => app.cycleClass?.());
   tap(root.querySelector('#hf-t-siege'), () => {
     app.sendAction({ type: 'trigger_siege', owner: app.ownerKey });

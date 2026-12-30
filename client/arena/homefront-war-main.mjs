@@ -10,6 +10,7 @@ import * as GC from './gait-clips.mjs';
 import * as ZG from './zombie-gait.mjs';
 import { WarAudio } from './homefront-war-audio.mjs';
 import { WarWorld, getTerrainHeight, WORLD_BOUNDS } from './homefront-war-world.mjs';
+import { createOutdoorEnvMap } from './homefront-war-pbr.mjs';
 import { FirstPersonRig, CLASS_CONFIG } from './homefront-war-weapons.mjs';
 import { VehicleManager, VEHICLE_SPECS } from './homefront-war-vehicles.mjs';
 import { createWarTouchControls } from './homefront-war-touch.mjs';
@@ -66,6 +67,12 @@ export class HomefrontWarApp {
     this.water = 88;
     this.downed = false;
     this.shake = 0;
+    this.flashlightOn = false;
+    this.autoNightLightDone = false;
+    this.noiseLevel = 0;
+    this.lastNoiseAlertAt = 0;
+    this.discoveredPois = new Set();
+    this.dustTimer = 0;
 
     // Weapons & tools
     this.ammo = CLASS_CONFIG.rifleman.magSize;
@@ -174,6 +181,17 @@ export class HomefrontWarApp {
     this.renderer.toneMappingExposure = 1.08;
     $('viewport').appendChild(this.renderer.domElement);
 
+    const envMap = createOutdoorEnvMap(this.renderer);
+    if (envMap) this.scene.environment = envMap;
+
+    // Camera-mounted warm-white tactical flashlight ([L] / touch button)
+    this.flashlight = new THREE.SpotLight(0xfff0cc, 0, 78, 0.36, 0.46, 1.25);
+    this.flashlight.position.set(0.14, -0.06, -0.15);
+    this.flashlightTarget = new THREE.Object3D();
+    this.flashlightTarget.position.set(0, -0.05, -24);
+    this.camera.add(this.flashlight, this.flashlightTarget);
+    this.flashlight.target = this.flashlightTarget;
+
     this.world = new WarWorld(this.scene);
     this.rig = new FirstPersonRig(this.camera);
     this.vehicleMgr = new VehicleManager(this.scene);
@@ -214,6 +232,10 @@ export class HomefrontWarApp {
         this.useSecondary();
       } else if (e.code === 'KeyT') {
         this.cycleBlueprint();
+      } else if (e.code === 'KeyL') {
+        this.toggleFlashlight();
+      } else if (e.code === 'KeyN') {
+        this.cycleTimeOfDay();
       } else if (e.code === 'KeyV') {
         this.sendAction({ type: 'trigger_siege', owner: this.ownerKey });
         this.toast('HOMEFRONT RADIO BEACON: INCOMING SIEGE WAVE!');
@@ -338,6 +360,51 @@ export class HomefrontWarApp {
     this.fabChoiceIdx = (this.fabChoiceIdx + 1) % bps.length;
     const v = bps[this.fabChoiceIdx];
     this.toast(`FABRICATOR SELECTED: ${VEHICLE_SPECS[v]?.label || v.toUpperCase()} (${VEHICLE_SPECS[v]?.cost || 60} MAT)`);
+  }
+
+  toggleFlashlight(force) {
+    this.flashlightOn = typeof force === 'boolean' ? force : !this.flashlightOn;
+    if (this.flashlight) this.flashlight.intensity = this.flashlightOn ? 7.8 : 0;
+    document.getElementById('hf-t-light')?.classList.toggle('on', this.flashlightOn);
+    this.toast(this.flashlightOn ? 'FLASHLIGHT ON [L]' : 'FLASHLIGHT OFF [L]', 1400);
+  }
+
+  setTimeOfDay(t) {
+    this.world.setTimeOfDay(t);
+    const isDark = this.world.nightFactor > 0.28;
+    this.vehicleMgr.setHeadlights(isDark);
+    this.world.setTruckHeadlights(isDark, this.inTruck);
+  }
+
+  cycleTimeOfDay() {
+    const stops = [0.24, 0.50, 0.62, 0.80];
+    const cur = this.world.timeOfDay;
+    const next = stops.find(s => s > cur + 0.04) ?? stops[0];
+    this.setTimeOfDay(next);
+    if (next >= 0.62 && !this.flashlightOn) this.toggleFlashlight(true);
+    this.toast(`TIME OF DAY: ${this.world.getTimeLabel()} [N]`, 1800);
+  }
+
+  _emitNoise(amount, alertRadius = 0) {
+    this.noiseLevel = Math.min(1, Math.max(this.noiseLevel, amount));
+    const now = performance.now();
+    if (alertRadius > 0 && now - this.lastNoiseAlertAt > 1400) {
+      this.lastNoiseAlertAt = now;
+      this.sendAction({ type: 'noise_alert', x: +this.pos.x.toFixed(1), z: +this.pos.z.toFixed(1), radius: alertRadius });
+    }
+  }
+
+  _attachZombieEyes(group, type) {
+    if (group.userData.eyeMat) return;
+    const eyeMat = new THREE.MeshBasicMaterial({ color: type === 'breaker' || type === 'brute' ? 0xffaa22 : 0xff2c24 });
+    const eyeGeo = new THREE.SphereGeometry(0.045, 6, 6);
+    const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
+    const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
+    const eyeY = type === 'breaker' || type === 'brute' ? 2.02 : 1.56;
+    eyeL.position.set(-0.085, eyeY, 0.24);
+    eyeR.position.set(0.085, eyeY, 0.24);
+    group.add(eyeL, eyeR);
+    group.userData.eyeMat = eyeMat;
   }
 
   toast(msg, dur = 2600) {
@@ -500,6 +567,7 @@ export class HomefrontWarApp {
     this.war = war;
     this.world.syncFortifications(war.fortifications || []);
     this.world.syncDestroyedRoofs(war.destroyedRoofs || []);
+    this.world.syncNests(war.nests || []);
     this.world.updateTruckCrates(war.truck?.crates || []);
     if (!this.inTruck && war.truck) {
       this.world.truck.position.set(war.truck.x, getTerrainHeight(war.truck.x, war.truck.z), war.truck.z);
@@ -573,6 +641,17 @@ export class HomefrontWarApp {
       if (m.settlement) { this.war.settlement = m.settlement; this._syncSurvivors(m.settlement.survivors); }
     } else if (m.t === 'shot') {
       this._spawnTracer(new THREE.Vector3(m.fx, m.fy, m.fz), new THREE.Vector3(m.tx, m.ty, m.tz), 0xffcf54);
+    } else if (m.t === 'nest_update' && this.war) {
+      if (!this.war.nests) this.war.nests = [];
+      const idx = this.war.nests.findIndex(n => n.id === m.nest.id);
+      if (idx >= 0) this.war.nests[idx] = m.nest;
+      else this.war.nests.push(m.nest);
+      if (m.stockpiles) this.war.stockpiles = m.stockpiles;
+      this.world.syncNests(this.war.nests);
+      if (m.destroyed && m.reward) {
+        const bpTxt = m.reward.blueprint ? ` + ${m.reward.blueprint.toUpperCase()} BLUEPRINT!` : '';
+        this.toast(`INFESTATION NEST CLEARED! +${m.reward.materials} MATERIALS${bpTxt}`, 3600);
+      }
     } else if (m.t === 'pvp_hit') {
       if (m.targetId === this.myId) {
         this.hp = m.hp;
@@ -595,6 +674,7 @@ export class HomefrontWarApp {
         const fb = this._makeFallbackZombie(zd.type);
         fb.traverse(c => { if (c.isMesh) c.userData.zombieId = zd.id; });
         g.add(fb);
+        this._attachZombieEyes(g, zd.type);
         g.position.set(zd.x, getTerrainHeight(zd.x, zd.z), zd.z);
         this.scene.add(g);
         z = {
@@ -837,6 +917,7 @@ export class HomefrontWarApp {
     let bestDist = 140;
     let hitZombie = null;
     let hitPlayer = null;
+    let hitNest = null;
     let isHead = false;
 
     for (const z of this.zombies.values()) {
@@ -871,6 +952,27 @@ export class HomefrontWarApp {
       }
     }
 
+    // Check glowing Infestation Nests
+    for (const nest of this.world.nestMeshes.values()) {
+      const np = nest.group.position;
+      const toN = new THREE.Vector3(np.x - origin.x, (np.y + 1.1) - origin.y, np.z - origin.z);
+      const proj = toN.dot(dir);
+      if (proj < 0 || proj > bestDist) continue;
+      const closest = origin.clone().addScaledVector(dir, proj);
+      if (Math.hypot(closest.x - np.x, closest.z - np.z) < 2.15 && Math.abs(closest.y - (np.y + 1.1)) < 1.9) {
+        bestDist = proj;
+        hitNest = nest;
+        hitZombie = null;
+        hitPlayer = null;
+        endPt = closest;
+      }
+    }
+
+    // Loud gunfire alerts nearby roaming hordes + ejects brass shell casing
+    this._emitNoise(0.95, this.cls === 'scout' ? 42 : 62);
+    const rightVec = new THREE.Vector3(1, 0.45, 0.1).applyQuaternion(this.camera.quaternion).multiplyScalar(2.6);
+    this._spawnParticles(muzzle.clone().addScaledVector(rightVec, 0.08), 0xd8b154, 1, 2.8, 0.06);
+
     this._spawnTracer(muzzle, endPt, tracerColor);
     if (this.ws && this.ws.readyState === 1) {
       this.ws.send(JSON.stringify({
@@ -886,6 +988,14 @@ export class HomefrontWarApp {
       this._spawnParticles(endPt, 0x8c1414, isHead ? 14 : 8, 4.5); // dark-red ichor splatter
       this.sendAction({ type: 'zombie_hit', id: hitZombie.id, dmg });
       hitZombie.hp -= dmg;
+      hitZombie.staggerT = 0.28;
+      hitZombie.x += dir.x * 0.45;
+      hitZombie.z += dir.z * 0.45;
+    } else if (hitNest) {
+      const dmg = Math.round(damage * 1.15);
+      this.audio.hitZombie(true);
+      this._spawnParticles(endPt, 0xff4624, 12, 5.0, 0.24);
+      this.sendAction({ type: 'damage_nest', nestId: hitNest.id, dmg, owner: this.ownerKey });
     } else if (hitPlayer) {
       this.audio.hitZombie(false);
       this._spawnParticles(endPt, 0xb82222, 10, 4.0);
@@ -938,6 +1048,12 @@ export class HomefrontWarApp {
   }
 
   _spawnArtilleryImpact(tx, tz, newlyDestroyed = []) {
+    this._emitNoise(1.0, 95);
+    for (const nest of this.world.nestMeshes.values()) {
+      if (Math.hypot(nest.group.position.x - tx, nest.group.position.z - tz) < 12) {
+        this.sendAction({ type: 'damage_nest', nestId: nest.id, dmg: 180, owner: this.ownerKey });
+      }
+    }
     const ty = getTerrainHeight(tx, tz);
     const pt = new THREE.Vector3(tx, ty + 0.5, tz);
     const dist = Math.hypot(this.pos.x - tx, this.pos.z - tz);
@@ -1270,7 +1386,7 @@ export class HomefrontWarApp {
     }
 
     const eyeH = this.crouching ? 1.05 : 1.72;
-    const groundY = getTerrainHeight(this.pos.x, this.pos.z) + eyeH;
+    const groundY = this.world.getWalkableHeight(this.pos.x, this.pos.z) + eyeH;
     const jump = this.keys.Space || this.touch?.consumeJump?.();
     if (jump && this.grounded && !this.crouching) {
       this.velY = 6.8;
@@ -1302,6 +1418,12 @@ export class HomefrontWarApp {
       const targetYaw = Math.atan2(z.tx - z.x, z.tz - z.z);
       if (Math.hypot(z.tx - z.x, z.tz - z.z) > 0.1) z.yaw = ZG.easeYaw(z.yaw, targetYaw, dt);
       z.group.rotation.y = z.yaw;
+      if (z.staggerT > 0) {
+        z.staggerT = Math.max(0, z.staggerT - dt);
+        z.group.rotation.x = -Math.sin((z.staggerT / 0.28) * Math.PI) * 0.38;
+      } else {
+        z.group.rotation.x = 0;
+      }
       if (z.mixer) z.mixer.update(dt);
 
       if (this.deployed && !this.inTruck && !this.activeVehicleId && Math.hypot(this.pos.x - z.x, this.pos.z - z.z) < 2.1) {
@@ -1438,6 +1560,14 @@ export class HomefrontWarApp {
       const svCount = this.survivorActors.size;
       const pvpTag = this.pos.x < -98 ? 'HOMEFRONT SAFE' : 'OPEN PVP ZONE';
       $('hud-settlement').textContent = `SURVIVORS: ${svCount} · ${pvpTag}`;
+      const stealthEl = $('hud-stealth');
+      if (stealthEl) {
+        const tod = this.world.getTimeLabel();
+        const noiseTag = this.noiseLevel > 0.65 ? 'LOUD' : this.noiseLevel > 0.28 ? 'AUDIBLE' : this.crouching ? 'HIDDEN' : 'QUIET';
+        const lightTag = this.flashlightOn ? ' · LIGHT' : '';
+        stealthEl.textContent = `${tod} · ${noiseTag}${lightTag}`;
+        stealthEl.style.color = this.noiseLevel > 0.65 ? '#ff7b6b' : this.crouching ? '#82e6a4' : '#d6d0be';
+      }
     }
 
     if ($('hud-weapon')) {
@@ -1551,6 +1681,15 @@ export class HomefrontWarApp {
       ctx.beginPath(); ctx.arc(ax, ay, 3, 0, Math.PI * 2); ctx.fill();
     }
 
+    for (const n of this.world.nestMeshes.values()) {
+      const [nx, ny] = toMap(n.group.position.x, n.group.position.z);
+      ctx.strokeStyle = '#ff4224';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(nx, ny, 5.5 + Math.sin(this.elapsed * 5) * 1.5, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#ff6a30';
+      ctx.beginPath(); ctx.arc(nx, ny, 3, 0, Math.PI * 2); ctx.fill();
+    }
+
     ctx.fillStyle = '#ff4b42';
     for (const z of this.zombies.values()) {
       const [zx, zy] = toMap(z.x, z.z);
@@ -1646,6 +1785,47 @@ export class HomefrontWarApp {
       });
     }
 
+    // Smooth ~9-minute Day / Dusk / Night cycle
+    this.world.setTimeOfDay(this.world.timeOfDay + dt / 540);
+    const isDark = this.world.nightFactor > 0.28;
+    this.vehicleMgr.setHeadlights(isDark);
+    this.world.setTruckHeadlights(isDark, this.inTruck);
+    if (this.deployed && this.world.nightFactor > 0.72 && !this.autoNightLightDone) {
+      this.autoNightLightDone = true;
+      if (!this.flashlightOn) this.toggleFlashlight(true);
+    }
+    if (this.flashlightOn && this.flashlightTarget) {
+      this.flashlightTarget.position.set(
+        Math.sin(this.elapsed * 2.1) * 0.25,
+        -0.05 + Math.cos(this.elapsed * 3.4) * 0.18,
+        -24
+      );
+    }
+
+    // Stealth / noise level decay & movement noise
+    this.noiseLevel = Math.max(0, this.noiseLevel - dt * (this.crouching ? 0.55 : 0.34));
+    if (this.deployed) {
+      if (this.inTruck || this.activeVehicleId) {
+        const vehSpd = this.inTruck ? Math.abs(this.truckSpeed || 0) : Math.abs(this.vehicleMgr.vehicles.get(this.activeVehicleId)?.speed || 0);
+        if (vehSpd > 2.5) {
+          this._emitNoise(0.68, 50);
+          this.dustTimer += dt;
+          if (this.dustTimer > 0.14) {
+            this.dustTimer = 0;
+            this._spawnParticles(new THREE.Vector3(this.pos.x, getTerrainHeight(this.pos.x, this.pos.z) + 0.3, this.pos.z), 0x9c8b70, 2, 1.8, 0.32);
+          }
+        }
+      } else if (mv.moving) {
+        this.noiseLevel = Math.max(this.noiseLevel, mv.sprinting ? 0.42 : this.crouching ? 0.05 : 0.18);
+      }
+      for (const poi of (this.world.pois || [])) {
+        if (!this.discoveredPois.has(poi.id) && Math.hypot(this.pos.x - poi.x, this.pos.z - poi.z) < poi.r) {
+          this.discoveredPois.add(poi.id);
+          this.toast(`DISCOVERED: ${poi.name}`, 2600);
+        }
+      }
+    }
+
     this.world.update(dt, this.elapsed);
     this._updateEntities(dt);
     this._updateHUD();
@@ -1681,4 +1861,4 @@ export class HomefrontWarApp {
   }
 }
 
-new HomefrontWarApp();
+window.__hfApp = new HomefrontWarApp();

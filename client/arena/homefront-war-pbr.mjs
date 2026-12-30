@@ -1,0 +1,432 @@
+// Homefront: Zombie War — Procedural CanvasTexture PBR Material Library & Outdoor PMREM EnvMap
+// Generated once at startup (zero network cost) with anisotropic mipmap filtering.
+import * as THREE from 'three';
+
+function hash2(x, y, seed = 1337) {
+  let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
+function valueNoise(x, y, seed = 1337) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = yf * yf * (3 - 2 * yf);
+  const a = hash2(xi, yi, seed);
+  const b = hash2(xi + 1, yi, seed);
+  const c = hash2(xi, yi + 1, seed);
+  const d = hash2(xi + 1, yi + 1, seed);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
+function fbm(x, y, octaves = 4, seed = 1337) {
+  let val = 0, amp = 0.5, freq = 1;
+  for (let i = 0; i < octaves; i++) {
+    val += amp * valueNoise(x * freq, y * freq, seed + i * 97);
+    freq *= 2;
+    amp *= 0.5;
+  }
+  return val;
+}
+
+function makeTex(canvas, { repeatX = 1, repeatY = 1, srgb = true } = {}) {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = 4;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  if (srgb && 'SRGBColorSpace' in THREE) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createCanvas(size) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  return c;
+}
+
+// 1. Crisp Organic Terrain Detail (albedo + bump) — eliminates blocky/pixelated ground
+function buildTerrainPair() {
+  const size = 512;
+  const cA = createCanvas(size), ctxA = cA.getContext('2d');
+  const cB = createCanvas(size), ctxB = cB.getContext('2d');
+  const imgA = ctxA.createImageData(size, size);
+  const imgB = ctxB.createImageData(size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      // Seamless periodic coordinates
+      const u = x / size, v = y / size;
+      const n1 = fbm(u * 10, v * 10, 4, 101);
+      const n2 = fbm(u * 28, v * 28, 3, 211);
+      const fine = hash2(x, y, 307);
+      const blade = Math.sin(u * Math.PI * 36 + n1 * 4) * 0.5 + 0.5;
+      const lum = Math.max(198, Math.min(255, Math.round(218 + (n1 - 0.5) * 34 + (n2 - 0.5) * 24 + (fine - 0.5) * 14 + (blade - 0.5) * 10)));
+      const idx = (y * size + x) * 4;
+      imgA.data[idx] = Math.min(255, lum + 3);
+      imgA.data[idx + 1] = Math.min(255, lum + 2);
+      imgA.data[idx + 2] = Math.max(180, lum - 6);
+      imgA.data[idx + 3] = 255;
+
+      const bump = Math.max(0, Math.min(255, Math.round(128 + (n2 - 0.5) * 140 + (fine - 0.5) * 65)));
+      imgB.data[idx] = imgB.data[idx + 1] = imgB.data[idx + 2] = bump;
+      imgB.data[idx + 3] = 255;
+    }
+  }
+  ctxA.putImageData(imgA, 0, 0);
+  ctxB.putImageData(imgB, 0, 0);
+  return {
+    map: makeTex(cA, { repeatX: 28, repeatY: 20, srgb: true }),
+    bumpMap: makeTex(cB, { repeatX: 28, repeatY: 20, srgb: false }),
+  };
+}
+
+// 2. Wood Plank Grain (trenches, watchtowers, crates, rifle stocks)
+function buildWoodPair() {
+  const size = 256;
+  const cA = createCanvas(size), ctxA = cA.getContext('2d');
+  const cB = createCanvas(size), ctxB = cB.getContext('2d');
+  ctxA.fillStyle = '#735032';
+  ctxA.fillRect(0, 0, size, size);
+  ctxB.fillStyle = '#808080';
+  ctxB.fillRect(0, 0, size, size);
+
+  const planks = 6;
+  const ph = size / planks;
+  for (let i = 0; i < planks; i++) {
+    const y0 = i * ph;
+    const tone = 92 + Math.floor(hash2(i, 7, 501) * 34);
+    ctxA.fillStyle = `rgb(${tone + 20},${Math.round(tone * 0.72)},${Math.round(tone * 0.44)})`;
+    ctxA.fillRect(0, y0 + 2, size, ph - 3);
+
+    // Wood grain fibers
+    for (let g = 0; g < 18; g++) {
+      const gy = y0 + 3 + (g / 18) * (ph - 5);
+      const dark = g % 3 === 0;
+      ctxA.strokeStyle = dark ? 'rgba(34,20,10,0.28)' : 'rgba(188,144,96,0.16)';
+      ctxA.lineWidth = 1.1;
+      ctxA.beginPath();
+      ctxA.moveTo(0, gy);
+      for (let x = 0; x <= size; x += 32) {
+        ctxA.lineTo(x, gy + Math.sin(x * 0.04 + i * 2 + g) * 1.4);
+      }
+      ctxA.stroke();
+
+      ctxB.strokeStyle = dark ? 'rgba(70,70,70,0.45)' : 'rgba(175,175,175,0.35)';
+      ctxB.beginPath();
+      ctxB.moveTo(0, gy);
+      ctxB.lineTo(size, gy);
+      ctxB.stroke();
+    }
+
+    // Plank seam
+    ctxA.fillStyle = '#2a1a0e';
+    ctxA.fillRect(0, y0, size, 2.5);
+    ctxB.fillStyle = '#181818';
+    ctxB.fillRect(0, y0, size, 3);
+
+    // Nail heads
+    for (const nx of [14, size - 16]) {
+      ctxA.fillStyle = '#222428';
+      ctxA.beginPath();
+      ctxA.arc(nx, y0 + ph * 0.5, 2.2, 0, Math.PI * 2);
+      ctxA.fill();
+    }
+  }
+  return {
+    map: makeTex(cA, { srgb: true }),
+    bumpMap: makeTex(cB, { srgb: false }),
+  };
+}
+
+// 3. Weathered Ashlar Stone Masonry (ruins, church, citadel)
+function buildStonePair() {
+  const size = 256;
+  const cA = createCanvas(size), ctxA = cA.getContext('2d');
+  const cB = createCanvas(size), ctxB = cB.getContext('2d');
+  ctxA.fillStyle = '#756f64';
+  ctxA.fillRect(0, 0, size, size);
+  ctxB.fillStyle = '#303030';
+  ctxB.fillRect(0, 0, size, size);
+
+  const rows = 8;
+  const rh = size / rows;
+  for (let r = 0; r < rows; r++) {
+    const off = (r % 2) * 32;
+    for (let x = -32; x < size + 32; x += 64) {
+      const h = hash2(x + 100, r + 50, 709);
+      const v = 132 + Math.floor(h * 46);
+      const warm = Math.floor(hash2(r, x, 733) * 14);
+      ctxA.fillStyle = `rgb(${v + warm},${v + Math.floor(warm * 0.6)},${v - 6})`;
+      ctxA.fillRect(x + off + 2, r * rh + 2, 60, rh - 4);
+
+      // Stone surface pitting & moss
+      if (h > 0.72) {
+        ctxA.fillStyle = 'rgba(72,96,52,0.22)';
+        ctxA.fillRect(x + off + 3, r * rh + rh - 8, 56, 6);
+      }
+      ctxA.fillStyle = 'rgba(30,26,22,0.14)';
+      ctxA.fillRect(x + off + 2, r * rh + rh - 4, 60, 2);
+
+      const bv = 155 + Math.floor(h * 70);
+      ctxB.fillStyle = `rgb(${bv},${bv},${bv})`;
+      ctxB.fillRect(x + off + 2, r * rh + 2, 60, rh - 4);
+    }
+  }
+  return {
+    map: makeTex(cA, { srgb: true }),
+    bumpMap: makeTex(cB, { srgb: false }),
+  };
+}
+
+// 4. Weathered Terracotta Roof Tiles
+function buildTilePair() {
+  const size = 256;
+  const cA = createCanvas(size), ctxA = cA.getContext('2d');
+  const cB = createCanvas(size), ctxB = cB.getContext('2d');
+  ctxA.fillStyle = '#8b412c';
+  ctxA.fillRect(0, 0, size, size);
+  ctxB.fillStyle = '#404040';
+  ctxB.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y += 24) {
+    for (let x = 0; x < size; x += 24) {
+      const h = hash2(x, y, 811);
+      const r = 138 + Math.floor(h * 42);
+      const g = 58 + Math.floor(h * 22);
+      const b = 38 + Math.floor(h * 16);
+      ctxA.fillStyle = `rgb(${r},${g},${b})`;
+      ctxA.fillRect(x + 1, y + 1, 22, 20);
+      ctxA.fillStyle = 'rgba(28,12,8,0.34)';
+      ctxA.fillRect(x, y + 20, 24, 4);
+
+      ctxB.fillStyle = '#d4d4d4';
+      ctxB.fillRect(x + 1, y + 1, 22, 19);
+    }
+  }
+  return {
+    map: makeTex(cA, { srgb: true }),
+    bumpMap: makeTex(cB, { srgb: false }),
+  };
+}
+
+// 5. Woven Sandbag Burlap
+function buildBurlapPair() {
+  const size = 128;
+  const cA = createCanvas(size), ctxA = cA.getContext('2d');
+  const cB = createCanvas(size), ctxB = cB.getContext('2d');
+  ctxA.fillStyle = '#baa377';
+  ctxA.fillRect(0, 0, size, size);
+  ctxB.fillStyle = '#808080';
+  ctxB.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y += 4) {
+    for (let x = 0; x < size; x += 4) {
+      const odd = ((x + y) / 4) % 2 === 0;
+      const n = hash2(x, y, 919) * 18;
+      ctxA.fillStyle = odd ? `rgb(${176 + n},${154 + n},${112 + n})` : `rgb(${156 + n},${136 + n},${96 + n})`;
+      ctxA.fillRect(x, y, 3, 3);
+      ctxB.fillStyle = odd ? '#b8b8b8' : '#585858';
+      ctxB.fillRect(x, y, 3, 3);
+    }
+  }
+  return {
+    map: makeTex(cA, { repeatX: 2, repeatY: 2, srgb: true }),
+    bumpMap: makeTex(cB, { repeatX: 2, repeatY: 2, srgb: false }),
+  };
+}
+
+// 6. Rusted Weathered Steel (highway wrecks, convoy, burn barrels)
+function buildRustedSteelPair() {
+  const size = 256;
+  const cA = createCanvas(size), ctxA = cA.getContext('2d');
+  const cB = createCanvas(size), ctxB = cB.getContext('2d');
+  const imgA = ctxA.createImageData(size, size);
+  const imgB = ctxB.createImageData(size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size, v = y / size;
+      const rustMask = fbm(u * 7, v * 7, 4, 1103);
+      const streak = fbm(u * 18, v * 4, 3, 1201);
+      const grit = hash2(x, y, 1301);
+      const idx = (y * size + x) * 4;
+      const isRust = rustMask + streak * 0.35 > 0.66;
+      if (isRust) {
+        imgA.data[idx] = Math.round(126 + grit * 34);
+        imgA.data[idx + 1] = Math.round(62 + grit * 24);
+        imgA.data[idx + 2] = Math.round(34 + grit * 14);
+        imgB.data[idx] = imgB.data[idx + 1] = imgB.data[idx + 2] = Math.round(80 + grit * 55);
+      } else {
+        const base = Math.round(78 + rustMask * 40 + grit * 16);
+        imgA.data[idx] = base;
+        imgA.data[idx + 1] = base + 4;
+        imgA.data[idx + 2] = base + 7;
+        imgB.data[idx] = imgB.data[idx + 1] = imgB.data[idx + 2] = Math.round(150 + grit * 40);
+      }
+      imgA.data[idx + 3] = imgB.data[idx + 3] = 255;
+    }
+  }
+  ctxA.putImageData(imgA, 0, 0);
+  ctxB.putImageData(imgB, 0, 0);
+  return {
+    map: makeTex(cA, { srgb: true }),
+    bumpMap: makeTex(cB, { srgb: false }),
+  };
+}
+
+// 7. Brushed Worn Gunmetal (first-person weapons — gleams cleanly with PMREM envMap!)
+function buildGunmetalPair() {
+  const size = 256;
+  const cA = createCanvas(size), ctxA = cA.getContext('2d');
+  const cB = createCanvas(size), ctxB = cB.getContext('2d');
+  ctxA.fillStyle = '#4a525c';
+  ctxA.fillRect(0, 0, size, size);
+  ctxB.fillStyle = '#888888';
+  ctxB.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    const h = hash2(0, y, 1409);
+    const v = 64 + Math.floor(h * 28);
+    ctxA.fillStyle = `rgb(${v},${v + 5},${v + 11})`;
+    ctxA.fillRect(0, y, size, 1);
+    const bv = 110 + Math.floor(h * 45);
+    ctxB.fillStyle = `rgb(${bv},${bv},${bv})`;
+    ctxB.fillRect(0, y, size, 1);
+  }
+  // Subtle edge wear scratches
+  for (let i = 0; i < 36; i++) {
+    const sx = hash2(i, 1, 1511) * size;
+    const sy = hash2(i, 2, 1511) * size;
+    const len = 10 + hash2(i, 3, 1511) * 34;
+    ctxA.strokeStyle = 'rgba(180,192,206,0.22)';
+    ctxA.lineWidth = 1;
+    ctxA.beginPath();
+    ctxA.moveTo(sx, sy);
+    ctxA.lineTo(sx + len, sy + (hash2(i, 4, 1511) - 0.5) * 4);
+    ctxA.stroke();
+  }
+  return {
+    map: makeTex(cA, { srgb: true }),
+    bumpMap: makeTex(cB, { srgb: false }),
+  };
+}
+
+// 8. Cracked Highway Asphalt with Faded Road Stripe
+function buildAsphaltPair() {
+  const size = 256;
+  const cA = createCanvas(size), ctxA = cA.getContext('2d');
+  const cB = createCanvas(size), ctxB = cB.getContext('2d');
+  const imgA = ctxA.createImageData(size, size);
+  const imgB = ctxB.createImageData(size, size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const n = fbm(x / 32, y / 32, 3, 1601);
+      const g = hash2(x, y, 1607);
+      const v = Math.round(54 + n * 24 + g * 18);
+      const idx = (y * size + x) * 4;
+      imgA.data[idx] = v;
+      imgA.data[idx + 1] = v;
+      imgA.data[idx + 2] = v + 3;
+      imgA.data[idx + 3] = 255;
+      const b = Math.round(105 + g * 80);
+      imgB.data[idx] = imgB.data[idx + 1] = imgB.data[idx + 2] = b;
+      imgB.data[idx + 3] = 255;
+    }
+  }
+  ctxA.putImageData(imgA, 0, 0);
+  ctxB.putImageData(imgB, 0, 0);
+  // Faded yellow center dashes
+  ctxA.fillStyle = 'rgba(208,168,54,0.52)';
+  ctxA.fillRect(0, size * 0.48, size * 0.36, 7);
+  ctxA.fillRect(size * 0.56, size * 0.48, size * 0.32, 7);
+  return {
+    map: makeTex(cA, { repeatX: 4, repeatY: 1, srgb: true }),
+    bumpMap: makeTex(cB, { repeatX: 4, repeatY: 1, srgb: false }),
+  };
+}
+
+// 9. Ridged Tree Bark
+function buildBarkPair() {
+  const size = 128;
+  const cA = createCanvas(size), ctxA = cA.getContext('2d');
+  const cB = createCanvas(size), ctxB = cB.getContext('2d');
+  ctxA.fillStyle = '#4e3826';
+  ctxA.fillRect(0, 0, size, size);
+  ctxB.fillStyle = '#707070';
+  ctxB.fillRect(0, 0, size, size);
+
+  for (let x = 0; x < size; x += 3) {
+    const h = hash2(x, 3, 1709);
+    const v = 54 + Math.floor(h * 38);
+    ctxA.fillStyle = `rgb(${v + 18},${Math.round(v * 0.8)},${Math.round(v * 0.55)})`;
+    ctxA.fillRect(x, 0, 2, size);
+    const bv = 75 + Math.floor(h * 120);
+    ctxB.fillStyle = `rgb(${bv},${bv},${bv})`;
+    ctxB.fillRect(x, 0, 2, size);
+  }
+  return {
+    map: makeTex(cA, { repeatX: 2, repeatY: 3, srgb: true }),
+    bumpMap: makeTex(cB, { repeatX: 2, repeatY: 3, srgb: false }),
+  };
+}
+
+let cached = null;
+
+export function getWarPBR() {
+  if (cached) return cached;
+  cached = {
+    terrain: buildTerrainPair(),
+    wood: buildWoodPair(),
+    stone: buildStonePair(),
+    tile: buildTilePair(),
+    burlap: buildBurlapPair(),
+    rustedSteel: buildRustedSteelPair(),
+    gunmetal: buildGunmetalPair(),
+    asphalt: buildAsphaltPair(),
+    bark: buildBarkPair(),
+  };
+  return cached;
+}
+
+// Lightweight procedural outdoor PMREM environment map so PBR metals (gunmetal, brass, vehicles)
+// catch realistic sky/horizon/ground specular highlights instead of rendering flat black!
+export function createOutdoorEnvMap(renderer) {
+  try {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    const grad = ctx.createLinearGradient(0, 0, 0, c.height);
+    grad.addColorStop(0.0, '#4d92dc');
+    grad.addColorStop(0.38, '#a6d2f5');
+    grad.addColorStop(0.50, '#f5ebd6');
+    grad.addColorStop(0.58, '#8a7a5c');
+    grad.addColorStop(1.0, '#3a352a');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, c.width, c.height);
+    // Warm sun specular highlight spot
+    const sunGrad = ctx.createRadialGradient(184, 38, 2, 184, 38, 28);
+    sunGrad.addColorStop(0, 'rgba(255,250,224,1)');
+    sunGrad.addColorStop(0.4, 'rgba(255,232,176,0.55)');
+    sunGrad.addColorStop(1, 'rgba(255,232,176,0)');
+    ctx.fillStyle = sunGrad;
+    ctx.fillRect(140, 0, 90, 80);
+
+    const eqTex = new THREE.CanvasTexture(c);
+    eqTex.mapping = THREE.EquirectangularReflectionMapping;
+    if ('SRGBColorSpace' in THREE) eqTex.colorSpace = THREE.SRGBColorSpace;
+    const rt = pmrem.fromEquirectangular(eqTex);
+    eqTex.dispose();
+    pmrem.dispose();
+    return rt.texture;
+  } catch {
+    return null;
+  }
+}

@@ -35,7 +35,7 @@ try{
       if(body){clock+=15000;ops.push(body);}
       let result;
       await gof.handle({method,headers:{'x-bc-guest':guest}},{},url,{body:async()=>body,who:()=>null,ip:'test',json:(_r,status,json)=>{result={status,json};}});
-      if(body)results.push({op:body.op,status:result.status,ok:result.json.ok,obj:result.json.view?.saga?.obj,system:result.json.view?.system,cargo:result.json.view?.cargo});
+      if(body)results.push({op:body.op,status:result.status,ok:result.json.ok,obj:result.json.view?.saga?.obj,system:result.json.view?.system,cargo:result.json.view?.cargo,ore:result.json.ore,used:result.json.view?.used,capacity:result.json.view?.stats?.cargo});
       return route.fulfill(result);
     }
     if(url.pathname.startsWith('/api/'))return route.fulfill({status:404,json:{}});
@@ -153,11 +153,26 @@ try{
     await press('#bcGofTerm .x');
     await page.waitForFunction(()=>!window.__citySpace.gof.docked&&!window.__citySpace.gof.stats().view.docked);
     await verifyPlot('Ashfall ore field','gof:field');
+    // Observe the actual notice while preserving the existing notification bus.
+    await page.evaluate(()=>{
+      window.__storyMineNotices=[];
+      window.__bcNotify=new Proxy(window.__bcNotify,{apply(target,self,args){
+        if(args[0]?.key==='gof-mine')window.__storyMineNotices.push(args[0].text);
+        return Reflect.apply(target,self,args);
+      }});
+    });
     for(let ore=2;ore<=6;ore+=2){
       assert(await page.evaluate(()=>window.__citySpace.gof.tp('field')));
       await page.locator('#bcSpPrompt[data-action=gof-mine]').waitFor({state:'visible',timeout:60000});
       await press('#bcSpPrompt');
       await waitView('m2_ore','ashfall',ore);
+      const receipt=results.filter(x=>x.op==='mine').at(-1);
+      assert.equal(receipt.ore,2);assert.equal(receipt.cargo.ore,ore);
+      const notices=await page.waitForFunction(n=>window.__storyMineNotices.length>=n?window.__storyMineNotices:false,ore/2,{timeout:10000});
+      const texts=await notices.jsonValue();
+      assert.equal(texts.length,ore/2);
+      assert.equal(texts.at(-1),`+${receipt.ore} ore · hold ${receipt.used}/${receipt.capacity}`);
+      console.log('Actual mining receipt and HUD feedback',JSON.stringify({receipt,notice:texts.at(-1)}));
     }
     await verifyPlot('Ashfall Rig','gof:st:ashfall-rig');
     await approach(STATIONS['ashfall-rig'].pos,'gof-dock',/Dock at Ashfall Rig/);

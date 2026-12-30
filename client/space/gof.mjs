@@ -206,11 +206,15 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight
   async function undock() { if (!docked) return; docked = null; await op({ op: 'undock' }); }
   async function finishMine() {
     const m = mining; mining = null; beam.visible = false; const r = await op({ op: 'mine', rock: m.rock });
-    if (r.ok) { const cooldowns = depleted.get(m.system); if (cooldowns) cooldowns[m.rock] = performance.now() / 1000 + 90; say(`+${r.view.cargo.ore ? r.view.cargo.ore - (prevOre || 0) : 2} ore · hold ${r.view.used}/${r.view.stats.cargo}`, 'gof-mine'); }
-    else say(why(r.reason), 'gof-mine');
-    prevOre = r.view?.cargo?.ore || 0;
+    if (r.ok) {
+      const cooldowns = depleted.get(m.system); if (cooldowns) cooldowns[m.rock] = performance.now() / 1000 + 90;
+      // op() publishes the new view before it resolves; use the exact award
+      // from this operation rather than subtracting two asynchronously updated balances.
+      const award = Number.isSafeInteger(r.ore) && r.ore > 0 ? `+${r.ore} ore` : 'Mining complete';
+      const hold = Number.isSafeInteger(r.view?.used) && Number.isSafeInteger(r.view?.stats?.cargo) ? ` · hold ${r.view.used}/${r.view.stats.cargo}` : '';
+      say(award + hold, 'gof-mine');
+    } else say(why(r.reason), 'gof-mine');
   }
-  let prevOre = 0; const offOre = onGof(v => { if (!mining) prevOre = v.cargo?.ore || 0; });
 
   // ---- HUD markers (gates, outposts, field, saga) in the roam marker style
   const hud = document.createElement('div'); hud.id = 'bcGofMarks'; hud.className = 'gofMarks'; document.body.append(hud);
@@ -332,7 +336,7 @@ body:not(.bc-space) .gofMarks,body.bc-sw-fight .gofMarks .gofm:not(:last-child){
     tp(kind, id) { const S0 = SYSTEMS[system]; const p = kind === 'gate' ? S0.gates[id] : kind === 'station' ? STATIONS[id]?.pos : kind === 'field' ? resident?.rockPos?.find((r, i) => !(resident.rockLive[i] > performance.now() / 1000)) : kind === 'saga' ? sagaReach()?.o.at : ['fleet', 'convoy', 'base'].includes(kind) ? races?.where(kind, id) : ['sector', 'leader'].includes(kind) ? fwar?.where(kind, id) : null; if (!p) return false; const off = kind === 'saga' ? 60 : kind === 'field' ? 120 : kind === 'base' ? 700 : kind === 'fleet' || kind === 'convoy' ? 450 : kind === 'leader' ? 250 : kind === 'sector' ? 0 : 300; setFlight(spaceState({ x: p.x, y: p.y + 20, z: p.z + off }, 0, 0, 0)); return true; },
     spawnPirates, undock, dispose() {
       if (disposed) return;
-      disposed = true; hide(); off(); offOre(); hud.remove(); css.remove();
+      disposed = true; hide(); off(); hud.remove(); css.remove();
       root.removeFromParent(); beamGeo.dispose(); beam.material.dispose();
       for (const geometry of [ringGeo, discGeo, rockGeo]) geometry.dispose();
       nebMat.map.dispose();

@@ -1,12 +1,6 @@
-// Homefront: Zombie War — First-Person Viewmodels & Multi-Stage Reload Animations
-// Classes:
-//  - RIFLEMAN: Bolt/semi Battle Rifle (multi-stage clip + bolt reload) + Frag Grenade
-//  - ENGINEER: Drum-Mag SMG (multi-stage drum detach -> swap -> seat -> charging handle!) + Sapper Hammer
-//  - SCOUT:    Scoped Sniper Rifle (dark-vignette mil-dot ADS + bolt cycle) + Spotting Flare
-//  - MEDIC:    Trench SMG + First-Person White Bandage Roll (physical wrapping animation)
-//  - LOGISTICS: First-Person Rope-Handled Wooden Supply / Artillery Shell Crate
-
+// Homefront: Zombie War — First-Person Viewmodels, PBR Materials, Muzzle-Flash Light & Reloads
 import * as THREE from 'three';
+import { getWarPBR } from './homefront-war-pbr.mjs';
 
 export const CLASS_CONFIG = {
   rifleman: {
@@ -86,7 +80,7 @@ export class FirstPersonRig {
     this.camera.add(this.root);
 
     this.models = {};
-    this.activeMode = 'rifleman'; // 'rifleman'|'engineer'|'scout'|'medic'|'hammer'|'bandage'|'crate'
+    this.activeMode = 'rifleman';
     this.recoilKick = 0;
     this.reloadProgress = 0;
     this.reloading = false;
@@ -94,113 +88,259 @@ export class FirstPersonRig {
     this.bandageT = 0;
     this.adsAmount = 0;
     this.bobT = 0;
+    this.muzzleFlashT = 0;
 
     this._buildAll();
+    this._buildMuzzleFlash();
     this.setMode('rifleman');
   }
 
   _mats() {
+    const pbr = getWarPBR();
     return {
-      wood: new THREE.MeshStandardMaterial({ color: 0x6f4728, roughness: 0.78 }),
-      steel: new THREE.MeshStandardMaterial({ color: 0x2e3338, roughness: 0.42, metalness: 0.72 }),
-      brass: new THREE.MeshStandardMaterial({ color: 0xb69346, roughness: 0.35, metalness: 0.78 }),
-      sleeve: new THREE.MeshStandardMaterial({ color: 0x4c5840, roughness: 0.9 }),
-      glove: new THREE.MeshStandardMaterial({ color: 0x3b2c22, roughness: 0.85 }),
+      wood: new THREE.MeshStandardMaterial({
+        color: 0x9c6d44,
+        map: pbr.wood.map,
+        bumpMap: pbr.wood.bumpMap,
+        bumpScale: 0.014,
+        roughness: 0.68,
+        metalness: 0.04,
+      }),
+      steel: new THREE.MeshStandardMaterial({
+        color: 0x8e99a6,
+        map: pbr.gunmetal.map,
+        bumpMap: pbr.gunmetal.bumpMap,
+        bumpScale: 0.01,
+        roughness: 0.30,
+        metalness: 0.78,
+      }),
+      steelDark: new THREE.MeshStandardMaterial({
+        color: 0x5c646e,
+        map: pbr.gunmetal.map,
+        bumpMap: pbr.gunmetal.bumpMap,
+        bumpScale: 0.012,
+        roughness: 0.36,
+        metalness: 0.72,
+      }),
+      brass: new THREE.MeshStandardMaterial({
+        color: 0xd4ad52,
+        roughness: 0.28,
+        metalness: 0.85,
+      }),
+      lens: new THREE.MeshStandardMaterial({
+        color: 0x2a6c9e,
+        roughness: 0.12,
+        metalness: 0.65,
+        emissive: 0x0d2840,
+        emissiveIntensity: 0.5,
+      }),
+      sleeve: new THREE.MeshStandardMaterial({
+        color: 0x4b5841,
+        map: pbr.burlap.map,
+        bumpMap: pbr.burlap.bumpMap,
+        bumpScale: 0.01,
+        roughness: 0.9,
+      }),
+      glove: new THREE.MeshStandardMaterial({ color: 0x3b2c22, roughness: 0.82 }),
       bandage: new THREE.MeshStandardMaterial({ color: 0xf4efe6, roughness: 0.92 }),
-      crateSupply: new THREE.MeshStandardMaterial({ color: 0xb5884a, roughness: 0.85 }),
-      crateShell: new THREE.MeshStandardMaterial({ color: 0x4a5e3c, roughness: 0.82 }),
+      redCross: new THREE.MeshStandardMaterial({ color: 0xc9302c, roughness: 0.7 }),
+      crateSupply: new THREE.MeshStandardMaterial({
+        color: 0xc49556,
+        map: pbr.wood.map,
+        bumpMap: pbr.wood.bumpMap,
+        bumpScale: 0.018,
+        roughness: 0.82,
+      }),
+      crateShell: new THREE.MeshStandardMaterial({
+        color: 0x526942,
+        map: pbr.wood.map,
+        bumpMap: pbr.wood.bumpMap,
+        bumpScale: 0.016,
+        roughness: 0.80,
+      }),
       rope: new THREE.MeshStandardMaterial({ color: 0xc9b280, roughness: 0.95 }),
     };
   }
 
   _makeArm(m, side = 1) {
     const g = new THREE.Group();
-    const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.085, 0.34), m.sleeve);
+    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.052, 0.34, 8), m.sleeve);
+    forearm.rotation.x = Math.PI / 2;
     forearm.position.set(0, 0, 0.16);
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.068, 0.10), m.glove);
-    hand.position.set(0, 0.005, -0.02);
-    g.add(forearm, hand);
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.035, 8), m.glove);
+    cuff.rotation.x = Math.PI / 2;
+    cuff.position.set(0, 0, 0.01);
+    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.064, 0.095), m.glove);
+    hand.position.set(0, 0.004, -0.025);
+    g.add(forearm, cuff, hand);
     g.position.set(side * 0.12, -0.09, 0.12);
     return g;
+  }
+
+  _buildMuzzleFlash() {
+    this.muzzleGroup = new THREE.Group();
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: 0xffe49e,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.065, 0), flashMat);
+    core.scale.set(0.85, 0.85, 2.1);
+    const finA = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.18, 4), flashMat);
+    finA.rotation.x = -Math.PI / 2;
+    finA.position.z = -0.07;
+    const finB = new THREE.Mesh(new THREE.PlaneGeometry(0.19, 0.04), flashMat);
+    const finC = new THREE.Mesh(new THREE.PlaneGeometry(0.04, 0.19), flashMat);
+    this.muzzleGroup.add(core, finA, finB, finC);
+    this.muzzleGroup.position.set(0, 0.038, -0.78);
+    this.muzzleGroup.visible = false;
+
+    this.muzzleLight = new THREE.PointLight(0xffbe55, 0, 20, 2);
+    this.muzzleLight.position.set(0, 0.06, -0.82);
+    this.root.add(this.muzzleGroup, this.muzzleLight);
   }
 
   _buildAll() {
     const m = this._mats();
 
-    // 1. RIFLEMAN: Wooden-stock Battle Rifle with animated bolt & clip
+    // 1. RIFLEMAN: Sculpted M1917 Battle Rifle (wood grain stock + gleaming steel receiver & iron sights)
     {
       const g = new THREE.Group();
-      const stock = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.11, 0.44), m.wood);
-      stock.position.set(0, -0.02, 0.14);
-      const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.075, 0.32), m.steel);
-      receiver.position.set(0, 0.018, -0.10);
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.56, 8), m.steel);
+      const butt = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.115, 0.28), m.wood);
+      butt.position.set(0, -0.032, 0.22);
+      butt.rotation.x = 0.06;
+      const grip = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.09, 0.07), m.wood);
+      grip.position.set(0, -0.062, 0.08);
+      grip.rotation.x = 0.42;
+      const forend = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.066, 0.42), m.wood);
+      forend.position.set(0, -0.008, -0.22);
+      const band1 = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.072, 0.022), m.steel);
+      band1.position.set(0, -0.004, -0.18);
+      const band2 = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.072, 0.022), m.steel);
+      band2.position.set(0, -0.004, -0.38);
+
+      const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.068, 0.24), m.steel);
+      receiver.position.set(0, 0.028, -0.02);
+      const ejectionPort = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.026, 0.07), m.steelDark);
+      ejectionPort.position.set(0.026, 0.042, -0.01);
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.021, 0.62, 12), m.steel);
       barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(0, 0.028, -0.44);
-      const sight = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.032, 0.018), m.steel);
-      sight.position.set(0, 0.055, -0.66);
-      const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.018, 0.04), m.brass);
-      bolt.position.set(0.042, 0.03, -0.06);
-      const mag = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.09, 0.09), m.steel);
-      mag.position.set(0, -0.05, -0.12);
+      barrel.position.set(0, 0.036, -0.44);
+      const muzzleBrake = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.055, 10), m.steelDark);
+      muzzleBrake.rotation.x = Math.PI / 2;
+      muzzleBrake.position.set(0, 0.036, -0.74);
+
+      const rearSight = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.024, 0.028), m.steelDark);
+      rearSight.position.set(0, 0.068, 0.06);
+      const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.036, 0.014), m.steel);
+      frontSight.position.set(0, 0.066, -0.70);
+      const frontBead = new THREE.Mesh(new THREE.SphereGeometry(0.005, 6, 6), m.brass);
+      frontBead.position.set(0, 0.085, -0.70);
+
+      const bolt = new THREE.Group();
+      const boltStem = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.055, 8), m.brass);
+      boltStem.rotation.z = Math.PI / 2;
+      boltStem.position.set(0.042, 0.036, 0.01);
+      const boltKnob = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 8), m.brass);
+      boltKnob.position.set(0.072, 0.036, 0.01);
+      bolt.add(boltStem, boltKnob);
+
+      const clip = new THREE.Mesh(new THREE.BoxGeometry(0.030, 0.075, 0.068), m.brass);
+      clip.position.set(0, 0.03, -0.02);
+      clip.visible = false;
+
       const leftArm = this._makeArm(m, -1);
-      leftArm.position.set(-0.08, -0.07, -0.22);
+      leftArm.position.set(-0.085, -0.072, -0.22);
       const rightArm = this._makeArm(m, 1);
-      rightArm.position.set(0.06, -0.08, 0.16);
-      g.add(stock, receiver, barrel, sight, bolt, mag, leftArm, rightArm);
-      g.userData = { bolt, mag, leftArm, hipPos: new THREE.Vector3(0.24, -0.22, -0.44), adsPos: new THREE.Vector3(0, -0.115, -0.34) };
+      rightArm.position.set(0.085, -0.105, 0.14);
+
+      g.add(butt, grip, forend, band1, band2, receiver, ejectionPort, barrel, muzzleBrake, rearSight, frontSight, frontBead, bolt, clip, leftArm, rightArm);
+      g.userData = { bolt, clip, leftArm, rightArm, restPos: new THREE.Vector3(0.20, -0.19, -0.36), adsPos: new THREE.Vector3(0, -0.095, -0.27), muzzleZ: -0.78 };
       this.models.rifleman = g;
       this.root.add(g);
     }
 
-    // 2. ENGINEER: Drum-Mag SMG with multi-stage drum swap + charging handle!
+    // 2. ENGINEER: Sculpted Drum-Mag SMG with Cooling Shroud & Animated Drum Swap
     {
       const g = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.085, 0.42), m.steel);
-      body.position.set(0, 0.01, -0.10);
-      const woodGrip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.24), m.wood);
-      woodGrip.position.set(0, -0.03, 0.16);
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.019, 0.34, 8), m.steel);
-      barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(0, 0.02, -0.40);
-      const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.055, 14), m.steel);
-      drum.rotation.x = Math.PI / 2;
-      drum.position.set(0, -0.085, -0.15);
-      const chargeHandle = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.018, 0.028), m.brass);
-      chargeHandle.position.set(-0.045, 0.038, -0.08);
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.078, 0.32), m.steel);
+      body.position.set(0, 0.018, -0.06);
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.014, 0.24), m.steelDark);
+      topRail.position.set(0, 0.062, -0.06);
+      const stock = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.088, 0.24), m.wood);
+      stock.position.set(0, -0.022, 0.18);
+      const pistolGrip = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.10, 0.052), m.wood);
+      pistolGrip.position.set(0, -0.068, 0.04);
+      pistolGrip.rotation.x = 0.24;
+      const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.030, 0.34, 12), m.steelDark);
+      shroud.rotation.x = Math.PI / 2;
+      shroud.position.set(0, 0.024, -0.38);
+      const barrelTip = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.10, 10), m.steel);
+      barrelTip.rotation.x = Math.PI / 2;
+      barrelTip.position.set(0, 0.024, -0.58);
+      const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.028, 0.014), m.brass);
+      frontSight.position.set(0, 0.052, -0.53);
+
+      const drum = new THREE.Group();
+      const drumCore = new THREE.Mesh(new THREE.CylinderGeometry(0.084, 0.084, 0.058, 18), m.steelDark);
+      drumCore.rotation.x = Math.PI / 2;
+      const drumFace = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.062, 14), m.steel);
+      drumFace.rotation.x = Math.PI / 2;
+      const drumWind = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.016, 0.066), m.brass);
+      drum.add(drumCore, drumFace, drumWind);
+      drum.position.set(0, -0.075, -0.17);
+
+      const chHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.042, 8), m.brass);
+      chHandle.rotation.z = Math.PI / 2;
+      chHandle.position.set(0.044, 0.034, -0.04);
+
       const leftArm = this._makeArm(m, -1);
-      leftArm.position.set(-0.09, -0.09, -0.18);
+      leftArm.position.set(-0.085, -0.09, -0.17);
       const rightArm = this._makeArm(m, 1);
-      rightArm.position.set(0.06, -0.08, 0.14);
-      g.add(body, woodGrip, barrel, drum, chargeHandle, leftArm, rightArm);
-      g.userData = { mag: drum, bolt: chargeHandle, leftArm, hipPos: new THREE.Vector3(0.23, -0.22, -0.42), adsPos: new THREE.Vector3(0, -0.12, -0.34) };
+      rightArm.position.set(0.08, -0.10, 0.12);
+
+      g.add(body, topRail, stock, pistolGrip, shroud, barrelTip, frontSight, drum, chHandle, leftArm, rightArm);
+      g.userData = { drum, chHandle, leftArm, rightArm, restPos: new THREE.Vector3(0.20, -0.20, -0.34), adsPos: new THREE.Vector3(0, -0.10, -0.25), muzzleZ: -0.64 };
       this.models.engineer = g;
       this.root.add(g);
     }
 
-    // 3. SCOUT: Long-Barrel Scoped Sniper Rifle
+    // 3. SCOUT: Scoped Marksman Rifle with Multi-Ring Brass/Steel Scope & Tinted Lens
     {
       const g = new THREE.Group();
-      const stock = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.105, 0.48), m.wood);
-      stock.position.set(0, -0.02, 0.14);
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.018, 0.72, 8), m.steel);
+      const stock = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.098, 0.72), m.wood);
+      stock.position.set(0, -0.02, -0.06);
+      const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.064, 0.24), m.steel);
+      receiver.position.set(0, 0.026, -0.04);
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.022, 0.74, 12), m.steel);
       barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(0, 0.026, -0.48);
-      const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.022, 0.34, 10), m.steel);
+      barrel.position.set(0, 0.034, -0.50);
+      const suppressor = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.14, 12), m.steelDark);
+      suppressor.rotation.x = Math.PI / 2;
+      suppressor.position.set(0, 0.034, -0.88);
+      const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.023, 0.34, 14), m.steelDark);
       scope.rotation.x = Math.PI / 2;
-      scope.position.set(0, 0.085, -0.16);
-      const scopeRing = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.004, 6, 12), m.brass);
-      scopeRing.position.set(0, 0.085, -0.32);
-      const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.018, 0.036), m.brass);
-      bolt.position.set(0.044, 0.03, -0.05);
-      const mag = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.08, 0.085), m.steel);
-      mag.position.set(0, -0.05, -0.14);
+      scope.position.set(0, 0.092, -0.11);
+      const lensRear = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.012, 12), m.lens);
+      lensRear.rotation.x = Math.PI / 2;
+      lensRear.position.set(0, 0.092, 0.06);
+      const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.006, 6, 12), m.brass);
+      ring1.position.set(0, 0.092, -0.02);
+      const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.006, 6, 12), m.brass);
+      ring2.position.set(0, 0.092, -0.20);
+      const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.056, 8), m.brass);
+      bolt.rotation.z = Math.PI / 2;
+      bolt.position.set(0.044, 0.034, 0.02);
+
       const leftArm = this._makeArm(m, -1);
-      leftArm.position.set(-0.08, -0.07, -0.25);
+      leftArm.position.set(-0.085, -0.075, -0.26);
       const rightArm = this._makeArm(m, 1);
-      rightArm.position.set(0.06, -0.08, 0.16);
-      g.add(stock, barrel, scope, scopeRing, bolt, mag, leftArm, rightArm);
-      g.userData = { bolt, mag, leftArm, hipPos: new THREE.Vector3(0.24, -0.23, -0.44), adsPos: new THREE.Vector3(0, -0.11, -0.28) };
+      rightArm.position.set(0.085, -0.105, 0.14);
+
+      g.add(stock, receiver, barrel, suppressor, scope, lensRear, ring1, ring2, bolt, leftArm, rightArm);
+      g.userData = { bolt, leftArm, rightArm, restPos: new THREE.Vector3(0.21, -0.19, -0.37), adsPos: new THREE.Vector3(0, -0.092, -0.18), muzzleZ: -0.96 };
       this.models.scout = g;
       this.root.add(g);
     }
@@ -208,74 +348,83 @@ export class FirstPersonRig {
     // 4. MEDIC: Compact Trench Carbine
     {
       const g = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.38), m.steel);
-      body.position.set(0, 0.01, -0.10);
-      const stock = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.09, 0.24), m.wood);
-      stock.position.set(0, -0.025, 0.14);
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.30, 8), m.steel);
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.060, 0.076, 0.34), m.steel);
+      body.position.set(0, 0.015, -0.08);
+      const grip = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.092, 0.22), m.wood);
+      grip.position.set(0, -0.024, 0.15);
+      const handguard = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.060, 0.22), m.wood);
+      handguard.position.set(0, 0.004, -0.28);
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.021, 0.34, 12), m.steel);
       barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(0, 0.02, -0.36);
-      const mag = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.14, 0.05), m.steel);
-      mag.position.set(0, -0.09, -0.14);
-      mag.rotation.x = 0.12;
-      const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.016, 0.025), m.brass);
-      bolt.position.set(0.04, 0.032, -0.08);
+      barrel.position.set(0, 0.022, -0.40);
+      const mag = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.155, 0.044), m.steelDark);
+      mag.position.set(0, -0.085, -0.14);
+      mag.rotation.x = 0.15;
+      const cross = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.028, 0.028), m.redCross);
+      cross.position.set(-0.032, 0.016, -0.04);
+
       const leftArm = this._makeArm(m, -1);
-      leftArm.position.set(-0.08, -0.08, -0.18);
+      leftArm.position.set(-0.08, -0.08, -0.20);
       const rightArm = this._makeArm(m, 1);
-      rightArm.position.set(0.06, -0.08, 0.14);
-      g.add(body, stock, barrel, mag, bolt, leftArm, rightArm);
-      g.userData = { mag, bolt, leftArm, hipPos: new THREE.Vector3(0.22, -0.22, -0.40), adsPos: new THREE.Vector3(0, -0.115, -0.33) };
+      rightArm.position.set(0.08, -0.10, 0.12);
+
+      g.add(body, grip, handguard, barrel, mag, cross, leftArm, rightArm);
+      g.userData = { mag, leftArm, rightArm, restPos: new THREE.Vector3(0.20, -0.19, -0.34), adsPos: new THREE.Vector3(0, -0.095, -0.24), muzzleZ: -0.58 };
       this.models.medic = g;
       this.root.add(g);
     }
 
-    // 5. ENGINEER HAMMER (for building blue holographic fortifications!)
+    // 5. ENGINEER SAPPER HAMMER
     {
       const g = new THREE.Group();
-      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.42, 8), m.wood);
-      handle.position.set(0, -0.02, 0);
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.065, 0.16), m.steel);
-      head.position.set(0, 0.19, -0.02);
-      const arm = this._makeArm(m, 1);
-      arm.position.set(0.04, -0.16, 0.08);
-      g.add(handle, head, arm);
-      g.userData = { hipPos: new THREE.Vector3(0.28, -0.22, -0.42), adsPos: new THREE.Vector3(0.28, -0.22, -0.42) };
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.024, 0.42, 10), m.wood);
+      handle.position.set(0, 0.05, 0);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.04, 10), m.brass);
+      collar.position.set(0, 0.22, 0);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.064, 0.19), m.steel);
+      head.position.set(0, 0.255, -0.015);
+      const rightArm = this._makeArm(m, 1);
+      rightArm.position.set(0.04, -0.16, 0.14);
+      g.add(handle, collar, head, rightArm);
+      g.userData = { restPos: new THREE.Vector3(0.24, -0.22, -0.40) };
       this.models.hammer = g;
       this.root.add(g);
     }
 
-    // 6. MEDIC BANDAGE ROLL (physical first-person wrapping animation!)
+    // 6. MEDIC BANDAGE ROLL
     {
       const g = new THREE.Group();
-      const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.09, 12), m.bandage);
+      const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.092, 16), m.bandage);
       roll.rotation.z = Math.PI / 2;
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.012, 0.065), m.bandage);
-      strip.position.set(-0.08, -0.01, 0);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.009, 0.22), m.bandage);
+      strip.position.set(-0.04, -0.02, -0.08);
+      const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.012, 0.012), m.redCross);
+      crossH.position.set(0, 0.058, 0);
       const leftArm = this._makeArm(m, -1);
-      leftArm.position.set(-0.14, -0.07, 0.08);
+      leftArm.position.set(-0.14, -0.12, 0.08);
       const rightArm = this._makeArm(m, 1);
-      rightArm.position.set(0.14, -0.07, 0.08);
-      g.add(roll, strip, leftArm, rightArm);
-      g.userData = { roll, hipPos: new THREE.Vector3(0.0, -0.24, -0.44), adsPos: new THREE.Vector3(0.0, -0.24, -0.44) };
+      rightArm.position.set(0.14, -0.12, 0.08);
+      g.add(roll, strip, crossH, leftArm, rightArm);
+      g.userData = { roll, strip, leftArm, rightArm, restPos: new THREE.Vector3(0.0, -0.20, -0.36) };
       this.models.bandage = g;
       this.root.add(g);
     }
 
-    // 7. CARRIED CRATE (both hands gripping rope handles in first person!)
+    // 7. LOGISTICS CRATE
     {
       const g = new THREE.Group();
-      const box = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.30, 0.34), m.crateSupply);
-      const ropeL = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.01, 6, 12), m.rope);
-      ropeL.position.set(-0.24, 0.02, 0); ropeL.rotation.y = Math.PI / 2;
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.34), m.crateSupply);
+      const ropeL = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.011, 6, 12), m.rope);
+      ropeL.rotation.y = Math.PI / 2;
+      ropeL.position.set(-0.22, 0.02, 0);
       const ropeR = ropeL.clone();
-      ropeR.position.set(0.24, 0.02, 0);
+      ropeR.position.set(0.22, 0.02, 0);
       const leftArm = this._makeArm(m, -1);
-      leftArm.position.set(-0.26, -0.02, 0.08);
+      leftArm.position.set(-0.24, -0.04, 0.14);
       const rightArm = this._makeArm(m, 1);
-      rightArm.position.set(0.26, -0.02, 0.08);
+      rightArm.position.set(0.24, -0.04, 0.14);
       g.add(box, ropeL, ropeR, leftArm, rightArm);
-      g.userData = { box, supplyMat: m.crateSupply, shellMat: m.crateShell, hipPos: new THREE.Vector3(0, -0.27, -0.52), adsPos: new THREE.Vector3(0, -0.27, -0.52) };
+      g.userData = { box, matSupply: m.crateSupply, matShell: m.crateShell, restPos: new THREE.Vector3(0, -0.24, -0.48) };
       this.models.crate = g;
       this.root.add(g);
     }
@@ -283,94 +432,150 @@ export class FirstPersonRig {
 
   setMode(mode, crateKind = 'supply') {
     this.activeMode = mode;
-    for (const [k, g] of Object.entries(this.models)) {
-      g.visible = (k === mode);
+    for (const [k, m] of Object.entries(this.models)) {
+      m.visible = k === mode;
     }
     if (mode === 'crate' && this.models.crate) {
-      const u = this.models.crate.userData;
-      u.box.material = crateKind === 'shell' ? u.shellMat : u.supplyMat;
+      const ud = this.models.crate.userData;
+      ud.box.material = crateKind === 'shell' ? ud.matShell : ud.matSupply;
     }
   }
 
-  setVisible(v) {
-    this.root.visible = v;
+  triggerShot() { this.triggerFire(); }
+
+  triggerFire() {
+    this.recoilKick = 1.0;
+    this.muzzleFlashT = 0.058;
+    const m = this.models[this.activeMode];
+    if (m && this.muzzleGroup) {
+      const mz = m.userData.muzzleZ || -0.72;
+      this.muzzleGroup.position.set(m.position.x, m.position.y + 0.036, m.position.z + mz);
+      this.muzzleGroup.rotation.z = Math.random() * Math.PI * 2;
+      this.muzzleGroup.visible = true;
+      this.muzzleLight.position.set(m.position.x, m.position.y + 0.06, m.position.z + mz - 0.08);
+      this.muzzleLight.intensity = 3.8;
+    }
   }
 
-  triggerShot(kick = 0.08) {
-    this.recoilKick = Math.min(0.18, this.recoilKick + kick);
+  startReload() {
+    this.reloading = true;
+    this.reloadProgress = 0;
   }
 
   triggerHammer() {
     this.hammerSwing = 1.0;
   }
 
-  update(dt, { moving, sprinting, crouching, ads, reloading, reloadProgress, bandaging, scoped }) {
-    // Hide viewmodel when looking through Scout sniper scope
-    this.root.visible = !scoped;
-    const g = this.models[this.activeMode];
-    if (!g) return;
+  update(dt, opts = {}) {
+    const isMoving = !!opts.moving;
+    const moveSpeed = opts.sprinting ? 9.6 : opts.crouching ? 3.8 : 6.4;
+    const isAds = !!opts.ads;
+    const isBandaging = !!opts.bandaging;
+    const isScoped = !!opts.scoped;
+    if (typeof opts.reloading === 'boolean') this.reloading = opts.reloading;
+    if (typeof opts.reloadProgress === 'number') this.reloadProgress = opts.reloadProgress;
 
-    // Smooth hip <-> ADS interpolation
-    const targetAds = ads && !reloading && !['hammer', 'bandage', 'crate'].includes(this.activeMode) ? 1 : 0;
-    this.adsAmount += (targetAds - this.adsAmount) * Math.min(1, dt * 14);
-    this.recoilKick = Math.max(0, this.recoilKick - dt * 0.55);
+    this.root.visible = !isScoped;
+    const m = this.models[this.activeMode];
+    if (!m) return;
 
-    // Idle sway + realistic walk/sprint bob
-    const speed = moving ? (sprinting ? 11.5 : (crouching ? 5.2 : 8.2)) : 1.8;
-    this.bobT += dt * speed;
-    const amp = moving ? (sprinting ? 0.022 : 0.012) : 0.0028;
-    const adsDamp = 1 - this.adsAmount * 0.82;
-    const bobX = Math.cos(this.bobT) * amp * adsDamp;
-    const bobY = Math.abs(Math.sin(this.bobT)) * amp * 1.15 * adsDamp;
-
-    const u = g.userData;
-    g.position.lerpVectors(u.hipPos, u.adsPos, this.adsAmount);
-    g.position.x += bobX;
-    g.position.y -= bobY;
-    g.position.z += this.recoilKick * 0.45;
-    g.rotation.set(this.recoilKick * 1.35, 0, crouching ? 0.08 * adsDamp : 0);
-
-    // Multi-stage animated reloads (stage 1: detach/drop mag, stage 2: seat fresh mag, stage 3: rack bolt/charging handle!)
-    if (reloading && u.mag && u.bolt && u.leftArm) {
-      const p = reloadProgress; // 0..1
-      g.rotation.z = Math.sin(p * Math.PI) * 0.34;
-      g.rotation.x += Math.sin(p * Math.PI) * 0.16;
-      if (p < 0.38) {
-        // Stage 1: left hand detaches & pulls drum/mag down
-        const k = p / 0.38;
-        u.mag.position.y = -0.085 - k * 0.18;
-        u.leftArm.position.y = -0.08 - k * 0.12;
-      } else if (p < 0.72) {
-        // Stage 2: fresh drum/mag seats upward into receiver
-        const k = (p - 0.38) / 0.34;
-        u.mag.position.y = -0.265 + k * 0.18;
-        u.leftArm.position.y = -0.20 + k * 0.12;
-      } else {
-        // Stage 3: bolt / charging handle pulled back and released!
-        const k = Math.sin(((p - 0.72) / 0.28) * Math.PI);
-        u.mag.position.y = -0.085;
-        u.bolt.position.z = -0.07 + k * 0.09;
-        u.leftArm.position.y = -0.07;
+    this.recoilKick = Math.max(0, this.recoilKick - dt * 6.5);
+    this.hammerSwing = Math.max(0, this.hammerSwing - dt * 3.8);
+    if (this.muzzleFlashT > 0) {
+      this.muzzleFlashT = Math.max(0, this.muzzleFlashT - dt);
+      const frac = this.muzzleFlashT / 0.058;
+      if (this.muzzleLight) this.muzzleLight.intensity = frac * 3.8;
+      if (this.muzzleGroup) {
+        this.muzzleGroup.visible = this.muzzleFlashT > 0;
+        const sc = 0.65 + frac * 0.55;
+        this.muzzleGroup.scale.set(sc, sc, sc);
       }
-    } else if (u.mag && u.bolt) {
-      u.mag.position.y = this.activeMode === 'rifleman' || this.activeMode === 'scout' ? -0.05 : -0.085;
-      u.bolt.position.z = -0.07;
     }
 
-    // Engineer hammer swing
+    const targetAds = (isAds && !this.reloading && m.userData.adsPos) ? 1 : 0;
+    this.adsAmount += (targetAds - this.adsAmount) * Math.min(1, dt * 12);
+
+    this.bobT += dt * (isMoving ? (4.5 + moveSpeed * 0.45) : 1.4);
+    const bobScale = (1 - this.adsAmount * 0.85) * (isMoving ? 1 : 0.16);
+    const bobX = Math.cos(this.bobT) * 0.011 * bobScale;
+    const bobY = Math.abs(Math.sin(this.bobT)) * 0.013 * bobScale;
+
+    const rest = m.userData.restPos;
+    const ads = m.userData.adsPos || rest;
+    m.position.lerpVectors(rest, ads, this.adsAmount);
+    m.position.x += bobX;
+    m.position.y -= bobY;
+    m.position.z += this.recoilKick * 0.055;
+    m.rotation.set(this.recoilKick * 0.14, 0, 0);
+
+    if (this.reloading) {
+      const p = Math.min(1, this.reloadProgress);
+
+      if (this.activeMode === 'engineer') {
+        const { drum, chHandle, leftArm } = m.userData;
+        m.rotation.z = Math.sin(p * Math.PI) * 0.34;
+        m.rotation.x = Math.sin(p * Math.PI) * 0.18;
+        if (p < 0.25) {
+          const t = p / 0.25;
+          drum.position.set(0, -0.075 - t * 0.22, -0.17);
+          leftArm.position.set(-0.085, -0.09 - t * 0.16, -0.17);
+        } else if (p < 0.65) {
+          const t = (p - 0.25) / 0.40;
+          drum.position.set(-0.18 * (1 - t), -0.30 + t * 0.225, -0.17);
+          leftArm.position.set(-0.085 - 0.08 * (1 - t), -0.25 + t * 0.16, -0.17);
+        } else if (p < 0.85) {
+          const t = Math.sin(((p - 0.65) / 0.20) * Math.PI);
+          drum.position.set(0, -0.075, -0.17);
+          chHandle.position.z = -0.04 + t * 0.08;
+        } else {
+          drum.position.set(0, -0.075, -0.17);
+          chHandle.position.z = -0.04;
+          leftArm.position.set(-0.085, -0.09, -0.17);
+        }
+      } else if (this.activeMode === 'rifleman' || this.activeMode === 'scout') {
+        const { bolt, clip } = m.userData;
+        m.rotation.z = Math.sin(p * Math.PI) * 0.26;
+        if (bolt) {
+          const bPhase = p < 0.25 ? p / 0.25 : p > 0.78 ? 1 - (p - 0.78) / 0.22 : 1;
+          bolt.position.z = bPhase * 0.09;
+        }
+        if (clip) {
+          clip.visible = p > 0.28 && p < 0.74;
+          const cp = (p - 0.28) / 0.46;
+          clip.position.y = 0.13 - Math.min(1, cp * 1.4) * 0.10;
+        }
+      } else if (this.activeMode === 'medic') {
+        const { mag } = m.userData;
+        m.rotation.z = Math.sin(p * Math.PI) * 0.28;
+        if (mag) mag.position.y = -0.085 - Math.sin(p * Math.PI) * 0.16;
+      }
+    } else {
+      if (m.userData.clip) m.userData.clip.visible = false;
+      if (m.userData.bolt) m.userData.bolt.position.z = 0;
+      if (m.userData.drum) m.userData.drum.position.set(0, -0.075, -0.17);
+      if (m.userData.chHandle) m.userData.chHandle.position.z = -0.04;
+      if (m.userData.mag) m.userData.mag.position.y = -0.085;
+    }
+
     if (this.activeMode === 'hammer' && this.hammerSwing > 0) {
-      this.hammerSwing = Math.max(0, this.hammerSwing - dt * 3.8);
-      const sw = Math.sin(this.hammerSwing * Math.PI);
-      g.rotation.x -= sw * 1.15;
-      g.position.z -= sw * 0.16;
+      const s = Math.sin(this.hammerSwing * Math.PI);
+      m.rotation.x = -s * 1.05;
+      m.position.z -= s * 0.14;
     }
 
-    // Medic bandage wrapping animation
-    if (this.activeMode === 'bandage' && bandaging) {
-      this.bandageT += dt * 7.5;
-      g.position.x += Math.cos(this.bandageT) * 0.05;
-      g.position.y += Math.sin(this.bandageT) * 0.04;
-      if (u.roll) u.roll.rotation.x = this.bandageT * 2;
+    if (this.activeMode === 'bandage') {
+      const { roll, leftArm, rightArm } = m.userData;
+      const spd = isBandaging ? 7.5 : 1.5;
+      this.bandageT += dt * spd;
+      roll.position.x = Math.cos(this.bandageT) * (isBandaging ? 0.085 : 0.015);
+      roll.position.y = Math.sin(this.bandageT) * (isBandaging ? 0.045 : 0.01);
+      roll.rotation.x = this.bandageT * 1.4;
+      rightArm.position.x = 0.14 + roll.position.x * 0.5;
+      leftArm.position.y = -0.12 + Math.sin(this.bandageT) * 0.015;
+    }
+
+    if (this.activeMode === 'crate') {
+      m.position.y += Math.sin(this.bobT * 1.4) * 0.004;
     }
   }
 }

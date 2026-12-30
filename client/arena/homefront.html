@@ -263,6 +263,7 @@
   html.hf-touch-on #interact-prompt { top: 42%; bottom: auto; }
   html.hf-touch-on #controls-card { display: none !important; }
   html.hf-touch-on #compass-wrap { top: calc(56px + env(safe-area-inset-top)); }
+  html.hf-touch-on #toast-banner { top: calc(106px + env(safe-area-inset-top)); }
 
   @media (orientation: portrait) {
     html.hf-touch-on #hf-touch-left-actions {
@@ -313,7 +314,7 @@
   <b>LMB / RMB / R / G</b> Fire · ADS/Scope · Reload · Grenade/Flare<br>
   <b>1-4</b> Switch Class · <b>B</b> Hammer / Bandage<br>
   <b>E</b> Truck / Vehicles / Crates / Loot / Recruit / Artillery<br>
-  <b>T</b> Cycle Vehicle Blueprint · <b>V</b> Siege Wave · <b>Tab</b> Menu
+  <b>T</b> Blueprint · <b>L</b> Flashlight · <b>N</b> Day/Night · <b>V</b> Siege · <b>Tab</b> Menu
 </div>
 
 <div id="hud-bl">
@@ -321,6 +322,7 @@
   <div id="status-col">
     <div id="hud-class">RIFLEMAN</div>
     <div id="hud-settlement">SURVIVORS: 3 · HOMEFRONT SAFE</div>
+    <div id="hud-stealth" style="font-size:10px;letter-spacing:.08em;color:#d6d0be;margin-bottom:5px;">DAY · QUIET</div>
     <div class="bar-row"><span>HP</span><div class="bar-track"><div class="bar-fill" id="hud-hp-bar"></div></div></div>
     <div class="bar-row"><span>STM</span><div class="bar-track"><div class="bar-fill" id="hud-stamina-bar"></div></div></div>
     <div class="bar-row"><span>FOOD</span><div class="bar-track"><div class="bar-fill" id="hud-food-bar"></div></div></div>

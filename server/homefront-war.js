@@ -58,6 +58,13 @@ const DESTRUCTIBLE_ROOFS = [
   { id: 'cit-gate',    x: 114, z: 6,   r: 8  },
 ];
 
+const INFESTATION_NEST_TEMPLATES = [
+  { id: 'nest-highway',  name: 'Highway Checkpoint Nest', poi: 'Abandoned Highway Checkpoint', x: -16, z: -48, maxHp: 220, blueprintReward: 'bike',     materialsReward: 65 },
+  { id: 'nest-gas',      name: 'Gas Station Plague Node', poi: 'Roadside Gas Station & Pharmacy', x: 26, z: -42, maxHp: 260, blueprintReward: 'car',      materialsReward: 75 },
+  { id: 'nest-convoy',   name: 'Military Convoy Hive',    poi: 'Overturned Military Convoy',   x: 58,  z: 34,  maxHp: 340, blueprintReward: 'tank',     materialsReward: 90 },
+  { id: 'nest-church',   name: 'Ashchurch Plague Heart',  poi: 'Ashchurch Ruins',              x: 74,  z: -12, maxHp: 420, blueprintReward: 'aircraft', materialsReward: 110 },
+];
+
 const ZOMBIE_TYPES = [
   { type: 'shambler', hp: 85,  speed: 3.1, dmg: 14, weight: 42 },
   { type: 'sprinter', hp: 60,  speed: 5.8, dmg: 12, weight: 26 },
@@ -149,7 +156,16 @@ function createFreshWar(warNumber = 1, now = Date.now(), history = []) {
       { id: 'bp-2', kind: 'bp_car',      x: 12,  z: 20,  takenAt: 0 },
       { id: 'bp-3', kind: 'bp_tank',     x: 72,  z: -14, takenAt: 0 },
       { id: 'bp-4', kind: 'bp_aircraft', x: 124, z: 8,   takenAt: 0 },
+      { id: 'l-hwy-1', kind: 'ammo',      x: -22, z: -46, takenAt: 0 },
+      { id: 'l-hwy-2', kind: 'materials', x: -12, z: -50, takenAt: 0 },
+      { id: 'l-gas-1', kind: 'food',      x: 22,  z: -41, takenAt: 0 },
+      { id: 'l-gas-2', kind: 'water',     x: 24,  z: -44, takenAt: 0 },
+      { id: 'l-gas-3', kind: 'medkit',    x: 27,  z: -40, takenAt: 0 },
+      { id: 'l-cnv-1', kind: 'shells',    x: 54,  z: 32,  takenAt: 0 },
+      { id: 'l-cnv-2', kind: 'materials', x: 60,  z: 36,  takenAt: 0 },
+      { id: 'l-wt-1',  kind: 'ammo',      x: -72, z: 18,  takenAt: 0 },
     ],
+    nests: INFESTATION_NEST_TEMPLATES.map(n => ({ ...n, hp: n.maxHp, destroyedAt: 0, alerted: false })),
     strandedSurvivors: [
       { id: 'str-1', name: 'Cpl. Reyes',  x: -34, z: -32, rescued: false },
       { id: 'str-2', name: 'Dr. Lin',     x: 18,  z: 34,  rescued: false },
@@ -165,6 +181,9 @@ function createHomefrontWar({ dataDir } = {}) {
   const filePath = path.join(resolvedDir, 'homefront-war.json');
 
   let state = loadState();
+  if (!Array.isArray(state.nests) || !state.nests.length) {
+    state.nests = INFESTATION_NEST_TEMPLATES.map(n => ({ ...n, hp: n.maxHp, destroyedAt: 0, alerted: false }));
+  }
   let dirty = false;
   let saveTimer = null;
   let zombieSeq = 1;
@@ -303,6 +322,12 @@ function createHomefrontWar({ dataDir } = {}) {
       craters: state.craters,
       settlement: getSettlement(ownerKey),
       worldLoot: (state.worldLoot || []).filter(l => !l.takenAt || now - l.takenAt > 90000),
+      nests: (state.nests || []).map(n => {
+        if (n.destroyedAt && now - n.destroyedAt > 240000) {
+          n.hp = n.maxHp; n.destroyedAt = 0; n.alerted = false;
+        }
+        return { id: n.id, name: n.name, poi: n.poi, x: n.x, z: n.z, hp: n.hp, maxHp: n.maxHp, blueprintReward: n.blueprintReward, materialsReward: n.materialsReward, destroyed: !!n.destroyedAt };
+      }),
       strandedSurvivors: (state.strandedSurvivors || []).filter(s => !s.rescued),
       history: state.history,
       playersOnline: players.size,
@@ -626,6 +651,61 @@ function createHomefrontWar({ dataDir } = {}) {
       return { ok: true, targetId, hp: tp.hp, killed };
     }
 
+    if (type === 'damage_nest') {
+      const nestId = String(action.nestId || '');
+      const dmg = clamp(Number(action.dmg) || 35, 1, 300);
+      const nest = (state.nests || []).find(n => n.id === nestId);
+      if (!nest) return { ok: false, error: 'nest_not_found' };
+      if (nest.destroyedAt && now - nest.destroyedAt <= 240000) return { ok: false, error: 'already_destroyed' };
+      if (nest.destroyedAt) { nest.hp = nest.maxHp; nest.destroyedAt = 0; nest.alerted = false; }
+
+      nest.hp = Math.max(0, nest.hp - dmg);
+      let spawnedDefenders = 0;
+      if (!nest.alerted) {
+        nest.alerted = true;
+        for (let i = 0; i < 3; i++) {
+          const z = spawnZombieNear({ x: nest.x + (Math.random() - 0.5) * 8, z: nest.z + (Math.random() - 0.5) * 8 });
+          if (z) spawnedDefenders++;
+        }
+      }
+      let destroyed = false;
+      let reward = null;
+      if (nest.hp <= 0) {
+        destroyed = true;
+        nest.destroyedAt = now;
+        const st = getSettlement(action.owner || actor);
+        const matBonus = nest.materialsReward || 75;
+        state.stockpiles.frontMaterials = Math.min(999, state.stockpiles.frontMaterials + matBonus);
+        st.materials = Math.min(999, (st.materials || 0) + matBonus);
+        if (!st.unlockedBlueprints) st.unlockedBlueprints = ['truck', 'bike'];
+        const bp = nest.blueprintReward;
+        const newlyUnlocked = bp && !st.unlockedBlueprints.includes(bp);
+        if (newlyUnlocked) st.unlockedBlueprints.push(bp);
+        reward = { materials: matBonus, blueprint: bp || null, newlyUnlocked: !!newlyUnlocked };
+        scheduleSave();
+      }
+      const pubNest = { id: nest.id, name: nest.name, poi: nest.poi, x: nest.x, z: nest.z, hp: nest.hp, maxHp: nest.maxHp, blueprintReward: nest.blueprintReward, materialsReward: nest.materialsReward, destroyed: !!nest.destroyedAt };
+      broadcast({ t: 'nest_update', nest: pubNest, destroyed, reward, stockpiles: state.stockpiles });
+      return { ok: true, nest: pubNest, destroyed, spawnedDefenders, reward, stockpiles: state.stockpiles };
+    }
+
+    if (type === 'noise_alert') {
+      const nx = clamp(Number(action.x) || 0, -165, 165);
+      const nz = clamp(Number(action.z) || 0, -115, 115);
+      const rad = clamp(Number(action.radius) || 45, 8, 120);
+      const r2 = rad * rad;
+      let alerted = 0;
+      for (const z of zombies.values()) {
+        if (dist2(z.x, z.z, nx, nz) <= r2) {
+          z.alertX = nx;
+          z.alertZ = nz;
+          z.alertUntil = now + 10000;
+          alerted++;
+        }
+      }
+      return { ok: true, alerted };
+    }
+
     return { ok: false, error: 'unknown_action' };
   }
 
@@ -644,11 +724,18 @@ function createHomefrontWar({ dataDir } = {}) {
 
     const dt = 0.5;
     const pList = [...players.values()].filter(p => !p.downed);
+    const anyNight = pList.some(p => (p.nightFactor || 0) > 0.45);
+    const nightSpeedMult = anyNight ? 1.32 : 1.0;
+    const baseDetect = anyNight ? 108 : 82;
     for (const z of zombies.values()) {
       let tx = -55, tz = -22, bestD2 = Infinity;
       for (const p of pList) {
+        const detectR = p.crouching ? (anyNight ? 36 : 26) : baseDetect;
         const d2 = dist2(z.x, z.z, p.x, p.z);
-        if (d2 < bestD2 && d2 < 85 * 85) { bestD2 = d2; tx = p.x; tz = p.z; }
+        if (d2 < bestD2 && d2 < detectR * detectR) { bestD2 = d2; tx = p.x; tz = p.z; }
+      }
+      if (bestD2 === Infinity && z.alertUntil && z.alertUntil > now) {
+        tx = z.alertX; tz = z.alertZ; bestD2 = 0;
       }
       if (bestD2 === Infinity) {
         const targetSec = state.sectors.find(s => s.owner === 'contested') || state.sectors[1];
@@ -657,8 +744,9 @@ function createHomefrontWar({ dataDir } = {}) {
       const dx = tx - z.x, dz = tz - z.z;
       const d = Math.hypot(dx, dz) || 1;
       if (d > 1.8) {
-        z.x = clamp(z.x + (dx / d) * z.speed * dt, -155, 165);
-        z.z = clamp(z.z + (dz / d) * z.speed * dt, -110, 110);
+        const spd = z.speed * nightSpeedMult;
+        z.x = clamp(z.x + (dx / d) * spd * dt, -155, 165);
+        z.z = clamp(z.z + (dz / d) * spd * dt, -110, 110);
         z.yaw = Math.atan2(dx, dz);
       }
       for (let i = state.fortifications.length - 1; i >= 0; i--) {
@@ -735,6 +823,8 @@ function createHomefrontWar({ dataDir } = {}) {
         p.pitch = Number(m.pitch) || 0;
         if (m.cls && ['rifleman', 'engineer', 'scout', 'medic'].includes(m.cls)) p.cls = m.cls;
         if (typeof m.downed === 'boolean') p.downed = m.downed;
+          if (typeof m.crouch === 'boolean') p.crouching = m.crouch;
+          if (Number.isFinite(m.night)) p.nightFactor = clamp(m.night, 0, 1);
         if (m.carrying === null || m.carrying === 'supply' || m.carrying === 'shell') p.carrying = m.carrying;
       } else if (m.t === 'shot') {
         broadcast({ t: 'shot', id, fx: m.fx, fy: m.fy, fz: m.fz, tx: m.tx, ty: m.ty, tz: m.tz }, id);

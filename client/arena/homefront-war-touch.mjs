@@ -24,6 +24,8 @@ export function createWarTouchControls(app) {
     enabled,
     joy: { x: 0, y: 0 },
     sprint: false,
+    autoSprint: false,
+    tacOpen: false,
     crouch: false,
     jumpQueued: false,
     climb: false,
@@ -56,29 +58,31 @@ export function createWarTouchControls(app) {
   root.innerHTML = `
     <div id="hf-touch-top">
       ${btn('hf-t-menu', 'CAMP')}
-      ${btn('hf-t-light', 'LIGHT')}
-      ${btn('hf-t-class', 'CLASS')}
-      ${btn('hf-t-drone', 'DRONE')}
-      ${btn('hf-t-siege', 'SIEGE')}
+      ${btn('hf-t-tac', 'TAC')}
+      <div id="hf-tac-drawer" hidden>
+        ${btn('hf-t-light', 'LIGHT')}
+        ${btn('hf-t-drone', 'DRONE')}
+        ${btn('hf-t-nade', 'NADE')}
+        ${btn('hf-t-tool', 'TOOL')}
+        ${btn('hf-t-siege', 'SIEGE')}
+        ${btn('hf-t-breach-tac', 'BREACH')}
+      </div>
     </div>
     <div id="hf-joy" aria-label="Movement joystick"><i id="hf-knob"></i></div>
     <div id="hf-touch-left-actions">
-      ${btn('hf-t-sprint', 'RUN', 'hold')}
-      ${btn('hf-t-crouch', 'CROUCH')}
       ${btn('hf-t-jump', 'JUMP')}
+      ${btn('hf-t-crouch', 'CROUCH')}
     </div>
     <div id="hf-touch-right-actions">
-      ${btn('hf-t-use', 'USE')}
       ${btn('hf-t-reload', 'RELOAD')}
-      ${btn('hf-t-nade', 'NADE')}
-      ${btn('hf-t-tool', 'TOOL')}
-      ${btn('hf-t-cycle', 'CYCLE')}
-      ${btn('hf-t-breach', 'BREACH')}
-      ${btn('hf-t-rotate', 'ROTATE')}
       ${btn('hf-t-ads', 'ADS', 'hold')}
-      ${btn('hf-t-bomb', 'BOMB')}
       ${btn('hf-t-fire', 'FIRE', 'fire hold')}
+      ${btn('hf-t-cycle', 'CYCLE')}
+      ${btn('hf-t-rotate', 'ROTATE')}
+      ${btn('hf-t-bomb', 'BOMB')}
     </div>
+    ${btn('hf-t-use', 'USE', 'ctx')}
+    ${btn('hf-t-breach', 'BREACH', 'ctx')}
   `;
   root.hidden = true;
   document.body.appendChild(root);
@@ -93,6 +97,10 @@ export function createWarTouchControls(app) {
     const stick = readZombieStick(dx, dy, STICK_RADIUS);
     // Screen Y grows downward; Homefront move uses +y as forward.
     state.joy = { x: stick.x, y: -stick.y };
+    // Auto-sprint: pushing the stick past ~78% forward engages sprint (COD Mobile style).
+    const mag = Math.hypot(state.joy.x, state.joy.y);
+    state.autoSprint = state.joy.y >= 0.78 && mag >= 0.78 && !app.inTruck && !app.activeVehicleId;
+    joyEl.classList.toggle('sprinting', state.autoSprint);
     knobEl.style.transform = `translate(${stick.knobX * 34}px, ${stick.knobY * 34}px)`;
   };
 
@@ -100,14 +108,16 @@ export function createWarTouchControls(app) {
     state.joyId = null;
     state.joyOrigin = null;
     state.joy = { x: 0, y: 0 };
+    state.autoSprint = false;
     knobEl.style.transform = '';
-    joyEl.classList.remove('active');
+    joyEl.classList.remove('active', 'sprinting');
   };
 
   const releaseAll = () => {
     clearJoy();
     state.lookId = null;
     state.sprint = false;
+    state.autoSprint = false;
     state.climb = false;
     state.dive = false;
     state.fire = false;
@@ -215,7 +225,6 @@ export function createWarTouchControls(app) {
     }
   }
 
-  hold(root.querySelector('#hf-t-sprint'), () => { state.sprint = true; }, () => { state.sprint = false; });
   hold(root.querySelector('#hf-t-ads'), () => {
     state.ads = true;
     app.adsDown = true;
@@ -270,6 +279,26 @@ export function createWarTouchControls(app) {
   });
   tap(root.querySelector('#hf-t-fab'), () => app.cycleBlueprint?.());
 
+  const drawer = root.querySelector('#hf-tac-drawer');
+  const tacBtn = root.querySelector('#hf-t-tac');
+  const setTac = open => {
+    state.tacOpen = !!open;
+    if (drawer) drawer.hidden = !state.tacOpen;
+    tacBtn?.classList.toggle('on', state.tacOpen);
+    tacBtn?.setAttribute('aria-expanded', String(state.tacOpen));
+  };
+  tap(tacBtn, () => setTac(!state.tacOpen));
+  if (drawer) {
+    // Any action inside the drawer closes it again.
+    // Capture phase: the tap() handlers stop click propagation on the buttons.
+    drawer.addEventListener('click', () => setTac(false), true);
+  }
+  tap(root.querySelector('#hf-t-drone'), () => app.toggleReconDrone?.());
+  tap(root.querySelector('#hf-t-breach'), () => app.plantBreachCharge?.());
+  tap(root.querySelector('#hf-t-breach-tac'), () => app.plantBreachCharge?.());
+  // Tapping the world closes the TAC drawer.
+  canvas?.addEventListener('pointerdown', () => { if (state.tacOpen) setTac(false); });
+
   const prompt = document.getElementById('interact-prompt');
   if (prompt) {
     prompt.style.pointerEvents = 'auto';
@@ -315,13 +344,36 @@ export function createWarTouchControls(app) {
     const crouch = root.querySelector('#hf-t-crouch');
     if (crouch && av && av.type === 'aircraft') crouch.textContent = 'DIVE';
     else if (crouch) crouch.textContent = state.crouch ? 'STAND' : 'CROUCH';
+    const reloadBtn = root.querySelector('#hf-t-reload');
+    const ammoEl = document.getElementById('hud-ammo');
+    if (reloadBtn && ammoEl && !(app.toolActive && app.cls === 'engineer')) {
+      const ammoTxt = (ammoEl.textContent || '').replace(/\s+/g, '');
+      const label = 'RELOAD <small class="hf-ammo">' + ammoTxt + '</small>';
+      if (reloadBtn.dataset.ammo !== ammoTxt) { reloadBtn.innerHTML = label; reloadBtn.dataset.ammo = ammoTxt; }
+    } else if (reloadBtn && reloadBtn.dataset.ammo) {
+      reloadBtn.textContent = 'CYCLE';
+      delete reloadBtn.dataset.ammo;
+    }
     const droneBtn = root.querySelector('#hf-t-drone');
     if (droneBtn) {
       droneBtn.textContent = app.droneActive ? 'EXIT' : 'DRONE';
       droneBtn.classList.toggle('on', !!app.droneActive);
     }
+    const inVeh = !!(app.inTruck || app.activeVehicleId || app.onArtillery);
     const use = root.querySelector('#hf-t-use');
-    if (use) use.textContent = (app.inTruck || app.activeVehicleId || app.onArtillery) ? 'EXIT' : 'USE';
+    const promptEl = document.getElementById('interact-prompt');
+    const promptOn = !!(promptEl && promptEl.classList.contains('show'));
+    if (use) {
+      use.textContent = inVeh ? 'EXIT' : 'USE';
+      use.classList.toggle('show', promptOn || inVeh);
+    }
+    const breach = root.querySelector('#hf-t-breach');
+    if (breach) {
+      const near = !inVeh && !app.droneActive && !!app._findNearestRivalFort?.(6.5);
+      breach.classList.toggle('show', near);
+    }
+    root.classList.toggle('in-drone', !!app.droneActive);
+    if (!show && state.tacOpen) setTac(false);
   };
 
   return {
@@ -334,7 +386,7 @@ export function createWarTouchControls(app) {
       if (state.joy.y < -0.18) out.KeyS = true;
       if (state.joy.x > 0.18) out.KeyD = true;
       if (state.joy.x < -0.18) out.KeyA = true;
-      if (state.sprint) out.ShiftLeft = true;
+      if (state.sprint || state.autoSprint) out.ShiftLeft = true;
       if (state.crouch) out.KeyC = true;
       if (state.climb) out.Space = true;
       if (state.dive) out.KeyC = true;

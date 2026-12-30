@@ -2589,6 +2589,13 @@ export class HomefrontWarApp {
     if ($('hud-hp-bar')) $('hud-hp-bar').style.width = Math.max(0, this.hp) + '%';
     if ($('hud-food-bar')) $('hud-food-bar').style.width = Math.max(0, this.food) + '%';
     if ($('hud-water-bar')) $('hud-water-bar').style.width = Math.max(0, this.water) + '%';
+    // Mobile HUD: Food/Water only surface as tiny warning pills under 50%.
+    for (const [id, v] of [['hud-food-warn', this.food], ['hud-water-warn', this.water]]) {
+      const el = $(id);
+      if (!el) continue;
+      el.classList.toggle('low', v < 50 && v >= 25);
+      el.classList.toggle('crit', v < 25);
+    }
     if ($('hud-stamina-bar')) $('hud-stamina-bar').style.width = Math.max(0, this.stamina) + '%';
     if ($('hud-settlement')) {
       const svCount = this.survivorActors.size;

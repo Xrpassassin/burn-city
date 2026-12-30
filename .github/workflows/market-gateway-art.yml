@@ -1,0 +1,61 @@
+name: Native Market Boulevard gateway art
+on:
+  pull_request:
+    paths:
+      - 'client/js/market-boulevard.mjs'
+      - 'client/js/market-gateway-art.mjs'
+      - 'client/js/market-gateway-art.test.mjs'
+      - 'scripts/market-gateway-browser.mjs'
+      - '.github/workflows/market-gateway-art.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gateway-native:
+    strategy:
+      matrix:
+        view: [desktop, phone]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 2}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: Exact original envelope, lanes, scene and sign semantics
+        run: |
+          node --test client/js/market-gateway-art.test.mjs
+          node client/js/market-boulevard-core.test.mjs
+          node client/js/memes-circle-core.test.mjs
+      - run: npm ci --ignore-scripts
+      - run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Matched original / new gateway, real native sidewalk, same road graph
+        env:
+          DRY_RUN: 'true'
+          PORT: '8596'
+          BURN_JOB_IN_SERVER: 'false'
+          XRPL_WSS: ws://127.0.0.1:1
+          ECO_NO_WS: '1'
+          MARKET_HOLOGRAM: '0'
+          BURN_UNIVERSE_PILOT: '1'
+          GATEWAY_DEVICE: ${{ matrix.view }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/market-gateway"
+          export TMPDIR="$RUNNER_TEMP/market-gateway" TMP="$RUNNER_TEMP/market-gateway" TEMP="$RUNNER_TEMP/market-gateway"
+          export DATA_DIR=$(mktemp -d "$TMPDIR/data.XXXXXX")
+          guard=./scripts/city-officer-mart-visit-local-only.cjs
+          node --require "$guard" scripts/city-preview-server.cjs >"$TMPDIR/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8596/health >/dev/null
+          GATEWAY_SHOTS="$RUNNER_TEMP/market-gateway/shots" node --require "$guard" scripts/market-gateway-browser.mjs http://127.0.0.1:8596
+          kill -0 "$pid"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-gateway-${{ matrix.view }}
+          path: |
+            ${{ runner.temp }}/market-gateway/shots
+            ${{ runner.temp }}/market-gateway/server.log
+          if-no-files-found: ignore

@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as MB from './market-boulevard-core.mjs';
 import { LANDMARKS } from './memes-promote-core.mjs';
+import { gatewayArtEnabled, GATEWAY_STONE_MATERIAL, makeGatewayStoneGeometry, paintGatewaySign } from './market-gateway-art.mjs';
 
 const Q = new URLSearchParams(location.search);
 const OFF = Q.get('boulevard') === '0' || Q.get('memes') === '0';
@@ -127,17 +128,22 @@ void main(){float lit=mix(1.,2.5,day);vec3 mkc=vec3(.86,.86,.82)*mix(.55,1.,day)
 
   // ---- the arch at the downtown end: "CIRCLE OF MEMES" over the boulevard (frame: one draw, sign faces: one draw)
   const archM = PAD_B0 + 7, archW = 2 * MB.HALF - 1.2, cen0 = at(archM, 0);
-  const signTex = (() => { const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 160; const g = cv.getContext('2d'); g.fillStyle = '#0b0c12'; g.fillRect(0, 0, 1024, 160);
+  const gatewayArt = gatewayArtEnabled(Q);
+  const signTex = (() => { const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 160; const g = cv.getContext('2d'); if(gatewayArt)paintGatewaySign(g);else { g.fillStyle = '#0b0c12'; g.fillRect(0, 0, 1024, 160);
     const gr = g.createLinearGradient(0, 0, 1024, 0); gr.addColorStop(0, '#ffc44d'); gr.addColorStop(.33, '#3be27a'); gr.addColorStop(.66, '#c86bff'); gr.addColorStop(1, '#ff4d4d'); g.strokeStyle = gr; g.lineWidth = 8; g.strokeRect(6, 6, 1012, 148);
     g.fillStyle = '#ffe6a8'; g.textAlign = 'center'; g.font = '800 78px system-ui, sans-serif'; g.fillText('CIRCLE OF MEMES', 512, 92, 980);
-    g.fillStyle = '#c9c3b0'; g.font = '600 26px system-ui, sans-serif'; g.fillText('MARKET STREET  ·  KINGS ROW  ·  GRINDER YARDS  ·  DEGEN STRIP  ·  THE WATCHLINE', 512, 136, 980);
+    g.fillStyle = '#c9c3b0'; g.font = '600 26px system-ui, sans-serif'; g.fillText('MARKET STREET  ·  KINGS ROW  ·  GRINDER YARDS  ·  DEGEN STRIP  ·  THE WATCHLINE', 512, 136, 980); }
     const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; })();
-  const arch = new THREE.Group(), archMat = new THREE.MeshStandardMaterial({ color: 0x737a88, roughness: .5, metalness: .35 }), fr = [];
-  for (const lat of [-(archW / 2), 0, archW / 2]) fr.push(new THREE.BoxGeometry(.8, 10.2, .8).translate(lat, 5.1, 0));
-  fr.push(new THREE.BoxGeometry(archW + 1.2, 3.4, 1.0).translate(0, 11.5, 0));
-  arch.add(new THREE.Mesh(mergeGeometries(fr), archMat));
+  const arch = new THREE.Group(), archMat = new THREE.MeshStandardMaterial(gatewayArt?GATEWAY_STONE_MATERIAL:{ color: 0x737a88, roughness: .5, metalness: .35 }), fr = [];
+  if(!gatewayArt){
+    for (const lat of [-(archW / 2), 0, archW / 2]) fr.push(new THREE.BoxGeometry(.8, 10.2, .8).translate(lat, 5.1, 0));
+    fr.push(new THREE.BoxGeometry(archW + 1.2, 3.4, 1.0).translate(0, 11.5, 0));
+  }
+  const frame = new THREE.Mesh(gatewayArt?makeGatewayStoneGeometry(THREE,archW):mergeGeometries(fr), archMat);
+  frame.name='market-gateway-frame';arch.add(frame);
+  for(const g of fr)g.dispose();
   const faces = []; for (const s of [-1, 1]) { const f = new THREE.PlaneGeometry(archW - .4, 3.0); if (s < 0) f.rotateY(Math.PI); f.translate(0, 11.5, s * .52); faces.push(f); }
-  arch.add(new THREE.Mesh(mergeGeometries(faces), new THREE.MeshBasicMaterial({ map: signTex, fog: true, toneMapped: false })));
+  const sign=new THREE.Mesh(mergeGeometries(faces), new THREE.MeshBasicMaterial({ map: signTex, fog: true, toneMapped: false }));sign.name='market-gateway-sign';arch.add(sign);for(const g of faces)g.dispose();
   arch.position.set(cen0.x, 0, cen0.z); arch.rotation.y = Math.atan2(rt.x, rt.z) - Math.PI / 2; arch.name = 'circle-of-memes-arch'; grp.add(arch);
   for (const lat of [-(archW / 2), 0, archW / 2]) { const p = at(archM, lat); pushC({ x: p.x, z: p.z, r: .7, h: 10.2 }); }
 

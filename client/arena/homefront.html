@@ -512,7 +512,6 @@
   html.hf-touch-on #status-col .bar-row { margin: 0; gap: 0; }
   html.hf-touch-on #status-col .bar-row span { display: none; }
   html.hf-touch-on #status-col .bar-track { height: 5px; background: rgba(0,0,0,0.38); border: 1px solid rgba(255,255,255,0.22); }
-  html.hf-touch-on #status-col .bar-row:nth-of-type(n) { }
   html.hf-touch-on .bar-row:has(#hud-food-bar), html.hf-touch-on .bar-row:has(#hud-water-bar) { display: none; }
   html.hf-touch-on #hud-bleed-tag { font-size: 8px; padding: 1px 4px; margin: 0; white-space: nowrap; }
   html.hf-touch-on #hud-needs { display: flex; gap: 3px; }
@@ -616,13 +615,61 @@
     html.hf-touch-on #hud-bl { top: calc(6px + env(safe-area-inset-top)) !important; }
   }
 
-  html.hf-touch-on #bcMenuGear, html.hf-touch-on #bcMenuGearHost { display: none !important; }
   html.hf-touch-on #hud-bleed-tag { position: absolute; left: 0; top: 62px; width: max-content; }
   html.hf-touch-on #hud-bl { position: fixed; }
   @media (orientation: landscape) and (max-height: 500px) {
     html.hf-touch-on #interact-prompt {
       right: auto !important; left: 50% !important; transform: translateX(-50%) !important;
       bottom: calc(10px + env(safe-area-inset-bottom)) !important; max-width: 40vw;
+    }
+  }
+
+  /* Mobile settings: compact 30px icon inside the required 44px touch target. */
+  html.hf-touch-on #bcMenuGear {
+    background: transparent !important; border: 0 !important; box-shadow: none !important;
+    color: #f6f4ee; isolation: isolate;
+  }
+  html.hf-touch-on #bcMenuGear::before {
+    content: ''; position: absolute; inset: 7px; z-index: -1; border-radius: 999px;
+    background: rgba(14,18,22,0.52); border: 1px solid rgba(255,255,255,0.30);
+    backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); pointer-events: none;
+  }
+  html.hf-touch-on #bcMenuGear svg { width: 16px; height: 16px; }
+  html.hf-touch-on:has(#hf-touch:not([hidden])) #bcMenuGear {
+    position: fixed !important; left: auto !important; bottom: auto !important;
+    right: calc(2px + env(safe-area-inset-right)) !important;
+    top: calc(8px + env(safe-area-inset-top)) !important;
+    width: 44px !important; height: 44px !important;
+    transform: none !important; transition: opacity .15s;
+  }
+  html.hf-touch-on #hf-touch-top {
+    right: calc(48px + env(safe-area-inset-right)); gap: 6px;
+  }
+  html.hf-touch-on #hf-touch-top > .hf-tbtn { padding: 0 11px; }
+
+  /* Keep the open tactical drawer above event toasts and move those toasts clear of it. */
+  #hf-tac-drawer { z-index: 5; right: calc(-46px); background: rgba(14,18,22,0.90); }
+  html.hf-touch-on #toast-banner { max-width: calc(100vw - 32px); text-align: center; }
+  html.hf-touch-on:has(#hf-touch:not([hidden]) #hf-tac-drawer:not([hidden])) #toast-banner {
+    top: calc(228px + env(safe-area-inset-top)); z-index: 16;
+  }
+
+  @media (orientation: portrait) {
+    html.hf-touch-on #compass-wrap {
+      top: calc(70px + env(safe-area-inset-top)); max-width: calc(100vw - 24px);
+    }
+    html.hf-touch-on #toast-banner { top: calc(102px + env(safe-area-inset-top)); }
+    html.hf-touch-on #hud-bleed-tag { top: 96px; }
+  }
+  @media (orientation: landscape) and (max-height: 500px) {
+    html.hf-touch-on #toast-banner { top: calc(40px + env(safe-area-inset-top)); max-width: 42vw; }
+    html.hf-touch-on:has(#hf-touch:not([hidden]) #hf-tac-drawer:not([hidden])) #toast-banner {
+      top: calc(228px + env(safe-area-inset-top)); max-width: 60vw;
+    }
+  }
+  @media (orientation: portrait) {
+    html.hf-touch-on:has(#hf-touch:not([hidden]) #hf-tac-drawer:not([hidden])) #compass-wrap {
+      left: calc(50% - 80px); max-width: calc(100vw - 176px);
     }
   }
 </style>

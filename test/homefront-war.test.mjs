@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { EventEmitter } from 'node:events';
 
 const require = createRequire(import.meta.url);
 const { createHomefrontWar, FORT_COSTS, VEHICLE_COSTS, WAR_DURATION_MS } = require('../server/homefront-war.js');
@@ -299,5 +300,122 @@ const restoredTurret = tycoonWar.publicState('tycoon-a').fortifications.find(
 assert.ok(restoredTurret, 'Player A saved Auto-Turret should materialize on their newly claimed plot');
 assert.equal(restoredTurret.tier, 2, 'Restored Auto-Turret should retain its upgraded Tier 2');
 fs.rmSync(tycoonDir, { recursive: true, force: true });
+
+// ── Real engine WS close / plot lifecycle, isolated local EventEmitter transport ──
+const closeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-war-close-'));
+const closeWar = createHomefrontWar({ dataDir: closeDir });
+class TestWarSocket extends EventEmitter {
+  readyState = 1;
+  messages = [];
+  send(raw) { this.messages.push(JSON.parse(raw)); }
+  get init() { return this.messages.find(m => m.t === 'init'); }
+  close() { this.readyState = 3; this.emit('close'); }
+}
+const openSocket = (owner, name) => {
+  const ws = new TestWarSocket();
+  const url = new URL('http://local.test/?mode=homefront-war');
+  if (owner !== undefined) url.searchParams.set('owner', owner);
+  if (name !== undefined) url.searchParams.set('name', name);
+  closeWar.attachWs(ws, url);
+  assert.ok(ws.init, 'actual engine sends init');
+  return ws;
+};
+try {
+  const defaultSocket = openSocket('default');
+  const defaultAlias = openSocket('!!!');
+  assert.equal(defaultAlias.init.war.settlement.owner, 'default', 'punctuation-only owner uses same fallback as publicState');
+  const state = closeWar.getState();
+  const defaultPlot = state.settlements.default.activePlotId;
+  const rivalPlot = state.settlements['rival-syndicate'].activePlotId;
+  const a1 = openSocket('A!lpha-_test', 'Display one');
+  const a2 = openSocket('Alpha-_test', 'Display two');
+  const b = openSocket('Beta_test');
+  const alpha = 'Alpha-_test', beta = 'Beta_test';
+  assert.equal(a1.init.war.settlement.owner, alpha);
+  assert.equal(a2.init.war.settlement.owner, alpha);
+  assert.equal(b.init.war.settlement.owner, beta);
+  const claimA = closeWar.claimPlotForOwner(alpha);
+  const claimB = closeWar.claimPlotForOwner(beta);
+  assert.notEqual(claimA.plot.id, claimB.plot.id);
+  const aForts = state.fortifications.filter(f => f.ownerKey === alpha);
+  const bForts = state.fortifications.filter(f => f.ownerKey === beta).map(f => f.id);
+  assert.ok(aForts.length && bForts.length, 'both participants have materialized structures');
+  // Existing vehicle/seat cleanup runs for the departing connection only.
+  state.truck.driverId = a1.init.id;
+  state.artillery.gunnerId = a1.init.id;
+  state.vehicles[0].driverId = a1.init.id;
+  assert.doesNotThrow(() => a1.close());
+  assert.equal(state.truck.driverId, null);
+  assert.equal(state.artillery.gunnerId, null);
+  assert.equal(state.vehicles[0].driverId, null);
+  assert.equal(state.settlements[alpha].activePlotId, claimA.plot.id, 'same normalized owner remains online');
+  assert.deepEqual(state.fortifications.filter(f => f.ownerKey === alpha).map(f => f.id), aForts.map(f => f.id));
+  assert.equal(b.messages.filter(m => m.t === 'plot_vacated' && m.ownerKey === alpha).length, 0);
+  // Last normalized-owner connection leaves: exact owner only, structures saved before removal.
+  assert.doesNotThrow(() => a2.close());
+  assert.equal(state.settlements[alpha].activePlotId, null);
+  assert.equal(state.settlements[alpha].savedForts.length, aForts.length);
+  assert.ok(!state.fortifications.some(f => f.ownerKey === alpha));
+  assert.equal(state.settlements[beta].activePlotId, claimB.plot.id);
+  assert.deepEqual(state.fortifications.filter(f => f.ownerKey === beta).map(f => f.id), bForts);
+  const saved = state.settlements[alpha].savedForts.map(f => ({ ...f }));
+  const vacated = b.messages.filter(m => m.t === 'plot_vacated' && m.ownerKey === alpha);
+  assert.equal(vacated.length, 1);
+  assert.equal(vacated[0].plotId, claimA.plot.id);
+  assert.deepEqual(vacated[0].removedFortIds, aForts.map(f => f.id));
+  // Someone claims the freed plot, former owner can restore their layout elsewhere.
+  const c = openSocket('Charlie_test');
+  assert.equal(closeWar.claimPlotForOwner('Charlie_test').plot.id, claimA.plot.id);
+  const rejoin = openSocket(alpha);
+  const reclaimed = closeWar.claimPlotForOwner(alpha);
+  assert.notEqual(reclaimed.plot.id, claimA.plot.id);
+  assert.equal(state.fortifications.filter(f => f.ownerKey === alpha).length, saved.length);
+  assert.deepEqual(state.settlements[alpha].savedForts, saved);
+  assert.doesNotThrow(() => a2.close());
+  assert.equal(state.settlements[alpha].activePlotId, reclaimed.plot.id, 'old duplicate close cannot vacate rejoined owner');
+  assert.equal(b.messages.filter(m => m.t === 'plot_vacated' && m.ownerKey === alpha).length, 1);
+  assert.doesNotThrow(() => rejoin.close());
+  assert.equal(state.settlements[alpha].activePlotId, null);
+  const offlineReclaim = closeWar.claimPlotForOwner(alpha);
+  assert.doesNotThrow(() => rejoin.close());
+  assert.equal(state.settlements[alpha].activePlotId, offlineReclaim.plot.id, 'duplicate close cannot vacate a separately reclaimed plot even with no socket');
+  closeWar.releasePlotForOwner(alpha);
+  assert.doesNotThrow(() => c.close());
+  assert.doesNotThrow(() => b.close());
+  assert.equal(state.settlements[beta].activePlotId, null);
+  // Name fallback and max length use the same normalization as existing settlement lookup.
+  const fallback = openSocket(undefined, 'Name Only!!');
+  assert.equal(fallback.init.war.settlement.owner, 'NameOnly');
+  assert.doesNotThrow(() => fallback.close());
+  assert.equal(state.settlements.NameOnly.activePlotId, null);
+  const longOwner = 'A'.repeat(32) + 'ignored!';
+  const long1 = openSocket(longOwner);
+  const long2 = openSocket('A'.repeat(32));
+  assert.equal(long1.init.war.settlement.owner, 'A'.repeat(32));
+  assert.equal(long2.init.war.settlement.owner, 'A'.repeat(32));
+  const longPlot = state.settlements['A'.repeat(32)].activePlotId;
+  assert.doesNotThrow(() => long1.close());
+  assert.equal(state.settlements['A'.repeat(32)].activePlotId, longPlot);
+  assert.doesNotThrow(() => long2.close());
+  assert.equal(state.settlements['A'.repeat(32)].activePlotId, null);
+  // Existing default exception and reserved rival outpost remain intact.
+  const rival = openSocket('rival-syndicate');
+  assert.doesNotThrow(() => rival.close());
+  assert.equal(state.settlements['rival-syndicate'].activePlotId, rivalPlot);
+  assert.doesNotThrow(() => defaultSocket.close());
+  assert.doesNotThrow(() => defaultAlias.close());
+  assert.equal(state.settlements.default.activePlotId, defaultPlot);
+  assert.doesNotThrow(() => defaultAlias.close());
+  closeWar.flush();
+  const restarted = createHomefrontWar({ dataDir: closeDir });
+  assert.equal(restarted.getState().settlements[beta].activePlotId, null);
+  assert.deepEqual(restarted.getState().settlements[alpha].savedForts, JSON.parse(JSON.stringify(saved)));
+  restarted.stop();
+  restarted.flush();
+  console.log('Homefront socket close regression: normalized same-owner + distinct owner, vehicle/seat release, exact one plot vacate, saved/reassigned structures, duplicate close, fallback/default/rival and disk persistence passed.');
+} finally {
+  closeWar.stop(); closeWar.flush();
+  fs.rmSync(closeDir, { recursive: true, force: true });
+}
 
 console.log('HOMEFRONT: ZOMBIE WAR SERVER & PERSISTENCE TESTS PASSED');

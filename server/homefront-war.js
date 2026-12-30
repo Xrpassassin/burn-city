@@ -449,8 +449,12 @@ function createHomefrontWar({ dataDir } = {}) {
     }
   }
 
+  function normalizeSettlementOwner(ownerKey) {
+    return String(ownerKey || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'default';
+  }
+
   function getSettlement(ownerKey = 'default') {
-    const key = String(ownerKey || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'default';
+    const key = normalizeSettlementOwner(ownerKey);
     if (!state.settlements) state.settlements = {};
     if (!state.settlements[key]) {
       const pl = pickPlotForOwner(key);
@@ -1748,14 +1752,14 @@ function createHomefrontWar({ dataDir } = {}) {
   function attachWs(ws, url) {
     const id = 'p' + (playerSeq++);
     const name = String(url.searchParams.get('name') || ('Soldier-' + id)).slice(0, 18);
-    const owner = url.searchParams.get('owner') || name;
+    const ownerKey = normalizeSettlementOwner(url.searchParams.get('owner') || name);
     const p = {
-      id, ws, name, cls: 'rifleman',
+      id, ws, name, ownerKey, cls: 'rifleman',
       x: -115, y: 1.7, z: 0, yaw: Math.PI / 2, pitch: 0,
       hp: 100, downed: false, carrying: null, lastSeen: Date.now(),
     };
     players.set(id, p);
-    try { ws.send(JSON.stringify({ t: 'init', id, war: publicState(owner) })); } catch {}
+    try { ws.send(JSON.stringify({ t: 'init', id, war: publicState(ownerKey) })); } catch {}
 
     ws.on('message', raw => {
       if (raw.length > 512) return;
@@ -1804,10 +1808,11 @@ function createHomefrontWar({ dataDir } = {}) {
     });
 
     ws.on('close', () => {
+      // A connection owns at most one cleanup; repeated close cannot vacate a reclaimed plot.
+      if (!players.delete(id)) return;
       if (state.truck.driverId === id) state.truck.driverId = null;
       if (state.artillery.gunnerId === id) state.artillery.gunnerId = null;
       for (const v of (state.vehicles || [])) if (v.driverId === id) v.driverId = null;
-      players.delete(id);
       const stillConnected = [...players.values()].some(other => other.ownerKey === ownerKey);
       if (!stillConnected && ownerKey !== 'default') releasePlotForOwner(ownerKey);
     });

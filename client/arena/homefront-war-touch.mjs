@@ -1,0 +1,336 @@
+// Homefront: Zombie War — iPhone / touchscreen controls.
+// Reuses the previous Homefront thumbstick curve (readZombieStick) and Burn City
+// two-thumb layout: left stick moves, right-half drag looks, no Pointer Lock.
+import { readZombieStick } from './zombie-stick.mjs';
+
+const STICK_RADIUS = 56;
+const LOOK_DEADZONE = 0;
+
+export function wantsWarTouchControls(win = globalThis) {
+  const nav = win.navigator;
+  const mm = typeof win.matchMedia === 'function' ? win.matchMedia.bind(win) : null;
+  if (mm && mm('(pointer: coarse)').matches) return true;
+  if (mm && mm('(hover: none)').matches && (nav?.maxTouchPoints || 0) > 0) return true;
+  return false;
+}
+
+function btn(id, label, extra = '') {
+  return `<button type="button" class="hf-tbtn ${extra}" id="${id}" aria-label="${label}">${label}</button>`;
+}
+
+export function createWarTouchControls(app) {
+  const enabled = wantsWarTouchControls();
+  const state = {
+    enabled,
+    joy: { x: 0, y: 0 },
+    sprint: false,
+    crouch: false,
+    jumpQueued: false,
+    climb: false,
+    dive: false,
+    fire: false,
+    ads: false,
+    lookId: null,
+    joyId: null,
+    joyOrigin: null,
+  };
+
+  if (!enabled || typeof document === 'undefined') {
+    return {
+      enabled: false,
+      state,
+      move: () => ({ x: 0, y: 0 }),
+      mergeKeys: keys => keys,
+      consumeJump: () => false,
+      releaseAll() {},
+      sync() {},
+    };
+  }
+
+  document.body.classList.add('hf-touch-on');
+  document.documentElement.classList.add('hf-touch-on');
+
+  const root = document.createElement('div');
+  root.id = 'hf-touch';
+  root.setAttribute('aria-hidden', 'false');
+  root.innerHTML = `
+    <div id="hf-touch-top">
+      ${btn('hf-t-menu', 'MENU')}
+      ${btn('hf-t-class', 'CLASS')}
+      ${btn('hf-t-siege', 'SIEGE')}
+      ${btn('hf-t-fab', 'FAB')}
+    </div>
+    <div id="hf-joy" aria-label="Movement joystick"><i id="hf-knob"></i></div>
+    <div id="hf-touch-left-actions">
+      ${btn('hf-t-sprint', 'RUN', 'hold')}
+      ${btn('hf-t-crouch', 'CROUCH')}
+      ${btn('hf-t-jump', 'JUMP')}
+    </div>
+    <div id="hf-touch-right-actions">
+      ${btn('hf-t-use', 'USE')}
+      ${btn('hf-t-reload', 'RELOAD')}
+      ${btn('hf-t-nade', 'NADE')}
+      ${btn('hf-t-tool', 'TOOL')}
+      ${btn('hf-t-cycle', 'CYCLE')}
+      ${btn('hf-t-rotate', 'ROTATE')}
+      ${btn('hf-t-ads', 'ADS', 'hold')}
+      ${btn('hf-t-bomb', 'BOMB')}
+      ${btn('hf-t-fire', 'FIRE', 'fire hold')}
+    </div>
+  `;
+  root.hidden = true;
+  document.body.appendChild(root);
+
+  const joyEl = root.querySelector('#hf-joy');
+  const knobEl = root.querySelector('#hf-knob');
+  const canvas = app.renderer?.domElement;
+
+  const stop = e => { e.preventDefault(); e.stopPropagation(); };
+
+  const setKnob = (dx, dy) => {
+    const stick = readZombieStick(dx, dy, STICK_RADIUS);
+    // Screen Y grows downward; Homefront move uses +y as forward.
+    state.joy = { x: stick.x, y: -stick.y };
+    knobEl.style.transform = `translate(${stick.knobX * 34}px, ${stick.knobY * 34}px)`;
+  };
+
+  const clearJoy = () => {
+    state.joyId = null;
+    state.joyOrigin = null;
+    state.joy = { x: 0, y: 0 };
+    knobEl.style.transform = '';
+    joyEl.classList.remove('active');
+  };
+
+  const releaseAll = () => {
+    clearJoy();
+    state.lookId = null;
+    state.sprint = false;
+    state.climb = false;
+    state.dive = false;
+    state.fire = false;
+    state.ads = false;
+    state.jumpQueued = false;
+    app.mouseDown = false;
+    app.adsDown = false;
+    root.querySelectorAll('.hf-tbtn.on').forEach(el => el.classList.remove('on'));
+  };
+
+  const hold = (el, onDown, onUp) => {
+    const down = e => {
+      stop(e);
+      try { el.setPointerCapture(e.pointerId); } catch {}
+      el.classList.add('on');
+      onDown(e);
+    };
+    const up = e => {
+      if (e) e.stopPropagation();
+      if (el.id !== 'hf-t-crouch' || !state.crouch) el.classList.remove('on');
+      onUp && onUp(e);
+    };
+    el.addEventListener('pointerdown', down);
+    for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(n, up);
+    el.addEventListener('click', e => e.stopPropagation());
+  };
+
+  const tap = (el, fn) => {
+    el.addEventListener('pointerdown', e => { stop(e); });
+    el.addEventListener('click', e => { e.stopPropagation(); e.preventDefault(); fn(); });
+  };
+
+  const beginJoy = (e, origin) => {
+    if (state.joyId !== null) return;
+    state.joyId = e.pointerId;
+    state.joyOrigin = origin;
+    joyEl.classList.add('active');
+    try { (e.currentTarget || joyEl).setPointerCapture?.(e.pointerId); } catch {}
+    setKnob(e.clientX - origin.x, e.clientY - origin.y);
+  };
+
+  joyEl.addEventListener('pointerdown', e => {
+    stop(e);
+    const rect = joyEl.getBoundingClientRect();
+    beginJoy(e, { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+  });
+  joyEl.addEventListener('pointermove', e => {
+    if (e.pointerId !== state.joyId || !state.joyOrigin) return;
+    setKnob(e.clientX - state.joyOrigin.x, e.clientY - state.joyOrigin.y);
+  });
+  for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    joyEl.addEventListener(n, e => { if (e.pointerId === state.joyId) clearJoy(); });
+  }
+
+  const lookSens = () => (app.adsDown && app.cls === 'scout' ? 0.0034 : 0.0056);
+
+  const onCanvasDown = e => {
+    if (!app.deployed) return;
+    if (e.pointerType === 'mouse') return;
+    const t = e.target;
+    if (t && t.closest && t.closest('#hf-touch, #deploy-overlay, button, a')) return;
+    stop(e);
+    app.audio?.unlock?.();
+    if (e.clientX < window.innerWidth * 0.42 && state.joyId === null) {
+      beginJoy(e, { x: e.clientX, y: e.clientY });
+      return;
+    }
+    if (state.lookId === null) {
+      state.lookId = e.pointerId;
+      state.lookX = e.clientX;
+      state.lookY = e.clientY;
+      try { canvas.setPointerCapture(e.pointerId); } catch {}
+    }
+  };
+  const onCanvasMove = e => {
+    if (e.pointerId === state.joyId && state.joyOrigin) {
+      setKnob(e.clientX - state.joyOrigin.x, e.clientY - state.joyOrigin.y);
+      return;
+    }
+    if (e.pointerId !== state.lookId || !app.deployed) return;
+    const dx = e.clientX - state.lookX;
+    const dy = e.clientY - state.lookY;
+    state.lookX = e.clientX;
+    state.lookY = e.clientY;
+    if (Math.hypot(dx, dy) <= LOOK_DEADZONE) return;
+    const sens = lookSens();
+    app.yaw -= dx * sens;
+    app.pitch = Math.max(-1.25, Math.min(1.25, app.pitch - dy * sens));
+  };
+  const onCanvasUp = e => {
+    if (e.pointerId === state.joyId) clearJoy();
+    if (e.pointerId === state.lookId) state.lookId = null;
+  };
+
+  if (canvas) {
+    canvas.style.touchAction = 'none';
+    canvas.addEventListener('pointerdown', onCanvasDown);
+    canvas.addEventListener('pointermove', onCanvasMove);
+    window.addEventListener('pointermove', onCanvasMove);
+    for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      canvas.addEventListener(n, onCanvasUp);
+      window.addEventListener(n, onCanvasUp);
+    }
+  }
+
+  hold(root.querySelector('#hf-t-sprint'), () => { state.sprint = true; }, () => { state.sprint = false; });
+  hold(root.querySelector('#hf-t-ads'), () => {
+    state.ads = true;
+    app.adsDown = true;
+    if (app.activeVehicleId) {
+      const av = app.vehicleMgr.vehicles.get(app.activeVehicleId);
+      if (av && av.type === 'aircraft') app.dropAircraftBomb(av);
+    }
+  }, () => { state.ads = false; app.adsDown = false; });
+  hold(root.querySelector('#hf-t-fire'), () => {
+    state.fire = true;
+    app.mouseDown = true;
+    app.primaryFire();
+  }, () => { state.fire = false; app.mouseDown = false; });
+
+  hold(root.querySelector('#hf-t-jump'), () => {
+    const av = app.activeVehicleId && app.vehicleMgr.vehicles.get(app.activeVehicleId);
+    if (av && av.type === 'aircraft') state.climb = true;
+    else state.jumpQueued = true;
+  }, () => { state.climb = false; });
+
+  tap(root.querySelector('#hf-t-crouch'), () => {
+    const av = app.activeVehicleId && app.vehicleMgr.vehicles.get(app.activeVehicleId);
+    if (av && av.type === 'aircraft') return;
+    state.crouch = !state.crouch;
+    root.querySelector('#hf-t-crouch').classList.toggle('on', state.crouch);
+    root.querySelector('#hf-t-crouch').textContent = state.crouch ? 'STAND' : 'CROUCH';
+  });
+  hold(root.querySelector('#hf-t-crouch'), () => {
+    const av = app.activeVehicleId && app.vehicleMgr.vehicles.get(app.activeVehicleId);
+    if (av && av.type === 'aircraft') state.dive = true;
+  }, () => { state.dive = false; });
+
+  tap(root.querySelector('#hf-t-reload'), () => {
+    if (app.toolActive && app.cls === 'engineer') {
+      app.cycleFort?.(1);
+    } else app.startReload();
+  });
+  tap(root.querySelector('#hf-t-nade'), () => app.useSecondary());
+  tap(root.querySelector('#hf-t-tool'), () => app.toggleTool());
+  tap(root.querySelector('#hf-t-use'), () => {
+    app.interact();
+  });
+  tap(root.querySelector('#hf-t-cycle'), () => app.cycleFort?.(1));
+  tap(root.querySelector('#hf-t-rotate'), () => app.rotateFort?.(Math.PI / 4));
+  tap(root.querySelector('#hf-t-bomb'), () => app.useSecondary());
+  tap(root.querySelector('#hf-t-menu'), () => app.toggleOverlay());
+  tap(root.querySelector('#hf-t-class'), () => app.cycleClass?.());
+  tap(root.querySelector('#hf-t-siege'), () => {
+    app.sendAction({ type: 'trigger_siege', owner: app.ownerKey });
+    app.toast('HOMEFRONT RADIO BEACON: INCOMING SIEGE WAVE!');
+  });
+  tap(root.querySelector('#hf-t-fab'), () => app.cycleBlueprint?.());
+
+  const prompt = document.getElementById('interact-prompt');
+  if (prompt) {
+    prompt.style.pointerEvents = 'auto';
+    prompt.addEventListener('pointerdown', e => e.stopPropagation());
+    prompt.addEventListener('click', e => {
+      e.stopPropagation();
+      if (prompt.classList.contains('show')) app.interact();
+    });
+  }
+
+  window.addEventListener('blur', releaseAll);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+  window.addEventListener('touchcancel', releaseAll, { passive: true });
+  window.addEventListener('pointercancel', e => {
+    if (e.pointerId === state.joyId) clearJoy();
+    if (e.pointerId === state.lookId) state.lookId = null;
+  });
+
+  const sync = () => {
+    const show = !!app.deployed;
+    root.hidden = !show;
+    root.classList.toggle('in-vehicle', !!(app.inTruck || app.activeVehicleId));
+    root.classList.toggle('in-truck', !!app.inTruck);
+    root.classList.toggle('on-arty', !!app.onArtillery);
+    const av = app.activeVehicleId ? app.vehicleMgr.vehicles.get(app.activeVehicleId) : null;
+    root.classList.toggle('in-air', !!(av && av.type === 'aircraft'));
+    root.classList.toggle('build-mode', !!(app.toolActive && app.cls === 'engineer'));
+    root.classList.toggle('medic-mode', app.cls === 'medic');
+    root.classList.toggle('scout-mode', app.cls === 'scout');
+    const nade = root.querySelector('#hf-t-nade');
+    if (nade) nade.textContent = app.cls === 'scout' ? 'FLARE' : (av && av.type === 'aircraft' ? 'BOMB' : 'NADE');
+    const fire = root.querySelector('#hf-t-fire');
+    if (fire) fire.textContent = app.onArtillery ? 'SHELL' : (app.toolActive && app.cls === 'engineer' ? 'BUILD' : (app.toolActive && app.cls === 'medic' ? 'HEAL' : 'FIRE'));
+    const ads = root.querySelector('#hf-t-ads');
+    if (ads) ads.textContent = av && av.type === 'aircraft' ? 'BOMB' : (app.cls === 'scout' ? 'SCOPE' : 'ADS');
+    const jump = root.querySelector('#hf-t-jump');
+    if (jump) jump.textContent = av && av.type === 'aircraft' ? 'CLIMB' : 'JUMP';
+    const crouch = root.querySelector('#hf-t-crouch');
+    if (crouch && av && av.type === 'aircraft') crouch.textContent = 'DIVE';
+    else if (crouch) crouch.textContent = state.crouch ? 'STAND' : 'CROUCH';
+    const use = root.querySelector('#hf-t-use');
+    if (use) use.textContent = (app.inTruck || app.activeVehicleId || app.onArtillery) ? 'EXIT' : 'USE';
+  };
+
+  return {
+    enabled: true,
+    state,
+    move: () => state.joy,
+    mergeKeys(keys) {
+      const out = { ...keys };
+      if (state.joy.y > 0.18) out.KeyW = true;
+      if (state.joy.y < -0.18) out.KeyS = true;
+      if (state.joy.x > 0.18) out.KeyD = true;
+      if (state.joy.x < -0.18) out.KeyA = true;
+      if (state.sprint) out.ShiftLeft = true;
+      if (state.crouch) out.KeyC = true;
+      if (state.climb) out.Space = true;
+      if (state.dive) out.KeyC = true;
+      return out;
+    },
+    consumeJump() {
+      const j = state.jumpQueued;
+      state.jumpQueued = false;
+      return j;
+    },
+    releaseAll,
+    sync,
+  };
+}

@@ -12,6 +12,7 @@ import { WarAudio } from './homefront-war-audio.mjs';
 import { WarWorld, getTerrainHeight, WORLD_BOUNDS } from './homefront-war-world.mjs';
 import { FirstPersonRig, CLASS_CONFIG } from './homefront-war-weapons.mjs';
 import { VehicleManager, VEHICLE_SPECS } from './homefront-war-vehicles.mjs';
+import { createWarTouchControls } from './homefront-war-touch.mjs';
 
 const FORT_ORDER = ['sandbag', 'wire', 'trench', 'ammo', 'guardpost', 'artillery'];
 const FORT_COSTS = { sandbag: 25, wire: 20, trench: 35, ammo: 30, guardpost: 40, artillery: 50 };
@@ -76,6 +77,7 @@ export class HomefrontWarApp {
     this.reloadStagePlayed = 0;
     this.toolActive = false; // Engineer hammer / Medic bandage
     this.fortIdx = 0;
+    this.fortYawOffset = 0;
     this.carryingCrate = null; // null | 'supply' | 'shell'
     this.bandaging = false;
     this.reviveProgress = 0;
@@ -112,6 +114,7 @@ export class HomefrontWarApp {
     this.shellObjs = [];
 
     this._initThree();
+    this.touch = createWarTouchControls(this);
     this._initEvents();
     this._initUI();
     this._loadZombieModels();
@@ -141,6 +144,10 @@ export class HomefrontWarApp {
         inTruck: this.inTruck,
         activeVehicleId: this.activeVehicleId,
         onArtillery: this.onArtillery,
+        yaw: +this.yaw.toFixed(3),
+        pitch: +this.pitch.toFixed(3),
+        touch: !!this.touch?.enabled,
+        joy: this.touch?.move?.() || { x: 0, y: 0 },
         carryingCrate: this.carryingCrate,
         zombies: this.zombies.size,
         survivors: this.survivorActors.size,
@@ -197,8 +204,7 @@ export class HomefrontWarApp {
       else if (e.code === 'KeyB') this.toggleTool();
       else if (e.code === 'KeyR') {
         if (this.toolActive && this.cls === 'engineer') {
-          this.fortIdx = (this.fortIdx + 1) % FORT_ORDER.length;
-          this.toast(`BLUEPRINT: ${FORT_ORDER[this.fortIdx].toUpperCase()} (${FORT_COSTS[FORT_ORDER[this.fortIdx]]} MAT)`);
+          this.cycleFort(1);
         } else {
           this.startReload();
         }
@@ -207,12 +213,7 @@ export class HomefrontWarApp {
       } else if (e.code === 'KeyG' || e.code === 'KeyQ') {
         this.useSecondary();
       } else if (e.code === 'KeyT') {
-        const bps = (this.war?.settlement?.unlockedBlueprints || ['truck', 'bike']).filter(b => b !== 'truck');
-        if (bps.length) {
-          this.fabChoiceIdx = (this.fabChoiceIdx + 1) % bps.length;
-          const v = bps[this.fabChoiceIdx];
-          this.toast(`FABRICATOR SELECTED: ${VEHICLE_SPECS[v]?.label || v.toUpperCase()} (${VEHICLE_SPECS[v]?.cost || 60} MAT)`);
-        }
+        this.cycleBlueprint();
       } else if (e.code === 'KeyV') {
         this.sendAction({ type: 'trigger_siege', owner: this.ownerKey });
         this.toast('HOMEFRONT RADIO BEACON: INCOMING SIEGE WAVE!');
@@ -232,6 +233,7 @@ export class HomefrontWarApp {
 
     const cvs = this.renderer.domElement;
     cvs.addEventListener('mousedown', e => {
+      if (this.touch?.enabled) return;
       if (!this.deployed) { this.deploy(); return; }
       this.audio.unlock();
       if (!this.pointerLocked && cvs.requestPointerLock) {
@@ -250,6 +252,7 @@ export class HomefrontWarApp {
       this.dragging = true;
     });
     window.addEventListener('mouseup', e => {
+      if (this.touch?.enabled) return;
       if (e.button === 0) this.mouseDown = false;
       if (e.button === 2) this.adsDown = false;
       this.dragging = false;
@@ -257,6 +260,7 @@ export class HomefrontWarApp {
     cvs.addEventListener('contextmenu', e => e.preventDefault());
 
     window.addEventListener('mousemove', e => {
+      if (this.touch?.enabled) return;
       if (!this.deployed) return;
       if (!this.pointerLocked && !this.dragging) return;
       const sens = this.adsDown && this.cls === 'scout' ? 0.0009 : 0.0022;
@@ -266,7 +270,7 @@ export class HomefrontWarApp {
 
     window.addEventListener('wheel', e => {
       if (!this.deployed || !this.toolActive || this.cls !== 'engineer') return;
-      this.fortIdx = (this.fortIdx + (e.deltaY > 0 ? 1 : FORT_ORDER.length - 1)) % FORT_ORDER.length;
+      this.cycleFort(e.deltaY > 0 ? 1 : -1);
     }, { passive: true });
   }
 
@@ -287,9 +291,10 @@ export class HomefrontWarApp {
     this.deployed = true;
     this.audio.unlock();
     $('deploy-overlay')?.classList.add('hidden');
-    if (this.renderer.domElement.requestPointerLock) {
+    if (!this.touch?.enabled && this.renderer.domElement.requestPointerLock) {
       try { this.renderer.domElement.requestPointerLock(); } catch {}
     }
+    this.touch?.sync?.();
   }
 
   toggleOverlay() {
@@ -298,9 +303,41 @@ export class HomefrontWarApp {
     const willShow = ov.classList.contains('hidden');
     ov.classList.toggle('hidden', !willShow);
     this.deployed = !willShow;
+    if (willShow) this.touch?.releaseAll?.();
     if (willShow && document.pointerLockElement) {
       try { document.exitPointerLock(); } catch {}
     }
+    this.touch?.sync?.();
+  }
+
+  driveKeys() {
+    return this.touch?.enabled ? this.touch.mergeKeys(this.keys) : this.keys;
+  }
+
+  cycleClass() {
+    const order = ['rifleman', 'engineer', 'scout', 'medic'];
+    this.switchClass(order[(order.indexOf(this.cls) + 1) % order.length]);
+    document.querySelectorAll('[data-class]').forEach(b => b.classList.toggle('active', b.dataset.class === this.cls));
+  }
+
+  cycleFort(dir = 1) {
+    if (!(this.toolActive && this.cls === 'engineer')) return;
+    this.fortIdx = (this.fortIdx + dir + FORT_ORDER.length) % FORT_ORDER.length;
+    this.toast(`BLUEPRINT: ${FORT_ORDER[this.fortIdx].toUpperCase()} (${FORT_COSTS[FORT_ORDER[this.fortIdx]]} MAT)`);
+  }
+
+  rotateFort(delta = Math.PI / 4) {
+    if (!(this.toolActive && this.cls === 'engineer')) return;
+    this.fortYawOffset = (this.fortYawOffset + delta) % (Math.PI * 2);
+    this.toast(`FORT ROTATION ${Math.round((this.fortYawOffset * 180 / Math.PI + 360) % 360)}°`);
+  }
+
+  cycleBlueprint() {
+    const bps = (this.war?.settlement?.unlockedBlueprints || ['truck', 'bike']).filter(b => b !== 'truck');
+    if (!bps.length) return;
+    this.fabChoiceIdx = (this.fabChoiceIdx + 1) % bps.length;
+    const v = bps[this.fabChoiceIdx];
+    this.toast(`FABRICATOR SELECTED: ${VEHICLE_SPECS[v]?.label || v.toUpperCase()} (${VEHICLE_SPECS[v]?.cost || 60} MAT)`);
   }
 
   toast(msg, dur = 2600) {
@@ -318,6 +355,7 @@ export class HomefrontWarApp {
     this.reserve = cfg.reserve;
     this.reloading = false;
     this.toolActive = false;
+    this.fortYawOffset = 0;
     this.rig.setMode(this.carryingCrate ? 'crate' : nextCls, this.carryingCrate || 'supply');
     this.toast(`CLASS: ${cfg.label} — ${cfg.weaponName}`);
   }
@@ -1089,7 +1127,7 @@ export class HomefrontWarApp {
     const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     const x = this.pos.x + fwd.x * 4.5;
     const z = this.pos.z + fwd.z * 4.5;
-    return { x, z, rotY: this.yaw };
+    return { x, z, rotY: this.yaw + (this.fortYawOffset || 0) };
   }
 
   _getArtilleryTarget() {
@@ -1143,9 +1181,14 @@ export class HomefrontWarApp {
     if (this.keys.ArrowUp) this.pitch = Math.min(1.2, this.pitch + 1.4 * dt);
     if (this.keys.ArrowDown) this.pitch = Math.max(-1.2, this.pitch - 1.4 * dt);
 
+    const drive = this.driveKeys();
+    const stick = this.touch?.enabled ? this.touch.move() : { x: 0, y: 0 };
+
     if (this.inTruck) {
-      const fwd = (this.keys.KeyW ? 1 : 0) - (this.keys.KeyS ? 1 : 0);
-      const steer = (this.keys.KeyA ? 1 : 0) - (this.keys.KeyD ? 1 : 0);
+      const keyFwd = (this.keys.KeyW ? 1 : 0) - (this.keys.KeyS ? 1 : 0);
+      const keySteer = (this.keys.KeyA ? 1 : 0) - (this.keys.KeyD ? 1 : 0);
+      const fwd = this.touch?.enabled && Math.abs(stick.y) > 0.12 ? stick.y : keyFwd;
+      const steer = this.touch?.enabled && Math.abs(stick.x) > 0.12 ? -stick.x : keySteer;
       if (fwd !== 0) this.truckSpeed = Math.max(-8, Math.min(18, this.truckSpeed + fwd * 14 * dt));
       else this.truckSpeed *= Math.max(0, 1 - dt * 3.0);
       this.truckSteer += (steer - this.truckSteer) * Math.min(1, dt * 8);
@@ -1174,7 +1217,7 @@ export class HomefrontWarApp {
     if (this.activeVehicleId) {
       const av = this.vehicleMgr.vehicles.get(this.activeVehicleId);
       if (av) {
-        this.vehicleMgr.stepActive(av, dt, this.keys, this.yaw, this.pitch);
+        this.vehicleMgr.stepActive(av, dt, drive, this.yaw, this.pitch);
         const spec = VEHICLE_SPECS[av.type];
         const eye = spec.eyeOffset.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), av.rotY);
         this.camera.position.set(av.x + eye.x, av.y + eye.y, av.z + eye.z);
@@ -1197,19 +1240,24 @@ export class HomefrontWarApp {
     }
 
     // Grounded first-person infantry movement (WASD + Shift sprint + C/Ctrl crouch + Space jump)
-    this.crouching = !!(this.keys.KeyC || this.keys.ControlLeft);
-    const inF = (this.keys.KeyW ? 1 : 0) - (this.keys.KeyS ? 1 : 0);
-    const inR = (this.keys.KeyD ? 1 : 0) - (this.keys.KeyA ? 1 : 0);
+    this.crouching = !!(drive.KeyC || drive.ControlLeft);
+    let inF = (this.keys.KeyW ? 1 : 0) - (this.keys.KeyS ? 1 : 0);
+    let inR = (this.keys.KeyD ? 1 : 0) - (this.keys.KeyA ? 1 : 0);
+    if (this.touch?.enabled && Math.hypot(stick.x, stick.y) > Math.hypot(inR, inF)) {
+      inF = stick.y;
+      inR = stick.x;
+    }
     const moving = (inF !== 0 || inR !== 0);
-    const sprinting = !!(this.keys.ShiftLeft && moving && !this.crouching && !this.adsDown && this.stamina > 8 && !this.carryingCrate);
+    const sprinting = !!((drive.ShiftLeft || this.touch?.state?.sprint) && moving && !this.crouching && !this.adsDown && this.stamina > 8 && !this.carryingCrate);
 
     if (sprinting) this.stamina = Math.max(0, this.stamina - dt * 16);
     else this.stamina = Math.min(100, this.stamina + dt * (this.food > 20 && this.water > 20 ? 14 : 6));
 
     const baseSp = this.carryingCrate ? 4.4 : this.crouching ? 3.8 : sprinting ? 9.6 : 6.4;
     if (moving) {
-      const len = Math.hypot(inF, inR);
-      const nf = inF / len, nr = inR / len;
+      const len = Math.max(1e-6, Math.hypot(inF, inR));
+      const scale = Math.min(1, len);
+      const nf = (inF / len) * scale, nr = (inR / len) * scale;
       const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
       const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
       const nx = Math.max(WORLD_BOUNDS.minX + 3, Math.min(WORLD_BOUNDS.maxX - 3, this.pos.x + (fx * nf + rx * nr) * baseSp * dt));
@@ -1223,7 +1271,8 @@ export class HomefrontWarApp {
 
     const eyeH = this.crouching ? 1.05 : 1.72;
     const groundY = getTerrainHeight(this.pos.x, this.pos.z) + eyeH;
-    if (this.keys.Space && this.grounded && !this.crouching) {
+    const jump = this.keys.Space || this.touch?.consumeJump?.();
+    if (jump && this.grounded && !this.crouching) {
       this.velY = 6.8;
       this.grounded = false;
     }
@@ -1600,6 +1649,7 @@ export class HomefrontWarApp {
     this.world.update(dt, this.elapsed);
     this._updateEntities(dt);
     this._updateHUD();
+    this.touch?.sync?.();
 
     const now = performance.now();
     if (this.ws && this.ws.readyState === 1 && now - this.lastNetSent > 125) {

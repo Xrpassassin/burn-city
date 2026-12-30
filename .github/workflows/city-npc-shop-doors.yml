@@ -1,0 +1,47 @@
+name: Living city shop doors
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/city-npc-shop-doors.yml'
+      - 'client/js/cityprops*.mjs'
+      - 'client/js/citizens*.mjs'
+      - 'client/js/citylife.js'
+      - 'scripts/city-npc-shop-doors-browser.mjs'
+      - 'scripts/city-preview-server.cjs'
+      - 'scripts/city-officer-mart-visit-local-only.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  npc-door-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm ci --ignore-scripts
+      - run: node --test client/js/cityprops-core.test.mjs
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Shared actor door animation and native player approach
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8395 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 MARKET_HOLOGRAM=0 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_RESIDENT_ROUTINE=1 CITY_CIVIC_SIM=1 BURN_UNIVERSE_PILOT=1 CITY_SHARED_RESIDENT_OFFICER=1 CITY_AION_ECONOMY=1 CITY_SHARED_RESIDENT_MART_VISIT=1 node --require ./scripts/city-officer-mart-visit-local-only.cjs scripts/city-preview-server.cjs >/tmp/npc-door-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..60}; do curl -fsS http://127.0.0.1:8395/health && break; sleep .5; done
+          test "$(curl -s -o /tmp/npc-door-chart-disabled.json -w "%{http_code}" http://127.0.0.1:8395/api/market-hologram?city=xrpl)" = 404
+          set +e
+          NPC_DOOR_SHOTS=/tmp/npc-door-shots node scripts/city-npc-shop-doors-browser.mjs http://127.0.0.1:8395 & testpid=$!
+          wait -n -p ended "$pid" "$testpid"; status=$?
+          if [[ "$ended" == "$pid" ]]; then kill "$testpid" 2>/dev/null || true; [[ "$status" == 0 ]] && status=1; fi
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: living-city-door-native
+          path: |
+            /tmp/npc-door-shots
+            /tmp/npc-door-server.log
+          if-no-files-found: ignore

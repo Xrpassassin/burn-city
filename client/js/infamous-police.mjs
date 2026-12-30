@@ -119,7 +119,7 @@ export function makeInfamousPolice() {
       c.g.visible = dc < POLICE.viewCull;
       const lit = c.state !== 'leave';
       c.lb.visible = lit && flash; c.lr.visible = lit && !flash;
-      if (lit) units.push({ x: c.x, z: c.z, siren: true, len: 4.6, kind: 'police' });
+      if (lit || c.g.visible) units.push({ x: c.x, z: c.z, siren: lit, len: 4.6, kind: 'police' });
       if (lit && p?.local) nearest = Math.min(nearest, dc);
     }
     k.extraUnits = units;

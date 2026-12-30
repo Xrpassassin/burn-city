@@ -62,6 +62,7 @@ on:
       - 'client/city-wanted-hud.css'
       - 'scripts/city-wanted-browser.mjs'
       - 'scripts/city-infamous-roaming-browser.mjs'
+      - 'scripts/city-infamous-cruiser-budget-browser.mjs'
       - 'scripts/city-infamous-street-start-browser.mjs'
       - 'scripts/city-infamous-citizen-prompt-browser.mjs'
       - 'scripts/city-infamous-stand-down-ui-browser.mjs'
@@ -96,7 +97,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: node --test client/js/notify-lane.test.mjs scripts/city-settings-gear-hold.test.mjs client/js/city-curb-confirm.test.mjs client/js/citizens-core.test.mjs server/city-residents.test.js server/city-pulse.test.js server/city-lancer.test.js server/city-pvp-shop-cover.test.js client/js/city-building-placement.test.mjs client/js/walk-in-shop-core.test.mjs server/city-wanted.test.js server/city-npc-takedown.test.js client/js/npc-takedown-core.test.mjs server/city-carjack.test.js client/js/carjack-core.test.mjs client/js/carjack-context.test.mjs client/js/traffic-occupants-core.test.mjs server/city-blockers.test.js client/js/city-gear-wheel.test.mjs server/city-vehicle-claim.test.js server/city-curb-admission.test.js client/js/city-seat-handoff.test.mjs server/amm-nearby-watch.test.js server/infamous-pursuit.test.js client/js/infamous-pursuit-core.test.mjs client/js/infamous-police-core.test.mjs client/js/infamous-shared-core.test.mjs
+      - run: node --test client/js/notify-lane.test.mjs scripts/city-settings-gear-hold.test.mjs client/js/city-curb-confirm.test.mjs client/js/citizens-core.test.mjs server/city-residents.test.js server/city-pulse.test.js server/city-lancer.test.js server/city-pvp-shop-cover.test.js client/js/city-building-placement.test.mjs client/js/walk-in-shop-core.test.mjs server/city-wanted.test.js server/city-npc-takedown.test.js client/js/npc-takedown-core.test.mjs server/city-carjack.test.js client/js/carjack-core.test.mjs client/js/carjack-context.test.mjs client/js/traffic-occupants-core.test.mjs server/city-blockers.test.js client/js/city-gear-wheel.test.mjs server/city-vehicle-claim.test.js server/city-curb-admission.test.js client/js/city-seat-handoff.test.mjs server/amm-nearby-watch.test.js server/infamous-pursuit.test.js client/js/infamous-pursuit-core.test.mjs client/js/infamous-police-core.test.mjs client/js/infamous-police-runtime.test.mjs client/js/infamous-shared-core.test.mjs
       - name: Crowd reaction timing and actual vendored citizen Walk rigs
         run: node --test client/js/crowd-panic-pose.test.mjs client/js/crowd-panic-rig.test.mjs client/js/citizens-motion.test.mjs client/js/citizens-witness-gesture.test.mjs client/js/npc-affect-rig.test.mjs
       - run: npm install --no-save --package-lock=false playwright@1.56.1
@@ -136,6 +137,7 @@ jobs:
           node scripts/city-preview-map.mjs http://127.0.0.1:8382
           node scripts/city-infamous-street-start-browser.mjs
           node scripts/city-infamous-citizen-prompt-browser.mjs
+          node scripts/city-infamous-cruiser-budget-browser.mjs
           node scripts/city-infamous-stand-down-ui-browser.mjs
           node scripts/city-infamous-roaming-browser.mjs
           node scripts/city-infamous-walls-browser.mjs

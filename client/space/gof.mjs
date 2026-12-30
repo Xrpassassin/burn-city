@@ -11,20 +11,21 @@ import { OBJECTIVES } from './saga-core.mjs';
 import { refresh, op, gofView, onGof, why } from './gof-net.mjs';
 import { openTerminal, closeTerminal, terminalOpen, openDialogue, dialogueOpen, gofCss } from './gof-ui.mjs';
 import { edgeMarker, formatRange, spaceState } from '../js/space-roam-core.mjs';
-import { registerArea } from '../js/datapad-core.mjs';
+import { registerArea, storyLeg } from '../js/datapad-core.mjs';
 import { getDatapad } from '../js/datapad.mjs';
 import { LINKS, FACTIONS } from './gof-core.mjs';
 import { RACES as RACE_INFO } from './races-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 export const SAGA_ON = Q.get('saga') !== '0';
+const STORY_ROUTE = Q.get('storyroute') !== '0';   // read-only story-navigation aid
 const RACES_Q = Q.get('races') !== '0';   // NPC races + fleets + convoys (space-races.mjs)
 const WAR_Q = Q.get('war') !== '0';       // Faction War territory map, ranks, squad leaders, PvP (faction-war.mjs)
 const CQ_Q = Q.get('spaceconquest') !== '0' && Q.get('conquest') !== '0';   // space Conquest (space-conquest.mjs)
 const CAP_Q = (() => { try { return new URLSearchParams(location.search).get('capships') !== '0'; } catch { return true; } })();
 const say = (text, key = 'gof') => window.__bcNotify?.({ text, key, kind: 'hint' });
 
-export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight, layer }) {
+export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight, plotFlightWaypoint, stationEnabled = true, layer }) {
   const c = city, S = c.S, C = c.C, low = c.MOBILE || c.TIER === 'low';
   gofCss();
   const root = new THREE.Group(); root.name = 'gof_sectors'; roam.root.add(root);
@@ -286,10 +287,19 @@ body:not(.bc-space) .gofMarks,body.bc-sw-fight .gofMarks .gofm:not(:last-child){
     g.textAlign = 'center'; if (!fwar?.hideStationNames()) for (const s0 of Object.values(SYSTEMS)) { const p = fit.to(s0.map.x * MAPK, s0.map.z * MAPK); g.fillText(s0.stations.map(id => STATIONS[id].name).join(', '), p.u, p.v + 38); } g.textAlign = 'left';
     fwar?.draw(g, fit, MAPK);
   }
+  const nextStoryLeg = () => STORY_ROUTE && SAGA_ON && plotFlightWaypoint ? storyLeg(gofView(), system, {
+    systems: SYSTEMS, stations: STATIONS, objectives: OBJECTIVES, stationEnabled,
+  }) : null;
+  function plotStory(expected) {
+    // A sheet can outlive a server view update. Do not act on an old leg.
+    const next = nextStoryLeg();
+    return !!next && next.objective === expected.objective && next.waypoint === expected.waypoint &&
+      plotFlightWaypoint(next.waypoint) === true;
+  }
   function padFrame() {
     if (!pad) return; const v = gofView(), s0 = SYSTEMS[system]; padOn = true;
     pad.setContext({ area: GAL.id, title: 'Sector map', pose: { level: 0, x: s0.map.x * MAPK, z: s0.map.z * MAPK, yaw: 0 }, slot: document.querySelector('#bcSpaceHud .bot'), track: null, drawBase: drawGalaxy,
-      saga: v?.saga && SAGA_ON ? v.saga.objectives : [], missions: v?.missions || [], align: v?.saga && SAGA_ON ? { value: v.saga.align, label: v.saga.label } : null,
+      saga: v?.saga && SAGA_ON ? v.saga.objectives : [], storyLeg: nextStoryLeg(), plotStory, missions: v?.missions || [], align: v?.saga && SAGA_ON ? { value: v.saga.align, label: v.saga.label } : null,
       stats: { lines: v ? [[`${v.credits.toLocaleString()} credits · ${s0.name}`, s0.blurb], [`${v.stats.name} · ${v.stats.cls}`, `Hull ${v.stats.hull} · shield +${v.stats.shield} · gun ×${v.stats.dps} · engine ×${v.stats.speed}`],
         [`Cargo ${v.used}/${v.stats.cargo}`, Object.entries(v.cargo).map(([k, n]) => `${k} ×${n}`).join(' · ') || 'empty'], [v.faction ? `Faction · ${v.tag}` : 'No faction yet', v.factions.map(f => `${FACTIONS[f.id].name} ${f.rep}`).join(' · ')], ...(fwar?.statLines() || [])] : [['Connecting…']] } });
   }

@@ -364,7 +364,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
     for (const a of agents) {
       let tx, tz, tyaw;
       if (KO_ON && a.koHit && now - a.koHit < KO.stunMs && !a.ko) { a.dexSurveyW=0;clearCrowdPanicPose(a); a.v = 0; a.walkWeight *= .85; continue; }   // dazed by a hit
-      if (KO_ON && a.ko) { a.dexSurveyW=0;clearCrowdPanicPose(a); const k = a.ko; a.x = k.x; a.z = k.z; a.y = k.y || 0; a.yaw = k.yaw; a.v = 0; a.walkWeight = 0; a.hidden = !!k.gone; a.init = false; a.ptx = undefined; continue; }
+      if (KO_ON && a.ko) { clearCrowdPanicPose(a); const k = a.ko; a.x = k.x; a.z = k.z; a.y = k.y || 0; a.yaw = k.yaw; a.v = 0; a.walkWeight = 0; a.hidden = !!k.gone; a.dexSurveyW=0; a.init = false; a.ptx = undefined; continue; }
       const social=!!a.sharedSocialId&&socialEnabled;
       const sharedId=social?a.sharedSocialId:a.named?.id;
       // Server-shared preview replaces the existing actor's route, not their identity/model.

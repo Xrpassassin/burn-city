@@ -98,32 +98,176 @@ export class FirstPersonRig {
     this.setMode('rifleman');
   }
 
+
+  _addPicatinnyRail(group, zStart, zEnd, yPos, mat, teeth = 9) {
+    const railBase = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.008, Math.abs(zEnd - zStart)), mat);
+    railBase.position.set(0, yPos, (zStart + zEnd) * 0.5);
+    group.add(railBase);
+    const step = (zEnd - zStart) / Math.max(1, teeth);
+    for (let i = 0; i < teeth; i++) {
+      const lug = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.006, Math.abs(step) * 0.52), mat);
+      lug.position.set(0, yPos + 0.005, zStart + (i + 0.5) * step);
+      group.add(lug);
+    }
+  }
+
+  _addWeaponLayerDetails(m, kind, metalDark, metalBrushed, polymerMat, brassMat) {
+    // Upper/lower receiver bevel strips, ejection port, pistol grip, trigger guard, vented shroud, iron sights & sling swivels
+    const upperBevel = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.018, 0.24), metalBrushed);
+    upperBevel.position.set(0, 0.044, -0.10);
+    const ejectPort = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.016, 0.055), brassMat);
+    ejectPort.position.set(0.030, 0.032, -0.09);
+    const trigGuard = new THREE.Mesh(new THREE.TorusGeometry(0.020, 0.0035, 6, 10, Math.PI), metalDark);
+    trigGuard.rotation.y = Math.PI / 2;
+    trigGuard.rotation.z = Math.PI;
+    trigGuard.position.set(0, -0.038, -0.01);
+    const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.022, 0.007), metalBrushed);
+    trigger.position.set(0, -0.034, -0.008);
+    trigger.rotation.x = 0.25;
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.098, 0.044), polymerMat);
+    grip.position.set(0, -0.072, 0.042);
+    grip.rotation.x = 0.30;
+    const rearSightL = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.018, 0.022), metalDark);
+    rearSightL.position.set(-0.012, 0.058, 0.02);
+    const rearSightR = rearSightL.clone();
+    rearSightR.position.x = 0.012;
+    const slingFront = new THREE.Mesh(new THREE.TorusGeometry(0.010, 0.0022, 6, 10), metalBrushed);
+    slingFront.position.set(-0.028, -0.012, -0.34);
+    m.add(upperBevel, ejectPort, trigGuard, trigger, grip, rearSightL, rearSightR, slingFront);
+
+    // Picatinny top rail + vented barrel shroud
+    if (kind === 'rifleman') {
+      this._addPicatinnyRail(m, -0.01, -0.26, 0.054, metalDark, 9);
+      const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.026, 0.24, 10), metalDark);
+      shroud.rotation.x = Math.PI / 2;
+      shroud.position.set(0, 0.022, -0.44);
+      m.add(shroud);
+      for (let i = 0; i < 4; i++) {
+        const vent = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.007, 0.022), polymerMat);
+        vent.position.set(0, 0.026, -0.36 - i * 0.05);
+        m.add(vent);
+      }
+      // Hooded front sight
+      const hood = new THREE.Mesh(new THREE.TorusGeometry(0.013, 0.0025, 6, 12), metalDark);
+      hood.position.set(0, 0.050, -0.62);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.016, 0.003), metalBrushed);
+      post.position.set(0, 0.048, -0.62);
+      m.add(hood, post);
+    } else if (kind === 'engineer') {
+      this._addPicatinnyRail(m, 0.0, -0.22, 0.058, metalDark, 8);
+      const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.025, 0.18, 10), metalDark);
+      shroud.rotation.x = Math.PI / 2;
+      shroud.position.set(0, 0.020, -0.36);
+      m.add(shroud);
+      for (let i = 0; i < 3; i++) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.003, 6, 12), metalBrushed);
+        ring.position.set(0, 0.020, -0.30 - i * 0.055);
+        m.add(ring);
+      }
+    } else if (kind === 'scout') {
+      this._addPicatinnyRail(m, 0.02, -0.28, 0.056, metalDark, 10);
+      const bipodL = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.005, 0.16, 6), metalDark);
+      bipodL.position.set(-0.024, -0.026, -0.46);
+      bipodL.rotation.x = Math.PI / 2;
+      const bipodR = bipodL.clone();
+      bipodR.position.x = 0.024;
+      const muzzleBrake = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.026, 0.055), metalBrushed);
+      muzzleBrake.position.set(0, 0.022, -0.74);
+      m.add(bipodL, bipodR, muzzleBrake);
+    } else if (kind === 'medic') {
+      this._addPicatinnyRail(m, 0.0, -0.24, 0.056, metalDark, 8);
+      const foregrip = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.015, 0.075, 8), polymerMat);
+      foregrip.position.set(0, -0.036, -0.30);
+      m.add(foregrip);
+    }
+  }
+
   _attachModMounts() {
-    const supMat = new THREE.MeshStandardMaterial({ color: 0x22252a, roughness: 0.42, metalness: 0.72 });
-    const opticMat = new THREE.MeshStandardMaterial({ color: 0x1e2226, roughness: 0.36, metalness: 0.78 });
+    const pbr = getWarPBR();
+    const metalDark = new THREE.MeshStandardMaterial({ color: 0x1e2227, map: pbr.gunmetal.map, bumpMap: pbr.gunmetal.bumpMap, bumpScale: 0.015, roughness: 0.36, metalness: 0.82 });
+    const metalBrushed = new THREE.MeshStandardMaterial({ color: 0x4b535c, map: pbr.gunmetal.map, roughness: 0.30, metalness: 0.86 });
+    const polymerMat = new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.72, metalness: 0.14 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xc49c48, roughness: 0.28, metalness: 0.88 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x48b8ff, transparent: true, opacity: 0.24, roughness: 0.08, metalness: 0.2 });
     const dotMat = new THREE.MeshBasicMaterial({ color: 0xff3a2f });
+
     const mountZ = { rifleman: -0.78, engineer: -0.56, scout: -0.84, medic: -0.60 };
-    const opticPos = { rifleman: [0, 0.065, -0.10], engineer: [0, 0.072, -0.12], medic: [0, 0.068, -0.12] };
+    const opticPos = { rifleman: [0, 0.068, -0.10], engineer: [0, 0.074, -0.12], medic: [0, 0.070, -0.12] };
+    const extMagPos = { rifleman: [0, -0.095, -0.14], engineer: [0, -0.105, -0.17], scout: [0, -0.092, -0.14], medic: [0, -0.115, -0.16] };
+
     for (const [k, z] of Object.entries(mountZ)) {
       const m = this.models[k];
       if (!m) continue;
-      const sup = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.020, 0.17, 10), supMat);
-      sup.rotation.x = Math.PI / 2;
-      sup.position.set(0, 0.018, z);
-      sup.visible = false;
-      m.add(sup);
-      m.userData.suppressorMesh = sup;
+      this._addWeaponLayerDetails(m, k, metalDark, metalBrushed, polymerMat, brassMat);
 
+      // Detailed multi-part Suppressor (baffle cylinder + locking collar + heat-wrap ribs)
+      const supGrp = new THREE.Group();
+      supGrp.position.set(0, 0.020, z);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.026, 12), metalBrushed);
+      collar.rotation.x = Math.PI / 2;
+      collar.position.z = 0.085;
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.020, 0.175, 14), metalDark);
+      tube.rotation.x = Math.PI / 2;
+      const endCap = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.019, 0.016, 12), metalBrushed);
+      endCap.rotation.x = Math.PI / 2;
+      endCap.position.z = -0.092;
+      supGrp.add(collar, tube, endCap);
+      for (let i = -2; i <= 2; i++) {
+        const rib = new THREE.Mesh(new THREE.TorusGeometry(0.0205, 0.0022, 6, 12), polymerMat);
+        rib.position.z = i * 0.028;
+        supGrp.add(rib);
+      }
+      supGrp.visible = false;
+      m.add(supGrp);
+      m.userData.suppressorMesh = supGrp;
+
+      // Detailed Extended Magazine (curved ribbed mag or oversized drum)
+      const extGrp = new THREE.Group();
+      const [mx, my, mz] = extMagPos[k];
+      extGrp.position.set(mx, my, mz);
+      if (k === 'engineer') {
+        const bigDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.048, 16), metalDark);
+        bigDrum.rotation.x = Math.PI / 2;
+        const drumPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.054, 14), metalBrushed);
+        drumPlate.rotation.x = Math.PI / 2;
+        extGrp.add(bigDrum, drumPlate);
+      } else {
+        const magBody = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.145, 0.050), metalDark);
+        magBody.rotation.x = 0.16;
+        const floorPlate = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.016, 0.058), polymerMat);
+        floorPlate.position.set(0, -0.074, 0.012);
+        extGrp.add(magBody, floorPlate);
+        for (let i = -1; i <= 1; i++) {
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.031, 0.006, 0.052), metalBrushed);
+          rib.position.set(0, i * 0.032, i * -0.005);
+          extGrp.add(rib);
+        }
+      }
+      extGrp.visible = false;
+      m.add(extGrp);
+      m.userData.extMagMesh = extGrp;
+
+      // Detailed Tactical Reflex Optic (beveled housing + windage knobs + tinted lens + glowing reticle ring & dot)
       if (opticPos[k]) {
         const og = new THREE.Group();
         const [ox, oy, oz] = opticPos[k];
         og.position.set(ox, oy, oz);
-        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.030, 0.075), opticMat);
-        const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.024, 0.020), new THREE.MeshBasicMaterial({ color: 0x44b8ff, transparent: true, opacity: 0.22, side: THREE.DoubleSide }));
-        lens.position.z = -0.02;
-        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.0022, 6, 6), dotMat);
-        dot.position.z = -0.018;
-        og.add(frame, lens, dot);
+        const base = new THREE.Mesh(new THREE.BoxGeometry(0.040, 0.016, 0.078), metalDark);
+        const hoodTop = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.007, 0.068), metalBrushed);
+        hoodTop.position.y = 0.036;
+        const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.036, 0.068), metalDark);
+        sideL.position.set(-0.018, 0.018, 0);
+        const sideR = sideL.clone(); sideR.position.x = 0.018;
+        const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.010, 8), metalBrushed);
+        knob.rotation.z = Math.PI / 2;
+        knob.position.set(0.024, 0.018, -0.008);
+        const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.030, 0.026), glassMat);
+        lens.position.set(0, 0.019, 0.012);
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.0028, 6, 6), dotMat);
+        dot.position.set(0, 0.019, 0.014);
+        const retRing = new THREE.Mesh(new THREE.RingGeometry(0.0065, 0.0082, 16), dotMat);
+        retRing.position.set(0, 0.019, 0.014);
+        og.add(base, hoodTop, sideL, sideR, knob, lens, dot, retRing);
         og.visible = false;
         m.add(og);
         m.userData.opticMesh = og;
@@ -137,10 +281,10 @@ export class FirstPersonRig {
       ext_mag: !!att.ext_mag,
       optic: !!att.optic,
     };
-    for (const k of ['rifleman', 'engineer', 'scout', 'medic']) {
-      const m = this.models[k];
+    for (const m of Object.values(this.models)) {
       if (!m) continue;
       if (m.userData.suppressorMesh) m.userData.suppressorMesh.visible = this.attachments.suppressor;
+      if (m.userData.extMagMesh) m.userData.extMagMesh.visible = this.attachments.ext_mag;
       if (m.userData.opticMesh) m.userData.opticMesh.visible = this.attachments.optic;
     }
   }
@@ -226,6 +370,7 @@ export class FirstPersonRig {
     g.position.set(side * 0.12, -0.09, 0.12);
     return g;
   }
+
 
   _buildMuzzleFlash() {
     this.muzzleGroup = new THREE.Group();

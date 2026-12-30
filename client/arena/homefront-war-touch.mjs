@@ -58,6 +58,7 @@ export function createWarTouchControls(app) {
       ${btn('hf-t-menu', 'CAMP')}
       ${btn('hf-t-light', 'LIGHT')}
       ${btn('hf-t-class', 'CLASS')}
+      ${btn('hf-t-drone', 'DRONE')}
       ${btn('hf-t-siege', 'SIEGE')}
     </div>
     <div id="hf-joy" aria-label="Movement joystick"><i id="hf-knob"></i></div>
@@ -72,6 +73,7 @@ export function createWarTouchControls(app) {
       ${btn('hf-t-nade', 'NADE')}
       ${btn('hf-t-tool', 'TOOL')}
       ${btn('hf-t-cycle', 'CYCLE')}
+      ${btn('hf-t-breach', 'BREACH')}
       ${btn('hf-t-rotate', 'ROTATE')}
       ${btn('hf-t-ads', 'ADS', 'hold')}
       ${btn('hf-t-bomb', 'BOMB')}
@@ -313,6 +315,11 @@ export function createWarTouchControls(app) {
     const crouch = root.querySelector('#hf-t-crouch');
     if (crouch && av && av.type === 'aircraft') crouch.textContent = 'DIVE';
     else if (crouch) crouch.textContent = state.crouch ? 'STAND' : 'CROUCH';
+    const droneBtn = root.querySelector('#hf-t-drone');
+    if (droneBtn) {
+      droneBtn.textContent = app.droneActive ? 'EXIT' : 'DRONE';
+      droneBtn.classList.toggle('on', !!app.droneActive);
+    }
     const use = root.querySelector('#hf-t-use');
     if (use) use.textContent = (app.inTruck || app.activeVehicleId || app.onArtillery) ? 'EXIT' : 'USE';
   };

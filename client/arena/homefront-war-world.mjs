@@ -8,6 +8,9 @@ import * as THREE from 'three';
 import { getWarPBR } from './homefront-war-pbr.mjs';
 
 export const WORLD_BOUNDS = { minX: -165, maxX: 165, minZ: -115, maxZ: 115 };
+export const CHUNK_SIZE = 96;
+export function chunkCoords(x, z) { return [Math.floor(x / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE)]; }
+export function chunkKey(cx, cz) { return cx + ',' + cz; }
 
 // Road control points winding from Rear Depot (A) -> Wheatfield (B) -> Poppy Ridge (C) -> Ashchurch (D) -> Citadel (E)
 const ROAD_PTS = [
@@ -178,6 +181,15 @@ export class WarWorld {
     this.smokePlumes = [];
     this.beaconLights = [];
     this.nestMeshes = new Map();
+    this.plotMeshes = new Map();
+    this.chunks = new Map(); // chunkKey -> { cx, cz, active }
+    this._lastFocusChunk = null;
+    this.activeChunkRadius = 2;
+    this.eventFogActive = false;
+    this.eventFogMode = 'clear';
+    this.eventFogLevel = 0;
+    this.fogBanks = [];
+    this.eventParticles = null;
     this.watchtowers = [];
     this.pois = [];
     this.timeOfDay = 0.24; // Starts in bright golden daylight
@@ -202,6 +214,7 @@ export class WarWorld {
     this.buildSupplyTruck();
     this.buildFieldArtillery();
     this.buildHologramPreview();
+    this.buildRollingEventFog();
     this.setTimeOfDay(this.timeOfDay);
   }
 
@@ -307,6 +320,116 @@ export class WarWorld {
     }
   }
 
+
+  buildRollingEventFog() {
+    // 24 ground-hugging drifting volumetric-style fog bank planes using procedural radial alpha CanvasTexture
+    const bankGeo = new THREE.PlaneGeometry(46, 18);
+    for (let i = 0; i < 24; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.pbr.fogBank,
+        color: 0xcfd6dc,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(bankGeo, mat);
+      const bx = -140 + (i % 6) * 56 + (Math.random() - 0.5) * 18;
+      const bz = -85 + Math.floor(i / 6) * 56 + (Math.random() - 0.5) * 16;
+      const by = getTerrainHeight(bx, bz) + 3.8 + (i % 3) * 2.2;
+      mesh.position.set(bx, by, bz);
+      mesh.rotation.y = (i * 0.72) % Math.PI;
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.fogBanks.push({
+        mesh,
+        mat,
+        baseY: by,
+        speedX: 2.2 + (i % 4) * 0.85,
+        speedZ: (i % 2 === 0 ? 1 : -1) * (0.45 + (i % 3) * 0.25),
+        phase: i * 1.13,
+      });
+    }
+
+    // 140 drifting ash / ember / spore particles during Blood Moon & World Boss events
+    const count = 140;
+    const pos = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * 240;
+      pos[i * 3 + 1] = 1.5 + Math.random() * 18;
+      pos[i * 3 + 2] = (Math.random() - 0.5) * 180;
+    }
+    const pGeo = new THREE.BufferGeometry();
+    pGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.eventParticleMat = new THREE.PointsMaterial({
+      color: 0xff8a3d,
+      size: 0.42,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.eventParticles = new THREE.Points(pGeo, this.eventParticleMat);
+    this.eventParticles.visible = false;
+    this.scene.add(this.eventParticles);
+  }
+
+  setEventFog(active, mode = 'clear') {
+    this.eventFogActive = !!active;
+    this.eventFogMode = active ? (mode || 'boss') : 'clear';
+  }
+
+  syncPlots(plots = [], myPlotId = 'plot-1') {
+    for (const pl of plots) {
+      const isMine = pl.id === myPlotId;
+      const isRival = !!pl.ownerKey && !isMine;
+      const accent = isMine ? 0x38b6ff : (isRival ? 0xff4b3e : 0x8e9aa6);
+      let entry = this.plotMeshes.get(pl.id);
+      if (!entry) {
+        const g = new THREE.Group();
+        const y = getTerrainHeight(pl.x, pl.z);
+        g.position.set(pl.x, y, pl.z);
+
+        // Compound perimeter ring
+        const ringMat = new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.34, side: THREE.DoubleSide });
+        const ring = new THREE.Mesh(new THREE.RingGeometry(pl.radius - 0.45, pl.radius, 36), ringMat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.08;
+
+        // Vault Core / Stash Pedestal at plot center
+        const pedMat = new THREE.MeshStandardMaterial({ color: 0x30363e, map: this.pbr.concrete.map, roughness: 0.6, metalness: 0.45 });
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.4, 0.55, 8), pedMat);
+        base.position.y = 0.28; base.castShadow = true; base.receiveShadow = true;
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.72, 1.15, 8), pedMat);
+        pillar.position.y = 1.08; pillar.castShadow = true;
+        const coreMat = new THREE.MeshStandardMaterial({
+          color: accent, emissive: accent, emissiveIntensity: 1.5, roughness: 0.18, metalness: 0.5,
+        });
+        const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), coreMat);
+        core.position.y = 2.15;
+        const haloMat = new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.65 });
+        const halo = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.045, 8, 20), haloMat);
+        halo.position.y = 2.15;
+
+        // Subtle vertical beacon beam so players can spot Homefront compounds across the valley
+        const beamMat = new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide });
+        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.52, 22, 10, 1, true), beamMat);
+        beam.position.y = 13;
+
+        g.add(ring, base, pillar, core, halo, beam);
+        this.scene.add(g);
+        entry = { group: g, ringMat, coreMat, haloMat, beamMat, core, halo, plot: pl };
+        this.plotMeshes.set(pl.id, entry);
+      }
+      entry.plot = pl;
+      entry.ringMat.color.setHex(accent);
+      entry.coreMat.color.setHex(accent);
+      entry.coreMat.emissive.setHex(accent);
+      entry.haloMat.color.setHex(accent);
+      entry.beamMat.color.setHex(accent);
+      entry.beamMat.opacity = pl.ownerKey ? 0.16 : 0.05;
+    }
+  }
+
   setTimeOfDay(t) {
     this.timeOfDay = ((t % 1) + 1) % 1;
     // Keyframes: 0.00 dawn, 0.24 bright golden daylight, 0.50 golden sunset, 0.62 twilight, 0.80 moonlit night
@@ -331,9 +454,20 @@ export class WarWorld {
     this.skyMat.uniforms.midColor.value.copy(lerpC(a.mid, b.mid));
     this.skyMat.uniforms.horizonColor.value.copy(lerpC(a.hor, b.hor));
     const fogCol = lerpC(a.fog, b.fog);
+    const baseFogD = a.fogD + (b.fogD - a.fogD) * u;
+    if (this.eventFogLevel > 0.01 && !this.bloodMoonActive) {
+      const isBoss = this.eventFogMode === 'boss';
+      const evCol = new THREE.Color(isBoss ? 0x3b342c : 0x56161a);
+      fogCol.lerp(evCol, this.eventFogLevel * 0.85);
+      this.scene.fog.density = baseFogD + ((isBoss ? 0.022 : 0.018) - baseFogD) * this.eventFogLevel;
+      this.skyMat.uniforms.horizonColor.value.lerp(evCol, this.eventFogLevel * 0.85);
+      this.skyMat.uniforms.midColor.value.lerp(new THREE.Color(0x282422), this.eventFogLevel * 0.72);
+      this.skyMat.uniforms.topColor.value.lerp(new THREE.Color(0x161414), this.eventFogLevel * 0.65);
+    } else {
+      this.scene.fog.density = baseFogD;
+    }
     this.scene.background.copy(fogCol);
     this.scene.fog.color.copy(fogCol);
-    this.scene.fog.density = a.fogD + (b.fogD - a.fogD) * u;
 
     this.sunLight.color.copy(lerpC(a.sunC, b.sunC));
     this.sunLight.intensity = a.sunI + (b.sunI - a.sunI) * u;
@@ -1323,16 +1457,48 @@ export class WarWorld {
       truck.add(side);
     }
 
-    // 4 wheels
+    // High-detail slatted front radiator grille, side mirrors, exhaust stack & wheel-arch fenders
+    for (let i = 0; i < 5; i++) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.06, 0.08), darkMetal);
+      slat.position.set(0, 1.25 + i * 0.14, 3.07);
+      truck.add(slat);
+    }
+    const bumper = new THREE.Mesh(new THREE.BoxGeometry(2.42, 0.24, 0.28), darkMetal);
+    bumper.position.set(0, 0.78, 3.12);
+    const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 2.25, 8), darkMetal);
+    exhaust.position.set(-1.18, 1.92, -0.02);
+    truck.add(bumper, exhaust);
+    for (const sx of [-1.22, 1.22]) {
+      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.26, 0.14), darkMetal);
+      mirror.position.set(sx, 2.05, 1.36);
+      truck.add(mirror);
+      // Slatted cargo bed side ribs
+      for (let ri = 0; ri < 4; ri++) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.96, 0.10), darkMetal);
+        rib.position.set(sx * 0.94, 1.66, -3.0 + ri * 0.9);
+        truck.add(rib);
+      }
+    }
+
+    // 4 detailed treaded wheels with recessed rims & fenders
     this.truckWheels = [];
-    const wheelGeo = new THREE.CylinderGeometry(0.52, 0.52, 0.36, 14);
-    wheelGeo.rotateZ(Math.PI / 2);
-    for (const [wx, wz] of [[-1.22, 1.9], [1.22, 1.9], [-1.22, -1.9], [1.22, -1.9]]) {
-      const w = new THREE.Mesh(wheelGeo, darkMetal);
-      w.position.set(wx, 0.52, wz);
-      w.castShadow = true;
-      truck.add(w);
-      this.truckWheels.push(w);
+    const tireM = new THREE.MeshStandardMaterial({ color: 0x181a1d, roughness: 0.94 });
+    const rimM = new THREE.MeshStandardMaterial({ color: 0x5c646c, roughness: 0.36, metalness: 0.78 });
+    const tireGeo = new THREE.CylinderGeometry(0.54, 0.54, 0.38, 16);
+    tireGeo.rotateZ(Math.PI / 2);
+    const rimGeo = new THREE.CylinderGeometry(0.30, 0.30, 0.41, 12);
+    rimGeo.rotateZ(Math.PI / 2);
+    for (const [wx, wz] of [[-1.24, 1.9], [1.24, 1.9], [-1.24, -1.9], [1.24, -1.9]]) {
+      const wg = new THREE.Group();
+      wg.position.set(wx, 0.54, wz);
+      const tMesh = new THREE.Mesh(tireGeo, tireM); tMesh.castShadow = true;
+      const rMesh = new THREE.Mesh(rimGeo, rimM);
+      wg.add(tMesh, rMesh);
+      truck.add(wg);
+      this.truckWheels.push(wg);
+      const fender = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.10, 1.18), olive);
+      fender.position.set(wx * 0.96, 1.18, wz);
+      truck.add(fender);
     }
 
     // Visible crate slots in the cargo bed (up to 4)
@@ -1473,22 +1639,45 @@ export class WarWorld {
       : null;
 
     if (type === 'sandbag') {
-      const baseM = new THREE.MeshStandardMaterial({ map: this.sandbagTex, roughness: 0.95 });
+      const baseM = new THREE.MeshStandardMaterial({ map: this.sandbagTex, bumpMap: this.pbr.burlap.bumpMap, bumpScale: 0.03, roughness: 0.94 });
       const m = mat || this._tierPrimaryMat(tier, baseM);
-      if (tier >= 2 && !isHolo) {
-        // Upgraded scrap-metal / concrete barrier wall
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(3.1, 1.15 + (tier - 1) * 0.18, 0.56), m);
-        wall.position.y = (1.15 + (tier - 1) * 0.18) * 0.5;
-        wall.castShadow = true; wall.receiveShadow = true;
-        grp.add(wall);
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.12, 0.64), new THREE.MeshStandardMaterial({ color: tier === 3 ? 0x52585e : 0x5e4a38, metalness: 0.55, roughness: 0.5 }));
-        cap.position.y = wall.position.y * 2 + 0.04;
-        grp.add(cap);
+      const beamM = mat || new THREE.MeshStandardMaterial({ color: 0x3b4046, metalness: 0.72, roughness: 0.42 });
+      if (tier === 2 && !isHolo) {
+        // Tier 2: Riveted corrugated scrap armor plates braced by vertical I-beam posts
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.38, 0.42), m);
+        plate.position.y = 0.69; plate.castShadow = true; plate.receiveShadow = true;
+        grp.add(plate);
+        for (const px of [-1.45, 0, 1.45]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.54, 0.54), beamM);
+          post.position.set(px, 0.77, 0); post.castShadow = true;
+          grp.add(post);
+        }
+        for (let ry = 0.3; ry <= 1.15; ry += 0.42) {
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(3.24, 0.07, 0.48), beamM);
+          rib.position.set(0, ry, 0);
+          grp.add(rib);
+        }
+      } else if (tier >= 3 && !isHolo) {
+        // Tier 3: Chamfered Concrete Jersey-style bunker barrier with firing slit & rebar caps
+        const footing = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.38, 0.88), m);
+        footing.position.y = 0.19; footing.castShadow = true; footing.receiveShadow = true;
+        const midL = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.24, 0.56), m);
+        midL.position.set(-1.02, 0.96, 0); midL.castShadow = true; midL.receiveShadow = true;
+        const midR = midL.clone(); midR.position.x = 1.02;
+        const sill = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.68, 0.58), m);
+        sill.position.set(0, 0.68, 0);
+        const lintel = new THREE.Mesh(new THREE.BoxGeometry(3.32, 0.24, 0.62), beamM);
+        lintel.position.set(0, 1.62, 0);
+        grp.add(footing, midL, midR, sill, lintel);
       } else {
+        // Tier 1: Staggered rounded/pillowed sandbag courses
+        const bagGeo = new THREE.CylinderGeometry(0.22, 0.24, 0.92, 10);
+        bagGeo.rotateZ(Math.PI / 2);
         for (let row = 0; row < 3; row++) {
           for (let col = -1; col <= 1; col++) {
-            const bag = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.34, 0.52), m);
-            bag.position.set(col * 0.98 + (row % 2) * 0.22, 0.17 + row * 0.33, 0);
+            const bag = new THREE.Mesh(bagGeo, m);
+            bag.scale.set(1, 0.78, 1.12);
+            bag.position.set(col * 0.96 + (row % 2) * 0.22, 0.18 + row * 0.32, 0);
             if (!isHolo) { bag.castShadow = true; bag.receiveShadow = true; }
             grp.add(bag);
           }
@@ -1548,60 +1737,85 @@ export class WarWorld {
       tube.position.set(0, 1.15, 0.55);
       grp.add(base, tube);
     } else if (type === 'turret') {
-      const baseM = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ color: 0x3b4248, metalness: 0.65, roughness: 0.48 }));
-      const gunM = mat || new THREE.MeshStandardMaterial({ color: tier >= 3 ? 0x2a2f35 : 0x444b52, metalness: 0.78, roughness: 0.34 });
-      // Tripod legs + collar
+      const baseM = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ color: 0x3b4248, map: this.pbr.gunmetal.map, metalness: 0.68, roughness: 0.44 }));
+      const gunM = mat || new THREE.MeshStandardMaterial({ color: tier >= 3 ? 0x262b31 : 0x3f464d, map: this.pbr.gunmetal.map, metalness: 0.82, roughness: 0.32 });
+      const sensorM = mat || new THREE.MeshBasicMaterial({ color: 0xff2e24 });
+      // Armored tripod legs with heavy footpads + bolted swivel servo collar
       for (let i = 0; i < 3; i++) {
         const ang = (i * Math.PI * 2) / 3;
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.35, 6), baseM);
-        leg.position.set(Math.sin(ang) * 0.42, 0.58, Math.cos(ang) * 0.42);
-        leg.rotation.z = -Math.sin(ang) * 0.38;
-        leg.rotation.x = Math.cos(ang) * 0.38;
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.072, 1.38, 8), baseM);
+        leg.position.set(Math.sin(ang) * 0.44, 0.58, Math.cos(ang) * 0.44);
+        leg.rotation.z = -Math.sin(ang) * 0.40;
+        leg.rotation.x = Math.cos(ang) * 0.40;
+        const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.08, 8), baseM);
+        foot.position.set(Math.sin(ang) * 0.68, 0.04, Math.cos(ang) * 0.68);
         if (!isHolo) leg.castShadow = true;
-        grp.add(leg);
+        grp.add(leg, foot);
       }
-      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.30, 0.32, 10), baseM);
+      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.34, 12), baseM);
       pedestal.position.y = 1.18;
-      grp.add(pedestal);
+      const servoRing = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.04, 8, 16), gunM);
+      servoRing.rotation.x = Math.PI / 2; servoRing.position.y = 1.34;
+      grp.add(pedestal, servoRing);
       const head = new THREE.Group();
-      head.position.y = 1.44;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, 0.68), gunM);
+      head.position.y = 1.48;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.36, 0.78), gunM);
+      const topPlate = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.64), baseM);
+      topPlate.position.y = 0.21;
       if (!isHolo) body.castShadow = true;
-      const barrelL = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.04, 1.05, 8), gunM);
-      barrelL.rotation.x = Math.PI / 2;
-      barrelL.position.set(-0.09, 0.02, 0.72);
-      const barrelR = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.04, 1.05, 8), gunM);
-      barrelR.rotation.x = Math.PI / 2;
-      barrelR.position.set(0.09, 0.02, 0.72);
-      const ammoBox = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 0.28), mat || new THREE.MeshStandardMaterial({ color: 0x4d603c, roughness: 0.75 }));
-      ammoBox.position.set(0.32, -0.02, 0.02);
-      const led = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), mat || new THREE.MeshBasicMaterial({ color: tier >= 2 ? 0x4cf082 : 0xffb838 }));
-      led.position.set(0, 0.22, -0.18);
-      head.add(body, barrelL, barrelR, ammoBox, led);
+      // Twin-barrel cooled receiver with perforated jackets
+      for (const bx of [-0.10, 0.10]) {
+        const jacket = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.058, 0.56, 10), baseM);
+        jacket.rotation.x = Math.PI / 2; jacket.position.set(bx, 0.02, 0.56);
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 1.14, 10), gunM);
+        barrel.rotation.x = Math.PI / 2; barrel.position.set(bx, 0.02, 0.80);
+        head.add(jacket, barrel);
+      }
+      // Side ammo drum + red optical targeting lens
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.22, 12), mat || new THREE.MeshStandardMaterial({ color: 0x4d603c, roughness: 0.72 }));
+      drum.rotation.z = Math.PI / 2; drum.position.set(0.36, -0.02, 0.04);
+      const optBox = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.20), baseM);
+      optBox.position.set(0, 0.26, 0.22);
+      const lens = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 10), sensorM);
+      lens.position.set(0, 0.26, 0.32);
+      head.add(body, topPlate, drum, optBox, lens);
       grp.add(head);
       grp.userData.turretHead = head;
     } else if (type === 'floodlight') {
-      const poleM = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ color: 0x3b4046, metalness: 0.62, roughness: 0.5 }));
-      const headM = mat || new THREE.MeshStandardMaterial({ color: 0xd99b26, roughness: 0.48, metalness: 0.35 });
-      const lensM = mat || new THREE.MeshStandardMaterial({ color: 0xfff4d6, emissive: 0xffe4a8, emissiveIntensity: 1.6, roughness: 0.2 });
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.62, 0.22, 8), poleM);
-      base.position.y = 0.11;
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 3.4, 8), poleM);
-      mast.position.y = 1.7;
-      if (!isHolo) mast.castShadow = true;
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.1, 0.12), poleM);
-      bar.position.y = 3.35;
-      grp.add(base, mast, bar);
-      for (const lx of [-0.28, 0.28]) {
-        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.26, 0.22), headM);
-        lamp.position.set(lx, 3.50, 0.06);
-        const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.20), lensM);
-        lens.position.set(lx, 3.50, 0.18);
-        grp.add(lamp, lens);
+      const poleM = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ color: 0x3b4046, metalness: 0.66, roughness: 0.48 }));
+      const headM = mat || new THREE.MeshStandardMaterial({ color: 0xd99b26, roughness: 0.44, metalness: 0.38 });
+      const lensM = mat || new THREE.MeshStandardMaterial({ color: 0xfff4d6, emissive: 0xffe4a8, emissiveIntensity: 1.8, roughness: 0.18 });
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.50, 0.68, 0.26, 8), poleM);
+      base.position.y = 0.13;
+      grp.add(base);
+      // Steel lattice mast (3 corner rails + horizontal cross struts)
+      for (let i = 0; i < 3; i++) {
+        const a = (i * Math.PI * 2) / 3;
+        const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.042, 3.4, 6), poleM);
+        rail.position.set(Math.sin(a) * 0.16, 1.75, Math.cos(a) * 0.16);
+        if (!isHolo) rail.castShadow = true;
+        grp.add(rail);
+      }
+      for (let h = 0.7; h <= 3.1; h += 0.6) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.022, 6, 6), poleM);
+        ring.rotation.x = Math.PI / 2; ring.position.y = h;
+        grp.add(ring);
+      }
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.12, 0.14), poleM);
+      bar.position.y = 3.42;
+      grp.add(bar);
+      for (const lx of [-0.34, 0.34]) {
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.28, 0.24), headM);
+        lamp.position.set(lx, 3.58, 0.08); lamp.rotation.x = 0.22;
+        const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.30, 0.22), lensM);
+        lens.position.set(lx, 3.56, 0.21); lens.rotation.x = 0.22;
+        const guard = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.03, 0.04), poleM);
+        guard.position.set(lx, 3.56, 0.23);
+        grp.add(lamp, lens, guard);
       }
       if (!isHolo) {
         const spot = new THREE.SpotLight(0xfff1d2, 0, 38, 0.68, 0.48, 1.2);
-        spot.position.set(0, 3.5, 0.25);
+        spot.position.set(0, 3.55, 0.28);
         const tgt = new THREE.Object3D();
         tgt.position.set(0, 0, 14);
         grp.add(spot, tgt);
@@ -1610,29 +1824,49 @@ export class WarWorld {
         grp.userData.lensMat = lensM;
       }
     } else if (type === 'gate') {
-      const m = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ map: this.plankTex, roughness: 0.86 }));
-      const trimM = mat || new THREE.MeshStandardMaterial({ color: 0x3b4046, metalness: 0.6, roughness: 0.5 });
-      for (const px of [-2.1, 2.1]) {
-        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.1, 0.48), m);
-        pillar.position.set(px, 1.55, 0);
+      const m = mat || this._tierPrimaryMat(tier, new THREE.MeshStandardMaterial({ map: this.plankTex, bumpMap: this.pbr.wood.bumpMap, bumpScale: 0.03, roughness: 0.85 }));
+      const trimM = mat || new THREE.MeshStandardMaterial({ color: 0x363b42, metalness: 0.68, roughness: 0.45 });
+      const wireM = mat || new THREE.MeshStandardMaterial({ color: 0x8a939c, metalness: 0.78, roughness: 0.35 });
+      for (const px of [-2.12, 2.12]) {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.48, 3.25, 0.52), m);
+        pillar.position.set(px, 1.62, 0);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.16, 0.60), trimM);
+        cap.position.set(px, 3.28, 0);
         if (!isHolo) { pillar.castShadow = true; pillar.receiveShadow = true; }
-        grp.add(pillar);
+        grp.add(pillar, cap);
       }
-      const lintel = new THREE.Mesh(new THREE.BoxGeometry(4.7, 0.34, 0.52), trimM);
-      lintel.position.y = 3.15;
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.36, 0.56), trimM);
+      lintel.position.y = 3.22;
       grp.add(lintel);
-      const leftPivot = new THREE.Group();
-      leftPivot.position.set(-1.85, 0, 0);
-      const leftDoor = new THREE.Mesh(new THREE.BoxGeometry(1.82, 2.65, 0.22), m);
-      leftDoor.position.set(0.91, 1.35, 0);
-      if (!isHolo) leftDoor.castShadow = true;
-      leftPivot.add(leftDoor);
-      const rightPivot = new THREE.Group();
-      rightPivot.position.set(1.85, 0, 0);
-      const rightDoor = new THREE.Mesh(new THREE.BoxGeometry(1.82, 2.65, 0.22), m);
-      rightDoor.position.set(-0.91, 1.35, 0);
-      if (!isHolo) rightDoor.castShadow = true;
-      rightPivot.add(rightDoor);
+      // Top concertina barbed-wire coils across gate lintel
+      for (let ci = -3; ci <= 3; ci++) {
+        const coil = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.025, 6, 12), wireM);
+        coil.position.set(ci * 0.62, 3.55, 0);
+        coil.rotation.y = Math.PI * 0.3;
+        grp.add(coil);
+      }
+      const buildGateLeaf = (dir) => {
+        const pivot = new THREE.Group();
+        pivot.position.set(dir * -1.86, 0, 0);
+        const door = new THREE.Mesh(new THREE.BoxGeometry(1.82, 2.72, 0.22), m);
+        door.position.set(dir * 0.91, 1.38, 0);
+        // Diagonal cross-bracing plank + iron hinge straps + lock bar
+        const brace = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.18, 0.28), trimM);
+        brace.position.set(dir * 0.91, 1.38, 0);
+        brace.rotation.z = dir * 0.72;
+        for (const hy of [0.55, 2.15]) {
+          const hinge = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.12, 0.28), trimM);
+          hinge.position.set(dir * 0.26, hy, 0);
+          pivot.add(hinge);
+        }
+        const lockBar = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.12, 0.30), trimM);
+        lockBar.position.set(dir * 1.52, 1.38, 0);
+        if (!isHolo) door.castShadow = true;
+        pivot.add(door, brace, lockBar);
+        return pivot;
+      };
+      const leftPivot = buildGateLeaf(1);
+      const rightPivot = buildGateLeaf(-1);
       grp.add(leftPivot, rightPivot);
       grp.userData.leftDoor = leftPivot;
       grp.userData.rightDoor = rightPivot;
@@ -1752,8 +1986,84 @@ export class WarWorld {
     }
   }
 
+
+  updateChunkStreaming(focusX, focusZ) {
+    const [fcx, fcz] = chunkCoords(focusX, focusZ);
+    const key = chunkKey(fcx, fcz);
+    if (key === this._lastFocusChunk) return;
+    this._lastFocusChunk = key;
+    const r = this.activeChunkRadius;
+    const isNear = (x, z) => {
+      const [cx, cz] = chunkCoords(x, z);
+      return Math.abs(cx - fcx) <= r && Math.abs(cz - fcz) <= r;
+    };
+    for (const pm of this.plotMeshes.values()) {
+      pm.group.visible = isNear(pm.plot.x, pm.plot.z);
+    }
+    for (const fm of this.fortMeshes.values()) {
+      const vis = isNear(fm.position.x, fm.position.z);
+      fm.visible = vis;
+      if (fm.userData.spotLight && !vis) fm.userData.spotLight.intensity = 0;
+    }
+    for (const nm of this.nestMeshes.values()) {
+      const vis = isNear(nm.group.position.x, nm.group.position.z);
+      nm.group.visible = vis;
+      if (nm.light && !vis) nm.light.intensity = 0;
+    }
+    for (const b of this.burnBarrels) {
+      const vis = isNear(b.light.position.x, b.light.position.z);
+      b.flame.visible = vis;
+      if (!vis) b.light.intensity = 0;
+    }
+  }
+
   update(dt, elapsed) {
     this.swayUniform.value = elapsed;
+
+    // Smoothly ramp Rolling Event / World Boss Fog & drifting ash/spores
+    const wantFog = (this.eventFogActive || this.bloodMoonActive) ? 1 : 0;
+    this.eventFogLevel += (wantFog - this.eventFogLevel) * Math.min(1, dt * 1.6);
+    if (this.eventFogLevel > 0.015) {
+      const isBoss = this.eventFogMode === 'boss' && !this.bloodMoonActive;
+      const targetCol = isBoss ? 0x3b352c : 0x56161a;
+      this.scene.fog.color.lerp(new THREE.Color(targetCol), Math.min(1, dt * 2.2));
+      const targetDensity = isBoss ? 0.0145 : 0.0135;
+      this.scene.fog.density += (targetDensity - this.scene.fog.density) * Math.min(1, dt * 1.8);
+      for (const fb of this.fogBanks) {
+        fb.mesh.visible = true;
+        fb.mesh.position.x += fb.speedX * dt;
+        fb.mesh.position.z += fb.speedZ * dt;
+        if (fb.mesh.position.x > 165) fb.mesh.position.x = -165;
+        if (fb.mesh.position.z > 110) fb.mesh.position.z = -110;
+        if (fb.mesh.position.z < -110) fb.mesh.position.z = 110;
+        fb.mesh.position.y = fb.baseY + Math.sin(elapsed * 0.65 + fb.phase) * 0.9;
+        fb.mat.color.setHex(isBoss ? 0xa6957c : 0xa83c34);
+        fb.mat.opacity = 0.38 * this.eventFogLevel;
+      }
+      if (this.eventParticles) {
+        this.eventParticles.visible = true;
+        this.eventParticleMat.color.setHex(isBoss ? 0xffa84c : 0xff4632);
+        this.eventParticleMat.opacity = 0.72 * this.eventFogLevel;
+        const posArr = this.eventParticles.geometry.attributes.position.array;
+        for (let i = 0; i < posArr.length; i += 3) {
+          posArr[i] += dt * 3.2;
+          posArr[i + 1] += Math.sin(elapsed + i) * dt * 0.6;
+          if (posArr[i] > 120) posArr[i] = -120;
+        }
+        this.eventParticles.geometry.attributes.position.needsUpdate = true;
+      }
+    } else {
+      for (const fb of this.fogBanks) fb.mesh.visible = false;
+      if (this.eventParticles) this.eventParticles.visible = false;
+    }
+
+    // Animate Homefront Plot Vault Core pedestals
+    for (const pm of this.plotMeshes.values()) {
+      pm.core.rotation.y = elapsed * 1.4;
+      pm.core.position.y = 2.15 + Math.sin(elapsed * 2.2) * 0.12;
+      pm.halo.rotation.z = elapsed * 0.9;
+      pm.halo.rotation.x = Math.PI * 0.35 + Math.sin(elapsed * 1.1) * 0.25;
+    }
     for (const cl of this.clouds) {
       cl.position.x += dt * 1.4;
       if (cl.position.x > 260) cl.position.x = -260;

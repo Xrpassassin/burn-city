@@ -422,12 +422,56 @@
     .camp-body { padding: 11px 12px 14px; }
   }
 
+
+  /* World Boss Health Bar (tucked neatly below top compass, only visible when active) */
+  #boss-bar {
+    position: fixed; top: 44px; left: 50%; transform: translateX(-50%); z-index: 16;
+    width: min(380px, 84vw); padding: 7px 12px; border-radius: 10px;
+    background: rgba(24, 10, 10, 0.86); border: 1px solid rgba(255, 118, 66, 0.65);
+    box-shadow: 0 6px 24px rgba(0,0,0,0.55); pointer-events: none; display: none;
+  }
+  #boss-bar.show { display: block; }
+  #boss-bar-head { display: flex; justify-content: space-between; align-items: center; font-size: 11px; font-weight: 800; letter-spacing: 0.08em; color: #ffb584; margin-bottom: 4px; }
+  #boss-bar-track { height: 9px; border-radius: 99px; background: rgba(255,255,255,0.12); overflow: hidden; }
+  #boss-bar-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #ff3b2f, #ff8d38); transition: width 0.14s ease; }
+
+  /* Live R6 Raid Alert Banner */
+  #raid-alert {
+    position: fixed; top: 94px; left: 50%; transform: translateX(-50%); z-index: 18;
+    padding: 7px 14px; border-radius: 9px; font-size: 12px; font-weight: 800; letter-spacing: 0.07em;
+    color: #fff; background: rgba(168, 22, 22, 0.92); border: 1px solid rgba(255, 128, 118, 0.8);
+    box-shadow: 0 6px 20px rgba(0,0,0,0.5); pointer-events: none; display: none;
+  }
+  #raid-alert.show { display: block; }
+  html.hf-touch-on #boss-bar { top: calc(102px + env(safe-area-inset-top)); width: min(330px, 88vw); padding: 6px 10px; }
+  html.hf-touch-on #raid-alert { top: calc(150px + env(safe-area-inset-top)); }
+
+  /* Recon Drone Tactical Scanline Overlay */
+  #drone-hud {
+    position: fixed; inset: 0; z-index: 15; pointer-events: none; display: none;
+    border: 3px solid rgba(68, 232, 198, 0.52);
+    background: repeating-linear-gradient(0deg, rgba(16, 48, 44, 0.12) 0px, rgba(16, 48, 44, 0.12) 2px, transparent 2px, transparent 5px);
+  }
+  #drone-hud.show { display: block; }
+  #drone-badge {
+    position: absolute; top: 52px; left: 50%; transform: translateX(-50%);
+    padding: 6px 14px; border-radius: 8px; background: rgba(8, 26, 26, 0.84);
+    border: 1px solid rgba(72, 240, 206, 0.65); color: #7efce0;
+    font-size: 11px; font-weight: 800; letter-spacing: 0.1em;
+  }
+
 </style>
 </head>
 <body>
 <div id="viewport"></div>
 
 <div id="compass-wrap"><div id="compass-strip">NE · · E (090°) · · SE</div></div>
+<div id="boss-bar">
+  <div id="boss-bar-head"><span id="boss-bar-name">ASH GOLIATH</span><span id="boss-bar-hp">2400 / 2400</span></div>
+  <div id="boss-bar-track"><div id="boss-bar-fill"></div></div>
+</div>
+<div id="raid-alert">RAID ALERT</div>
+<div id="drone-hud"><div id="drone-badge">RECON DRONE ONLINE · [WASD] DRIVE · AUTO-TAGGING · [Q / ESC] EXIT</div></div>
 <div id="objective-markers"></div>
 <div id="crosshair"></div>
 <div id="bleed-vignette"></div>
@@ -572,7 +616,8 @@
             <div class="camp-kv" id="camp-base-summary"></div>
             <div class="camp-note">Equip Engineer Hammer (<b>[2] → [B]</b>) and hit any friendly fortification to <b>Repair (10 MAT)</b> or <b>Upgrade</b>: Tier 1 Wood/Sandbag → Tier 2 Scrap Metal (35 MAT) → Tier 3 Reinforced Concrete (65 MAT).</div>
             <div class="actions" style="margin-top:10px;">
-              <button class="btn sm danger" id="camp-bloodmoon-btn" type="button">TRIGGER BLOOD MOON SIEGE [V]</button>
+              <button class="btn sm danger" id="camp-bloodmoon-btn" type="button">TRIGGER BLOOD MOON SIEGE</button>
+              <button class="btn sm" id="camp-boss-btn" type="button">SUMMON WORLD BOSS [V]</button>
             </div>
           </div>
           <div class="camp-box">

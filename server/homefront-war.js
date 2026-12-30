@@ -84,6 +84,58 @@ const INFESTATION_NEST_TEMPLATES = [
   { id: 'nest-church',   name: 'Ashchurch Plague Heart',  poi: 'Ashchurch Ruins',                 x: 74,  z: -12, maxHp: 420, blueprintReward: 'aircraft', attachmentReward: 'suppressor', materialsReward: 110 },
 ];
 
+
+const HOMEFRONT_PLOTS = Object.freeze([
+  { id: 'plot-1', name: 'West Ridge Compound',   x: -116, z: -2,  yaw: 0,           radius: 17, safe: true  },
+  { id: 'plot-2', name: 'North Orchard Outpost', x: -64,  z: -74, yaw: 0,           radius: 17, safe: false },
+  { id: 'plot-3', name: 'South Mill Garrison',   x: -56,  z: 72,  yaw: Math.PI,     radius: 17, safe: false },
+  { id: 'plot-4', name: 'East Quarry Redoubt',   x: 92,   z: -64, yaw: 0,           radius: 17, safe: false },
+  { id: 'plot-5', name: 'Pine Hollow Citadel',   x: 18,   z: 76,  yaw: Math.PI,     radius: 17, safe: false },
+  { id: 'plot-6', name: 'River Bend Bastion',    x: 118,  z: 58,  yaw: Math.PI,     radius: 17, safe: false },
+]);
+
+// Preset starter Homefront layout (plot-local offsets dx, dz, localYaw) loaded for brand-new players
+const PRESET_STARTER_FORTS = Object.freeze([
+  { type: 'gate',       tier: 1, dx: 0,  dz: 10, localYaw: 0 },
+  { type: 'sandbag',    tier: 1, dx: -5, dz: 10, localYaw: 0 },
+  { type: 'sandbag',    tier: 1, dx: 5,  dz: 10, localYaw: 0 },
+  { type: 'floodlight', tier: 1, dx: -4, dz: 6,  localYaw: 0 },
+]);
+
+function plotLocalToWorld(plot, dx, dz, localYaw = 0) {
+  const c = Math.cos(plot.yaw || 0), s = Math.sin(plot.yaw || 0);
+  const wx = plot.x + dx * c - dz * s;
+  const wz = plot.z + dx * s + dz * c;
+  return { x: +wx.toFixed(2), z: +wz.toFixed(2), rotY: +((plot.yaw || 0) + (localYaw || 0)).toFixed(3) };
+}
+
+function worldToPlotLocal(plot, wx, wz, worldRotY = 0) {
+  const rx = wx - plot.x, rz = wz - plot.z;
+  const c = Math.cos(-(plot.yaw || 0)), s = Math.sin(-(plot.yaw || 0));
+  const dx = rx * c - rz * s;
+  const dz = rx * s + rz * c;
+  return { dx: +dx.toFixed(2), dz: +dz.toFixed(2), localYaw: +(worldRotY - (plot.yaw || 0)).toFixed(3) };
+}
+
+const BREACH_FUSE_MS = 2500;
+const VAULT_SIPHON_COOLDOWN_MS = 60000;
+const WORLD_BOSS_COOLDOWN_MS = 240000;
+
+const WORLD_BOSS_TEMPLATES = Object.freeze([
+  {
+    type: 'ash_goliath',
+    name: 'ASH GOLIATH',
+    title: 'Infected Siege Juggernaut',
+    maxHp: 2400,
+    speed: 3.3,
+    dmg: 46,
+    weakpointMult: 2.2,
+    materialsReward: 180,
+    x: 24,
+    z: 4,
+  },
+]);
+
 const ZOMBIE_TYPES = [
   { type: 'shambler', hp: 85,  speed: 3.1, dmg: 14, weight: 42 },
   { type: 'sprinter', hp: 60,  speed: 5.8, dmg: 12, weight: 26 },
@@ -147,6 +199,10 @@ function normalizeSettlement(st) {
   if (!st.stash || typeof st.stash !== 'object') {
     st.stash = { materials: 120, food: 40, water: 40, medkits: 2, bandages: 4, ammo: 60, shells: 4 };
   }
+  if (st.activePlotId === undefined) st.activePlotId = st.plotId || null;
+  if (!st.plotId) st.plotId = st.activePlotId || 'plot-1';
+  if (!Array.isArray(st.savedForts)) st.savedForts = null;
+  if (typeof st.lastSiphonedAt !== 'number') st.lastSiphonedAt = 0;
   const defaultTraits = { guard: 'Sharpshooter', medic: 'Field Medic', scavenger: 'Scavenger', crafter: 'Quartermaster', artillery: 'Gunner' };
   for (const sv of (st.survivors || [])) {
     if (!sv.trait) sv.trait = defaultTraits[sv.role] || 'Survivor';
@@ -240,6 +296,9 @@ function createFreshWar(warNumber = 1, now = Date.now(), history = []) {
       { id: 'l-wt-1',  kind: 'ammo',         x: -72, z: 18,  takenAt: 0 },
     ],
     nests: INFESTATION_NEST_TEMPLATES.map(n => ({ ...n, hp: n.maxHp, destroyedAt: 0, alerted: false })),
+    worldBoss: null,
+    lastBossAt: 0,
+    breachCharges: [],
     strandedSurvivors: [
       { id: 'str-1', name: 'Cpl. Reyes',  trait: 'Sharpshooter',  x: -34, z: -32, rescued: false },
       { id: 'str-2', name: 'Dr. Lin',     trait: 'Field Medic',   x: 18,  z: 34,  rescued: false },
@@ -258,6 +317,8 @@ function createHomefrontWar({ dataDir } = {}) {
   if (!Array.isArray(state.nests) || !state.nests.length) {
     state.nests = INFESTATION_NEST_TEMPLATES.map(n => ({ ...n, hp: n.maxHp, destroyedAt: 0, alerted: false }));
   }
+  if (!Array.isArray(state.breachCharges)) state.breachCharges = [];
+  if (typeof state.lastBossAt !== 'number') state.lastBossAt = 0;
   if (!Array.isArray(state.lootBags)) state.lootBags = [];
   if (typeof state.bloodMoonUntil !== 'number') state.bloodMoonUntil = 0;
   for (const f of (state.fortifications || [])) {
@@ -319,13 +380,86 @@ function createHomefrontWar({ dataDir } = {}) {
     }
   }
 
+  function pickPlotForOwner(ownerKey) {
+    if (ownerKey === 'default') return HOMEFRONT_PLOTS[0];
+    if (ownerKey === 'rival-syndicate') return HOMEFRONT_PLOTS[1];
+    const used = new Set(Object.values(state.settlements || {}).map(s => s?.activePlotId).filter(Boolean));
+    for (const pl of HOMEFRONT_PLOTS) {
+      if (!used.has(pl.id)) return pl;
+    }
+    // Deterministic fallback across plots 2..6
+    let h = 0;
+    for (let i = 0; i < ownerKey.length; i++) h = (h * 31 + ownerKey.charCodeAt(i)) >>> 0;
+    return HOMEFRONT_PLOTS[h % HOMEFRONT_PLOTS.length];
+  }
+
+  function ensureRivalOutpost() {
+    if (!state.settlements) state.settlements = {};
+    const rivalKey = 'rival-syndicate';
+    const pl = HOMEFRONT_PLOTS[1]; // North Orchard Outpost (-64, -74)
+    if (!state.settlements[rivalKey]) {
+      state.settlements[rivalKey] = normalizeSettlement({
+        owner: rivalKey,
+        plotId: pl.id,
+        activePlotId: pl.id,
+        name: 'Iron Syndicate Outpost',
+        isAiRival: true,
+        defenseRating: 82,
+        siegeWave: 1,
+        food: 65,
+        water: 65,
+        materials: 160,
+        pvpKills: 0,
+        unlockedBlueprints: ['truck', 'bike', 'car'],
+        unlockedAttachments: ['optic'],
+        equippedAttachments: { suppressor: false, ext_mag: false, optic: true },
+        fieldPack: emptyFieldPack(),
+        stash: { materials: 140, food: 50, water: 50, medkits: 2, bandages: 4, ammo: 80, shells: 4 },
+        survivors: [
+          { id: 'rs-1', name: 'Raider Vance', trait: 'Sharpshooter', role: 'guard', hp: 100, x: pl.x + 5, z: pl.z - 4 },
+          { id: 'rs-2', name: 'Sapper Kade',  trait: 'Quartermaster', role: 'guard', hp: 100, x: pl.x - 5, z: pl.z + 3 },
+        ],
+      });
+    } else {
+      state.settlements[rivalKey].plotId = pl.id;
+      state.settlements[rivalKey].activePlotId = pl.id;
+      state.settlements[rivalKey].isAiRival = true;
+    }
+    const hasRivalForts = (state.fortifications || []).some(f => f.ownerKey === rivalKey);
+    if (!hasRivalForts && state.fortifications.length <= MAX_FORTIFICATIONS - 5) {
+      const seeds = [
+        { id: 'rf-gate-1',  type: 'gate',    tier: 1, x: pl.x,     z: pl.z + 11, rotY: 0,          open: false },
+        { id: 'rf-wall-1',  type: 'sandbag', tier: 1, x: pl.x - 6, z: pl.z + 11, rotY: 0 },
+        { id: 'rf-wall-2',  type: 'sandbag', tier: 2, x: pl.x + 6, z: pl.z + 11, rotY: 0 },
+        { id: 'rf-wall-3',  type: 'sandbag', tier: 1, x: pl.x - 10, z: pl.z + 4, rotY: Math.PI / 2 },
+        { id: 'rf-turret-1', type: 'turret', tier: 1, x: pl.x + 5, z: pl.z + 5,  rotY: 0, ammo: 60 },
+      ];
+      for (const s of seeds) {
+        const hp = Math.round((FORT_HP[s.type] || 260) * FORT_TIER_MULT[s.tier || 1]);
+        state.fortifications.push({
+          ...s,
+          hp,
+          maxHp: hp,
+          owner: 'Iron Syndicate',
+          ownerKey: rivalKey,
+          plotId: pl.id,
+          builtAt: Date.now(),
+        });
+      }
+    }
+  }
+
   function getSettlement(ownerKey = 'default') {
     const key = String(ownerKey || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'default';
     if (!state.settlements) state.settlements = {};
     if (!state.settlements[key]) {
+      const pl = pickPlotForOwner(key);
+      const isDefault = key === 'default';
       state.settlements[key] = normalizeSettlement({
         owner: key,
-        name: 'Homefront Outpost',
+        plotId: pl.id,
+        activePlotId: pl.id,
+        name: isDefault ? 'Homefront Outpost' : (pl.name),
         defenseRating: 35,
         siegeWave: 1,
         food: 85,
@@ -338,14 +472,145 @@ function createHomefrontWar({ dataDir } = {}) {
         fieldPack: emptyFieldPack(),
         stash: { materials: 120, food: 40, water: 40, medkits: 2, bandages: 4, ammo: 60, shells: 4 },
         survivors: [
-          { id: 's-1', name: 'Sgt. Miller',  trait: 'Sharpshooter', role: 'guard',     hp: 100, x: -108, z: -5 },
-          { id: 's-2', name: 'Nurse Elena',  trait: 'Field Medic',  role: 'medic',     hp: 100, x: -115, z: 4  },
-          { id: 's-3', name: 'Eng. Briggs',  trait: 'Scavenger',    role: 'scavenger', hp: 100, x: -119, z: -4 },
+          { id: 's-1', name: 'Sgt. Miller',  trait: 'Sharpshooter', role: 'guard',     hp: 100, x: pl.x + 8, z: pl.z - 3 },
+          { id: 's-2', name: 'Nurse Elena',  trait: 'Field Medic',  role: 'medic',     hp: 100, x: pl.x + 1, z: pl.z + 6 },
+          { id: 's-3', name: 'Eng. Briggs',  trait: 'Scavenger',    role: 'scavenger', hp: 100, x: pl.x - 3, z: pl.z - 2 },
         ],
       });
       scheduleSave();
     }
     return normalizeSettlement(state.settlements[key]);
+  }
+
+
+  function findPlot(plotId) {
+    return HOMEFRONT_PLOTS.find(p => p.id === plotId) || null;
+  }
+
+  function isPlotOccupied(plotId, ignoreOwnerKey = null) {
+    for (const st of Object.values(state.settlements || {})) {
+      if (!st || st.owner === ignoreOwnerKey) continue;
+      if (st.activePlotId === plotId) return true;
+    }
+    return false;
+  }
+
+  function findFirstOpenPlot(preferredPlotId = null, ignoreOwnerKey = null) {
+    if (preferredPlotId) {
+      const pref = findPlot(preferredPlotId);
+      if (pref && !isPlotOccupied(pref.id, ignoreOwnerKey)) return pref;
+    }
+    for (const pl of HOMEFRONT_PLOTS) {
+      if (!isPlotOccupied(pl.id, ignoreOwnerKey)) return pl;
+    }
+    return HOMEFRONT_PLOTS[0];
+  }
+
+  function savePlotFortsToAccount(ownerKey) {
+    const st = getSettlement(ownerKey);
+    const pl = findPlot(st.activePlotId || st.plotId);
+    if (!pl) return [];
+    const owned = state.fortifications.filter(f => (f.ownerKey || f.owner) === st.owner && f.plotId === pl.id);
+    const localList = owned.map(f => {
+      const loc = worldToPlotLocal(pl, f.x, f.z, f.rotY || 0);
+      return {
+        type: f.type,
+        tier: f.tier || 1,
+        dx: loc.dx,
+        dz: loc.dz,
+        localYaw: loc.localYaw,
+        hp: f.hp,
+        maxHp: f.maxHp,
+        ammo: f.ammo,
+        open: !!f.open,
+      };
+    });
+    st.savedForts = localList;
+    scheduleSave();
+    return localList;
+  }
+
+  function materializeSavedFortsOnPlot(ownerKey, plot) {
+    const st = getSettlement(ownerKey);
+    // Clear any stale forts already tagged for this owner on this plot
+    state.fortifications = state.fortifications.filter(f => !((f.ownerKey || f.owner) === st.owner && f.plotId === plot.id));
+    const templates = Array.isArray(st.savedForts) ? st.savedForts : PRESET_STARTER_FORTS;
+    const spawned = [];
+    for (const tpl of templates) {
+      if (state.fortifications.length >= MAX_FORTIFICATIONS) break;
+      const pos = plotLocalToWorld(plot, tpl.dx, tpl.dz, tpl.localYaw || 0);
+      const tier = tpl.tier || 1;
+      const maxHp = tpl.maxHp || Math.round((FORT_HP[tpl.type] || 260) * FORT_TIER_MULT[tier]);
+      const fort = {
+        id: 'f-' + (fortSeq++) + '-' + crypto.randomBytes(2).toString('hex'),
+        type: tpl.type,
+        tier,
+        x: pos.x,
+        z: pos.z,
+        rotY: pos.rotY,
+        hp: typeof tpl.hp === 'number' ? clamp(tpl.hp, 1, maxHp) : maxHp,
+        maxHp,
+        owner: st.owner,
+        ownerKey: st.owner,
+        plotId: plot.id,
+        builtAt: Date.now(),
+      };
+      if (tpl.type === 'turret') fort.ammo = typeof tpl.ammo === 'number' ? tpl.ammo : 60;
+      if (tpl.type === 'gate') fort.open = !!tpl.open;
+      state.fortifications.push(fort);
+      spawned.push(fort);
+    }
+    // Position survivors around the newly claimed plot
+    const offsets = [[8, -3], [1, 6], [-3, -2], [5, 5], [-6, 2]];
+    (st.survivors || []).forEach((sv, idx) => {
+      const [odx, odz] = offsets[idx % offsets.length];
+      const wpos = plotLocalToWorld(plot, odx, odz, 0);
+      sv.x = wpos.x;
+      sv.z = wpos.z;
+    });
+    if (!Array.isArray(st.savedForts)) {
+      st.savedForts = PRESET_STARTER_FORTS.map(t => ({ ...t }));
+    }
+    scheduleSave();
+    return spawned;
+  }
+
+  function claimPlotForOwner(ownerKey, preferredPlotId = null) {
+    const st = getSettlement(ownerKey);
+    // Already actively holding a plot?
+    if (st.activePlotId && findPlot(st.activePlotId)) {
+      const pl = findPlot(st.activePlotId);
+      const hasForts = state.fortifications.some(f => (f.ownerKey || f.owner) === st.owner && f.plotId === pl.id);
+      if (!hasForts) materializeSavedFortsOnPlot(st.owner, pl);
+      return { ok: true, plot: pl, settlement: st, reused: true };
+    }
+    const plot = findFirstOpenPlot(preferredPlotId, st.owner);
+    st.activePlotId = plot.id;
+    st.plotId = plot.id;
+    const spawned = materializeSavedFortsOnPlot(st.owner, plot);
+    broadcast({ t: 'plot_claimed', ownerKey: st.owner, plotId: plot.id, plotName: plot.name, fortsAdded: spawned.length });
+    return { ok: true, plot, settlement: st, spawned };
+  }
+
+  function releasePlotForOwner(ownerKey) {
+    const key = String(ownerKey || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+    if (!key || key === 'rival-syndicate' || !state.settlements || !state.settlements[key]) {
+      return { ok: false, error: 'not_found' };
+    }
+    const st = normalizeSettlement(state.settlements[key]);
+    const oldPlotId = st.activePlotId;
+    if (!oldPlotId) return { ok: true, releasedPlotId: null, savedForts: st.savedForts || [] };
+    const savedForts = savePlotFortsToAccount(key);
+    const removedIds = [];
+    state.fortifications = state.fortifications.filter(f => {
+      const match = (f.ownerKey || f.owner) === key && f.plotId === oldPlotId;
+      if (match) removedIds.push(f.id);
+      return !match;
+    });
+    st.activePlotId = null;
+    scheduleSave();
+    broadcast({ t: 'plot_vacated', ownerKey: key, plotId: oldPlotId, removedFortIds: removedIds });
+    return { ok: true, releasedPlotId: oldPlotId, savedForts };
   }
 
   function computeDefenseRating(st) {
@@ -395,6 +660,7 @@ function createHomefrontWar({ dataDir } = {}) {
     for (let i = 0; i < 16; i++) spawnZombieNear(targets[i % targets.length]);
   }
   seedInitialZombies();
+  ensureRivalOutpost();
 
   function publicState(ownerKey = 'default') {
     const now = Date.now();
@@ -407,6 +673,25 @@ function createHomefrontWar({ dataDir } = {}) {
       remainingMs: Math.max(0, state.endsAt - now),
       bloodMoonUntil: state.bloodMoonUntil || 0,
       bloodMoonActive: (state.bloodMoonUntil || 0) > now,
+      worldBoss: state.worldBoss && state.worldBoss.active ? { ...state.worldBoss } : null,
+      eventFog: {
+        active: ((state.bloodMoonUntil || 0) > now) || !!(state.worldBoss && state.worldBoss.active),
+        mode: (state.worldBoss && state.worldBoss.active) ? 'boss' : (((state.bloodMoonUntil || 0) > now) ? 'bloodmoon' : 'clear'),
+        intensity: ((state.bloodMoonUntil || 0) > now) || !!(state.worldBoss && state.worldBoss.active) ? 1.0 : 0,
+      },
+      plots: HOMEFRONT_PLOTS.map(pl => {
+        const occ = Object.values(state.settlements || {}).find(s => s && s.activePlotId === pl.id);
+        return {
+          ...pl,
+          ownerKey: occ ? occ.owner : null,
+          ownerName: occ ? occ.name : 'Unclaimed Plot',
+          isAiRival: !!(occ && occ.isAiRival),
+          defenseRating: occ ? computeDefenseRating(occ) : 0,
+          vaultMaterials: occ ? (occ.stash?.materials || 0) : 0,
+          siphonReadyAt: occ ? ((occ.lastSiphonedAt || 0) + VAULT_SIPHON_COOLDOWN_MS) : 0,
+        };
+      }),
+      breachCharges: (state.breachCharges || []).filter(c => !c.detonated),
       kills: state.kills,
       revives: state.revives,
       shellsFired: state.shellsFired,
@@ -467,9 +752,81 @@ function createHomefrontWar({ dataDir } = {}) {
     state.settlements = prevSettlements; // personal Homefronts carry over across wars!
     zombies.clear();
     seedInitialZombies();
+    ensureRivalOutpost();
     scheduleSave();
     broadcast({ t: 'war_roll', summary, war: publicState() });
     return true;
+  }
+
+
+  function spawnWorldBoss(now = Date.now(), forcedType = null) {
+    if (state.worldBoss && state.worldBoss.active) return state.worldBoss;
+    const tpl = (forcedType && WORLD_BOSS_TEMPLATES.find(b => b.type === forcedType)) || WORLD_BOSS_TEMPLATES[0];
+    const boss = {
+      id: 'boss-' + crypto.randomBytes(3).toString('hex'),
+      type: tpl.type,
+      name: tpl.name,
+      title: tpl.title,
+      x: tpl.x,
+      z: tpl.z,
+      yaw: Math.PI,
+      hp: tpl.maxHp,
+      maxHp: tpl.maxHp,
+      speed: tpl.speed,
+      dmg: tpl.dmg,
+      weakpointMult: tpl.weakpointMult,
+      materialsReward: tpl.materialsReward,
+      active: true,
+      spawnedAt: now,
+      nextSlamAt: now + 6000,
+    };
+    state.worldBoss = boss;
+    state.lastBossAt = now;
+    scheduleSave();
+    broadcast({ t: 'boss_spawn', boss });
+    return boss;
+  }
+
+  function detonateBreachCharge(charge, now = Date.now()) {
+    if (!charge || charge.detonated) return null;
+    charge.detonated = true;
+    const idx = state.fortifications.findIndex(f => f.id === charge.fortId);
+    let destroyed = false;
+    let remainingHp = 0;
+    let tier = 1;
+    if (idx >= 0) {
+      const fort = state.fortifications[idx];
+      tier = fort.tier || 1;
+      // Tier 1 breaches in 1 charge, Tier 2 in 2 charges, Tier 3 in 3 charges!
+      const frac = tier === 1 ? 1.05 : (tier === 2 ? 0.55 : 0.36);
+      const dmg = Math.ceil((fort.maxHp || 260) * frac);
+      fort.hp -= dmg;
+      if (fort.hp <= 0) {
+        destroyed = true;
+        state.fortifications.splice(idx, 1);
+        state.craters.push({ x: +fort.x.toFixed(1), z: +fort.z.toFixed(1), r: 3.4 });
+        if (state.craters.length > MAX_CRATERS) state.craters.shift();
+        broadcast({ t: 'fort_del', id: fort.id });
+      } else {
+        remainingHp = fort.hp;
+        broadcast({ t: 'fort_update', fort, stockpiles: state.stockpiles });
+      }
+    }
+    scheduleSave();
+    const ev = {
+      t: 'breach_detonated',
+      chargeId: charge.id,
+      fortId: charge.fortId,
+      plotId: charge.plotId,
+      targetOwner: charge.targetOwner,
+      destroyed,
+      remainingHp,
+      tier,
+      x: charge.x,
+      z: charge.z,
+    };
+    broadcast(ev);
+    return ev;
   }
 
   function applyAction(action, actor = 'soldier', now = Date.now()) {
@@ -496,11 +853,18 @@ function createHomefrontWar({ dataDir } = {}) {
         hp: FORT_HP[ftype],
         maxHp: FORT_HP[ftype],
         owner: String(action.owner || actor).slice(0, 24),
+        ownerKey: String(action.ownerKey || action.owner || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'default',
+        plotId: (() => {
+          const stOwn = getSettlement(action.ownerKey || action.owner || 'default');
+          const nearPlot = HOMEFRONT_PLOTS.find(pl => dist2(x, z, pl.x, pl.z) <= (pl.radius + 6) * (pl.radius + 6));
+          return nearPlot ? nearPlot.id : (stOwn.plotId || 'plot-1');
+        })(),
         builtAt: now,
       };
       if (ftype === 'turret') fort.ammo = 60;
       if (ftype === 'gate') fort.open = false;
       state.fortifications.push(fort);
+      if (fort.ownerKey && fort.ownerKey !== 'rival-syndicate') savePlotFortsToAccount(fort.ownerKey);
       scheduleSave();
       broadcast({ t: 'fort_add', fort, stockpiles: state.stockpiles });
       return { ok: true, fort, stockpiles: state.stockpiles };
@@ -533,6 +897,7 @@ function createHomefrontWar({ dataDir } = {}) {
       fort.tier = nextTier;
       fort.maxHp = Math.round((FORT_HP[fort.type] || 240) * FORT_TIER_MULT[nextTier]);
       fort.hp = fort.maxHp;
+      if (fort.ownerKey && fort.ownerKey !== 'rival-syndicate') savePlotFortsToAccount(fort.ownerKey);
       if (fort.type === 'turret') fort.ammo = 90;
       scheduleSave();
       broadcast({ t: 'fort_update', fort, stockpiles: state.stockpiles });
@@ -1046,6 +1411,141 @@ function createHomefrontWar({ dataDir } = {}) {
       return { ok: true, alerted };
     }
 
+
+
+    if (type === 'claim_plot') {
+      const key = String(action.owner || actor || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'default';
+      return claimPlotForOwner(key, action.plotId || null);
+    }
+
+    if (type === 'leave_plot') {
+      const key = String(action.owner || actor || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'default';
+      return releasePlotForOwner(key);
+    }
+
+    if (type === 'spawn_boss') {
+      if (state.worldBoss && state.worldBoss.active) {
+        return { ok: true, alreadyActive: true, boss: state.worldBoss };
+      }
+      const boss = spawnWorldBoss(now, action.bossType);
+      return { ok: true, boss };
+    }
+
+    if (type === 'boss_hit') {
+      const boss = state.worldBoss;
+      if (!boss || !boss.active) return { ok: false, error: 'no_boss' };
+      const rawDmg = clamp(Number(action.damage) || 40, 1, 600);
+      const weakpoint = !!action.weakpoint;
+      const dmg = Math.round(rawDmg * (weakpoint ? (boss.weakpointMult || 2.2) : 1.0));
+      boss.hp = Math.max(0, boss.hp - dmg);
+      let defeated = false;
+      let rewards = null;
+      if (boss.hp <= 0) {
+        defeated = true;
+        boss.active = false;
+        state.kills += 5;
+        const st = getSettlement(action.owner || 'default');
+        const matBonus = boss.materialsReward || 180;
+        st.fieldPack.materials = (st.fieldPack.materials || 0) + matBonus;
+        state.stockpiles.frontMaterials = Math.min(999, state.stockpiles.frontMaterials + Math.round(matBonus * 0.5));
+        const unownedBp = ['bike', 'car', 'tank', 'aircraft'].find(b => !st.unlockedBlueprints.includes(b));
+        if (unownedBp) st.unlockedBlueprints.push(unownedBp);
+        const unownedAtt = ATTACHMENTS.find(a => !st.unlockedAttachments.includes(a));
+        if (unownedAtt) st.unlockedAttachments.push(unownedAtt);
+        rewards = {
+          materials: matBonus,
+          blueprint: unownedBp || null,
+          attachment: unownedAtt || null,
+        };
+        scheduleSave();
+        broadcast({ t: 'boss_defeated', bossName: boss.name, killer: actor, rewards, kills: state.kills });
+      } else {
+        broadcast({ t: 'boss_hp', id: boss.id, hp: boss.hp, maxHp: boss.maxHp, weakpoint });
+      }
+      return { ok: true, hp: boss.hp, maxHp: boss.maxHp, weakpoint, defeated, rewards };
+    }
+
+    if (type === 'plant_breach') {
+      const attackerOwner = String(action.owner || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'default';
+      let fort = null;
+      if (action.fortId) {
+        fort = state.fortifications.find(f => f.id === String(action.fortId));
+      } else {
+        const px = Number(action.x) || 0, pz = Number(action.z) || 0;
+        let bestD2 = 36;
+        for (const f of state.fortifications) {
+          const d2 = dist2(px, pz, f.x, f.z);
+          if (d2 < bestD2) { bestD2 = d2; fort = f; }
+        }
+      }
+      if (!fort) return { ok: false, error: 'fort_not_found' };
+      const targetOwner = fort.ownerKey || fort.owner || 'default';
+      if (targetOwner === attackerOwner) return { ok: false, error: 'cannot_breach_own' };
+      const charge = {
+        id: 'bc-' + crypto.randomBytes(3).toString('hex'),
+        fortId: fort.id,
+        plotId: fort.plotId || null,
+        targetOwner,
+        plantedBy: actor,
+        attackerOwner,
+        x: fort.x,
+        z: fort.z,
+        plantedAt: now,
+        detonateAt: now + BREACH_FUSE_MS,
+        detonated: false,
+      };
+      state.breachCharges.push(charge);
+      scheduleSave();
+      broadcast({ t: 'breach_planted', charge });
+      broadcast({
+        t: 'raid_alert',
+        kind: 'breach_planted',
+        targetOwner,
+        plotId: charge.plotId,
+        attacker: actor,
+        x: fort.x,
+        z: fort.z,
+      });
+      return { ok: true, charge };
+    }
+
+    if (type === 'siphon_vault') {
+      const attackerOwner = String(action.owner || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'default';
+      const plotId = String(action.plotId || '');
+      const targetSt = Object.values(state.settlements || {}).find(s => s && s.plotId === plotId);
+      if (!targetSt) return { ok: false, error: 'plot_not_found' };
+      if (targetSt.owner === attackerOwner) return { ok: false, error: 'cannot_siphon_own' };
+      if (now - (targetSt.lastSiphonedAt || 0) < VAULT_SIPHON_COOLDOWN_MS) {
+        return { ok: false, error: 'vault_cooldown', readyInMs: VAULT_SIPHON_COOLDOWN_MS - (now - targetSt.lastSiphonedAt) };
+      }
+      normalizeSettlement(targetSt);
+      const raiderSt = getSettlement(attackerOwner);
+      const takeMat = Math.max(15, Math.floor((targetSt.stash.materials || 0) * 0.25));
+      const takeFood = Math.floor((targetSt.stash.food || 0) * 0.25);
+      const takeWater = Math.floor((targetSt.stash.water || 0) * 0.25);
+      const takeAmmo = Math.floor((targetSt.stash.ammo || 0) * 0.25);
+      targetSt.stash.materials = Math.max(0, (targetSt.stash.materials || 0) - takeMat);
+      targetSt.stash.food = Math.max(0, (targetSt.stash.food || 0) - takeFood);
+      targetSt.stash.water = Math.max(0, (targetSt.stash.water || 0) - takeWater);
+      targetSt.stash.ammo = Math.max(0, (targetSt.stash.ammo || 0) - takeAmmo);
+      targetSt.lastSiphonedAt = now;
+      raiderSt.fieldPack.materials = (raiderSt.fieldPack.materials || 0) + takeMat;
+      raiderSt.fieldPack.food = (raiderSt.fieldPack.food || 0) + takeFood;
+      raiderSt.fieldPack.water = (raiderSt.fieldPack.water || 0) + takeWater;
+      raiderSt.fieldPack.ammo = (raiderSt.fieldPack.ammo || 0) + takeAmmo;
+      const loot = { materials: takeMat, food: takeFood, water: takeWater, ammo: takeAmmo };
+      scheduleSave();
+      broadcast({
+        t: 'raid_alert',
+        kind: 'vault_siphoned',
+        targetOwner: targetSt.owner,
+        plotId,
+        attacker: actor,
+        loot,
+      });
+      return { ok: true, loot, targetOwner: targetSt.owner, fieldPack: raiderSt.fieldPack };
+    }
+
     return { ok: false, error: 'unknown_action' };
   }
 
@@ -1122,6 +1622,48 @@ function createHomefrontWar({ dataDir } = {}) {
       }
     }
 
+
+    // Detonate armed Breaching Charges when fuse expires
+    if (Array.isArray(state.breachCharges) && state.breachCharges.length) {
+      for (const ch of state.breachCharges) {
+        if (!ch.detonated && now >= ch.detonateAt) {
+          detonateBreachCharge(ch, now);
+        }
+      }
+      state.breachCharges = state.breachCharges.filter(c => !c.detonated);
+    }
+
+    // Periodic World Boss spawn when players are online
+    if (players.size > 0 && (!state.worldBoss || !state.worldBoss.active)) {
+      if (state.lastBossAt > 0 && now - state.lastBossAt >= WORLD_BOSS_COOLDOWN_MS) {
+        spawnWorldBoss(now);
+      } else if (state.lastBossAt === 0) {
+        state.lastBossAt = now;
+      }
+    }
+
+    // Active World Boss movement & ground-slam shockwave
+    if (state.worldBoss && state.worldBoss.active) {
+      const boss = state.worldBoss;
+      const alivePlayers = [...players.values()].filter(p => !p.downed);
+      let btx = 12, btz = 4, bestD2 = Infinity;
+      for (const p of alivePlayers) {
+        const d2 = dist2(boss.x, boss.z, p.x, p.z);
+        if (d2 < bestD2) { bestD2 = d2; btx = p.x; btz = p.z; }
+      }
+      const dx = btx - boss.x, dz = btz - boss.z;
+      const d = Math.hypot(dx, dz) || 1;
+      if (d > 2.8) {
+        boss.x = clamp(boss.x + (dx / d) * boss.speed * 0.5, -148, 155);
+        boss.z = clamp(boss.z + (dz / d) * boss.speed * 0.5, -100, 100);
+        boss.yaw = +Math.atan2(dx, dz).toFixed(2);
+      }
+      if (alivePlayers.length && bestD2 < 14 * 14 && now >= (boss.nextSlamAt || 0)) {
+        boss.nextSlamAt = now + 9000;
+        broadcast({ t: 'boss_slam', id: boss.id, x: +boss.x.toFixed(1), z: +boss.z.toFixed(1), radius: 13, dmg: 26 });
+      }
+    }
+
     const dt = 0.5;
     const pList = [...players.values()].filter(p => !p.downed);
     const anyNight = bloodMoon || pList.some(p => (p.nightFactor || 0) > 0.45);
@@ -1184,6 +1726,7 @@ function createHomefrontWar({ dataDir } = {}) {
       broadcast({
         t: 'snap',
         bm: bloodMoon ? 1 : 0,
+        boss: (state.worldBoss && state.worldBoss.active) ? [state.worldBoss.id, +state.worldBoss.x.toFixed(1), +state.worldBoss.z.toFixed(1), +state.worldBoss.yaw.toFixed(2), state.worldBoss.hp, state.worldBoss.maxHp] : null,
         s: state.sectors.map(s => [s.id, Math.round(s.capture), s.owner[0]]),
         tr: [+state.truck.x.toFixed(1), +state.truck.z.toFixed(1), +state.truck.rotY.toFixed(2), state.truck.driverId, state.truck.crates],
         z: [...zombies.values()].map(z => [z.id, z.type[0], +z.x.toFixed(1), +z.z.toFixed(1), +z.yaw.toFixed(2), z.hp, z.spottedUntil > now ? 1 : 0]),
@@ -1265,6 +1808,8 @@ function createHomefrontWar({ dataDir } = {}) {
       if (state.artillery.gunnerId === id) state.artillery.gunnerId = null;
       for (const v of (state.vehicles || [])) if (v.driverId === id) v.driverId = null;
       players.delete(id);
+      const stillConnected = [...players.values()].some(other => other.ownerKey === ownerKey);
+      if (!stillConnected && ownerKey !== 'default') releasePlotForOwner(ownerKey);
     });
   }
 
@@ -1287,7 +1832,7 @@ function createHomefrontWar({ dataDir } = {}) {
   }
 
   return {
-    start, stop, flush, tick, attachWs, handleHttp, applyAction, publicState,
+    start, stop, flush, tick, attachWs, handleHttp, applyAction, publicState, claimPlotForOwner, releasePlotForOwner,
     getState: () => state,
     FORT_COSTS, FORT_HP, FORT_TIER_MULT, FORT_UPGRADE_COSTS, VEHICLE_COSTS, ATTACHMENTS, SURVIVOR_ROLES, DESTRUCTIBLE_ROOFS, WAR_DURATION_MS,
   };
@@ -1305,4 +1850,7 @@ module.exports = {
   DESTRUCTIBLE_ROOFS,
   WAR_DURATION_MS,
   SECTOR_TEMPLATES,
+  HOMEFRONT_PLOTS,
+  WORLD_BOSS_TEMPLATES,
+  BREACH_FUSE_MS,
 };

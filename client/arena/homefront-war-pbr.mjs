@@ -415,6 +415,33 @@ function buildConcretePair() {
 
 let cached = null;
 
+function buildFogBankTexture() {
+  const c = createCanvas(256);
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 256, 256);
+  // Layered soft organic clouds for ground-hugging volumetric-style rolling fog
+  const puffs = [
+    [128, 128, 118, 0.42],
+    [92, 112, 74, 0.32],
+    [164, 138, 78, 0.30],
+    [118, 156, 66, 0.28],
+    [146, 98, 64, 0.26],
+  ];
+  for (const [x, y, r, a] of puffs) {
+    const g = ctx.createRadialGradient(x, y, r * 0.1, x, y, r);
+    g.addColorStop(0, `rgba(255,255,255,${a})`);
+    g.addColorStop(0.55, `rgba(235,240,248,${a * 0.48})`);
+    g.addColorStop(1, 'rgba(220,230,240,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function getWarPBR() {
   if (cached) return cached;
   cached = {
@@ -428,6 +455,7 @@ export function getWarPBR() {
     asphalt: buildAsphaltPair(),
     bark: buildBarkPair(),
     concrete: buildConcretePair(),
+    fogBank: buildFogBankTexture(),
   };
   return cached;
 }

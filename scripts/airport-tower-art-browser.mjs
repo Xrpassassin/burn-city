@@ -46,7 +46,10 @@ async function inspect(p){
 const pose=p=>p.evaluate(()=>{const c=window.__city;return {p:c.P.pos.toArray(),c:c.C.position.toArray(),yaw:c.input.yp.yaw,pitch:c.input.yp.pitch,day:c.U.day.value,ground:c.P.onGround,mode:c.getMode(),near:c.P.near?.label||null};});
 const snap=async(p,label)=>{if(out)await p.screenshot({path:out+'/'+name+'-'+label+'.png'});};
 async function settled(p,pitch,day=.88){
- await p.evaluate(({pitch,day})=>{window.__city.input.yp.pitch=pitch;document.getElementById('todCycle').checked=false;document.getElementById('tod').value=String(day);}, {pitch,day});
+ // Real Phoenix day/night normally overwrites #tod every minute. Use the
+ // ordinary slider input path as well as the explicit ?tod test URL, so
+ // slow native weather settling cannot silently switch to another phase.
+ await p.evaluate(({pitch,day})=>{window.__city.input.yp.pitch=pitch;document.getElementById('todCycle').checked=false;const e=document.getElementById('tod');e.value=String(day);e.dispatchEvent(new Event('input',{bubbles:true}));}, {pitch,day});
  await p.waitForFunction(d=>Math.abs(window.__city.U.day.value-d)<.001,day);
  // Actual third-person interpolation uses capped dt. A fixed wall-clock
  // sleep is insufficient on a slow software renderer. Require the precise
@@ -57,7 +60,7 @@ async function settled(p,pitch,day=.88){
   const y=Math.max(p.y+2.3-Math.sin(t)*6.5,p.y+.6,.6);
   return Math.hypot(c.C.position.x-x,c.C.position.y-y,c.C.position.z-z)<.025&&c.P.onGround;
  },null,{timeout:60000});
- return pose(p);
+ const state=await pose(p);assert.ok(Math.abs(state.day-day)<.001,'actual settled camera still in requested daylight phase');return state;
 }
 // Compare one frozen actual candidate scene using the same geometry,
 // renderer and current uniforms. Temporarily zero the exact tower-only
@@ -123,7 +126,7 @@ try{
   await ctx.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin!==base){external.push(u.origin);return r.abort();}return r.continue();});
   await ctx.routeWebSocket(u=>u.origin!==base.replace(/^http/,'ws'),ws=>ws.close());
   const p=await ctx.newPage();p.on('pageerror',e=>errors.push(e.message));p.on('response',r=>{if(r.status()>=400&&/\/js\/airport(?:-tower-art)?\.(?:js|mjs)/.test(r.url()))bad.push([r.status(),r.url()]);});
-  const q=new URLSearchParams({q:'low',mode:'explore',pos:'140,-540,0',noguide:'1',noenv:'1',noaegis:'1',synccompile:'1',live:'0',jetway:'0',citysrv:base,weather:'clear'});
+  const q=new URLSearchParams({q:'low',mode:'explore',pos:'140,-540,0',noguide:'1',noenv:'1',noaegis:'1',synccompile:'1',live:'0',jetway:'0',citysrv:base,weather:'clear',tod:'.88'});
   if(!on)q.set('atctower','0');
   await p.goto(base+'/?'+q,{waitUntil:'domcontentloaded',timeout:120000});
   await p.waitForFunction(()=>window.__ready&&window.__airport?.ready&&window.__city.P.onGround&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:180000});
@@ -138,7 +141,7 @@ try{
   }));
   let daylight=null,night=null,rain=null;
   if(on){
-   daylight=await isolatedGrade(p);console.log(name,'daylight actual frozen comparison',JSON.stringify(daylight));if(out)writeFileSync(out+'/'+name+'-daylight-isolation.json',JSON.stringify(daylight,null,2));assert.equal(daylight.raw.outsideChanged,0);assert.ok(daylight.raw.insideChanged>100);assert.ok(daylight.insideChanged>100,'actual tower daylight changes visible pixels');
+   daylight=await isolatedGrade(p);console.log(name,'daylight actual frozen comparison',JSON.stringify(daylight));if(out)writeFileSync(out+'/'+name+'-daylight-isolation.json',JSON.stringify(daylight,null,2));assert.equal(daylight.day,.88);assert.equal(daylight.raw.outsideChanged,0);assert.ok(daylight.raw.insideChanged>100);assert.ok(daylight.insideChanged>100,'actual tower daylight changes visible pixels');
    assert.equal(daylight.totalChanged,daylight.insideChanged+daylight.outsideChanged);
    // Actual deterministic compositor rounds a few unrelated 8-bit channel
    // values by one (416/792000, raw exact zero). Reject any >1 channel
@@ -146,12 +149,12 @@ try{
    assert.ok(daylight.outsideMax<=1&&daylight.outsideGt1===0&&daylight.outsideChanged<=daylight.width*daylight.height*.001,'no visible change outside padded projected tower');
    assert.equal(daylight.graded.draws,daylight.ungraded.draws);assert.equal(daylight.graded.triangles,daylight.ungraded.triangles);
    if(!mobile){
-    await settled(p,.43,.04);await snap(p,'new-night');night=await isolatedGrade(p);console.log(name,'night actual frozen comparison',JSON.stringify(night));if(out)writeFileSync(out+'/'+name+'-night-isolation.json',JSON.stringify(night,null,2));assert.equal(night.raw.totalChanged,0);
+    await settled(p,.43,.04);await snap(p,'new-night');night=await isolatedGrade(p);console.log(name,'night actual frozen comparison',JSON.stringify(night));if(out)writeFileSync(out+'/'+name+'-night-isolation.json',JSON.stringify(night,null,2));assert.equal(night.day,.04);assert.equal(night.raw.totalChanged,0);
     assert.equal(night.totalChanged,0,'same actual nighttime frame with and without tower daylight shader');
     await settled(p,.43,.88);
     await p.evaluate(()=>{const e=document.getElementById('weather');e.value='rain';e.dispatchEvent(new Event('change'));});
-    await p.waitForFunction(()=>window.__city.U.storm.value>=.30&&window.__city.U.wet.value>=.85,null,{timeout:120000});
-    await snap(p,'new-rain');rain=await isolatedGrade(p);console.log(name,'rain actual frozen comparison',JSON.stringify(rain));if(out)writeFileSync(out+'/'+name+'-rain-isolation.json',JSON.stringify(rain,null,2));assert.equal(rain.raw.outsideChanged,0);assert.ok(rain.raw.insideChanged>100);assert.ok(rain.storm>=.30&&rain.wet>=.85&&rain.gain<daylight.gain&&rain.gain>0);
+    await p.waitForFunction(()=>window.__city.U.storm.value>=.30&&window.__city.U.wet.value>=.85&&Math.abs(window.__city.U.day.value-.88)<.001,null,{timeout:120000});
+    await snap(p,'new-rain');rain=await isolatedGrade(p);console.log(name,'rain actual frozen comparison',JSON.stringify(rain));if(out)writeFileSync(out+'/'+name+'-rain-isolation.json',JSON.stringify(rain,null,2));assert.equal(rain.day,.88);assert.equal(rain.raw.outsideChanged,0);assert.ok(rain.raw.insideChanged>100);assert.ok(rain.storm>=.30&&rain.wet>=.85&&rain.gain<daylight.gain&&rain.gain>0);
     assert.ok(rain.insideChanged>100);assert.ok(rain.outsideMax<=1&&rain.outsideGt1===0&&rain.outsideChanged<=rain.width*rain.height*.001);
     await p.evaluate(()=>{const e=document.getElementById('weather');e.value='clear';e.dispatchEvent(new Event('change'));});
     await p.waitForFunction(()=>window.__city.U.storm.value<.025&&window.__city.U.wet.value<.08,null,{timeout:120000});

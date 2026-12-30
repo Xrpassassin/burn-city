@@ -142,3 +142,47 @@ jobs:
           name: aion-routine-persistence-native
           path: /tmp/aion-persistence-shots
           if-no-files-found: ignore
+  named-aion-survey:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: node client/js/citizens-survey.test.mjs
+      - run: npm ci --ignore-scripts
+      - run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Actual shared trail survey, rollback, native input and cleanup
+        env:
+          DRY_RUN: 'true'
+          PORT: '8596'
+          BURN_JOB_IN_SERVER: 'false'
+          XRPL_WSS: ws://127.0.0.1:1
+          ECO_NO_WS: '1'
+          MARKET_HOLOGRAM: '0'
+          CITY_INFAMOUS: '1'
+          CITY_INFAMOUS_STREETS: '1'
+          CITY_SHARED_RESIDENT: '1'
+          CITY_SHARED_RESIDENT_ROUTINE: '1'
+          CITY_CIVIC_SIM: '1'
+          BURN_UNIVERSE_PILOT: '1'
+        run: |
+          mkdir -p "$RUNNER_TEMP/dex-survey"
+          export TMPDIR="$RUNNER_TEMP/dex-survey" TMP="$RUNNER_TEMP/dex-survey" TEMP="$RUNNER_TEMP/dex-survey"
+          export DATA_DIR=$(mktemp -d "$TMPDIR/data.XXXXXX")
+          guard=./scripts/city-officer-mart-visit-local-only.cjs
+          node --require "$guard" scripts/city-preview-server.cjs >"$TMPDIR/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8596/health >/dev/null
+          SURVEY_SHOTS="$RUNNER_TEMP/dex-survey/shots" node --require "$guard" scripts/city-shared-resident-routine-survey-browser.mjs http://127.0.0.1:8596
+          kill -0 "$pid"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aion-named-survey-native
+          path: |
+            ${{ runner.temp }}/dex-survey/shots
+            ${{ runner.temp }}/dex-survey/server.log
+          if-no-files-found: ignore

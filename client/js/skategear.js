@@ -133,15 +133,53 @@ G.open = function open() {
   #skGear .sg-it{border:1px solid #ffffff1a;background:#1b1210;border-radius:12px;padding:8px;text-align:left;color:inherit;position:relative}#skGear .sg-it.sel{border-color:#ff8a2a;box-shadow:0 0 0 1px #ff8a2a inset}#skGear .sg-it.eq::after{content:'EQUIPPED';position:absolute;top:6px;right:6px;font-size:9px;color:#5fe08a;font-weight:800}
   #skGear .sg-sw{height:26px;border-radius:7px;margin-bottom:6px}#skGear .sg-it small{display:block;opacity:.75;font-size:11px;margin-top:2px}#skGear .sg-it.lock{opacity:.8}#skGear .sg-it.lock .sg-sw{filter:saturate(.5) brightness(.7)}
   #skGear .sg-foot{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 14px calc(10px + env(safe-area-inset-bottom));border-top:1px solid #ffffff12}#skGear .sg-note{opacity:.85;font-size:12px}
-  #skGear .sg-eq{background:#ff6a1a;color:#140d0b;border:0;border-radius:10px;padding:9px 18px;font-weight:800}#skGear .sg-eq:disabled{background:#3a2a24;color:#8a7a70}`;
+  #skGear .sg-eq{background:#ff6a1a;color:#140d0b;border:0;border-radius:10px;padding:9px 18px;font-weight:800}#skGear .sg-eq:disabled{background:#3a2a24;color:#8a7a70}
+  /* A short landscape phone cannot fit the portrait-style vertical stack.
+     Keep the actual board preview on the left, the item list on the right,
+     and the real equip action in a fixed footer rather than clipping it. */
+  @media(max-height:500px) and (orientation:landscape){
+    #skGear{box-sizing:border-box;padding:max(6px,env(safe-area-inset-top,0px)) max(6px,env(safe-area-inset-right,0px)) max(6px,env(safe-area-inset-bottom,0px)) max(6px,env(safe-area-inset-left,0px))}
+    #skGear .sg-card{box-sizing:border-box;width:min(700px,100%);height:100%;max-height:100%;min-width:0;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);grid-template-rows:auto auto minmax(0,1fr) auto;grid-template-areas:'head head' 'view tabs' 'view items' 'foot foot'}
+    #skGear .sg-head{grid-area:head;padding:4px 10px}
+    #skGear .sg-x{min-width:44px;min-height:44px}
+    #skGear .sg-view{grid-area:view;width:100%;height:100%;min-width:0;min-height:0}
+    #skGear .sg-tabs{grid-area:tabs;min-width:0;gap:4px;padding:4px 6px;overflow-x:auto;overflow-y:hidden;touch-action:pan-x;overscroll-behavior-x:contain}
+    #skGear .sg-tabs button{min-width:44px;min-height:44px;padding:0 9px;white-space:nowrap}
+    #skGear .sg-grid{grid-area:items;min-width:0;min-height:0;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));grid-auto-rows:max-content;align-content:start;gap:6px;padding:6px;overflow-y:auto;overflow-x:hidden;touch-action:pan-y;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+    #skGear .sg-it{min-width:0;min-height:84px;height:auto;overflow-wrap:anywhere}
+    #skGear .sg-foot{grid-area:foot;min-width:0;padding:4px 10px;gap:8px}
+    #skGear .sg-note{min-width:0;overflow-wrap:anywhere}
+    #skGear .sg-eq{min-width:44px;min-height:44px;flex:none}
+  }`;
   document.head.appendChild(css); document.body.appendChild(el);
   // preview renderer (created on open, disposed on close)
   const cv = el.querySelector('.sg-view'); const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true }); r.setPixelRatio(Math.min(2, devicePixelRatio)); r.outputColorSpace = THREE.SRGBColorSpace;
   const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(32, 2, .01, 10); cam.position.set(.55, .42, .75); cam.lookAt(0, .03, 0);
+  const previewAim=new THREE.Vector3(0,.03,0), previewHome=cam.position.clone(), previewOffset=previewHome.clone().sub(previewAim);
+  const previewShort=()=>matchMedia('(max-height:500px) and (orientation:landscape)').matches;
+  let previewRadius=0;
+  // The narrow preview must fit the whole rotating board, not just its rest
+  // pose. Measure the existing model once per rebuild, then fit its enclosing
+  // radius to the smaller real camera half-angle when the preview resizes.
+  // Normal portrait/desktop retain the original camera exactly.
+  const fitPreview=()=>{
+    cam.position.copy(previewHome);
+    if(previewShort()&&previewRadius>0){
+      const vertical=THREE.MathUtils.degToRad(cam.fov/2),half=Math.atan(Math.tan(vertical)*Math.min(1,Math.max(.35,cam.aspect)));
+      const distance=Math.min(8,Math.max(previewOffset.length(),previewRadius*1.08/Math.sin(half)));
+      cam.position.copy(previewOffset).setLength(distance).add(previewAim);
+    }
+    cam.lookAt(previewAim);
+  };
   sc.add(new THREE.HemisphereLight(0xffe6d0, 0x2a1408, 1.6)); const dl = new THREE.DirectionalLight(0xffffff, 2.2); dl.position.set(1, 2, 1.5); sc.add(dl); const rim = new THREE.PointLight(0xff6a1a, 3, 3); rim.position.set(-.6, .2, -.5); sc.add(rim);
   const holder = new THREE.Group(); sc.add(holder); const pv = new THREE.Group(); holder.add(pv);
   let preview = { ...G.loadout }, tab = 'deck', sel = G.loadout.deck;
-  const rebuild = () => G.build(pv, preview);
+  const rebuild = () => {
+    G.build(pv,preview);
+    const bounds=new THREE.Box3().setFromObject(pv);
+    previewRadius=Math.hypot(Math.max(Math.abs(bounds.min.x),Math.abs(bounds.max.x)),Math.max(Math.abs(bounds.min.y),Math.abs(bounds.max.y)),Math.max(Math.abs(bounds.min.z),Math.abs(bounds.max.z)))+previewAim.length();
+    fitPreview();
+  };
   const sw = it => { const s = it.spec; if (it.slot === 'deck') return { ember: 'linear-gradient(#3a1408,#ff7a1a)', ledger: 'linear-gradient(#06121c,#2fd0ff)', raccoon: 'repeating-linear-gradient(90deg,#2a2a30 0 10px,#0a0a0c 10px 16px)', ash: 'linear-gradient(#5a5048,#ff9a3a)', retro: 'linear-gradient(#ffcf3a,#ff5a1a)', inferno: 'linear-gradient(90deg,#200804,#ff3a0a,#ffd24a)' }[s.art]; if (s.color != null) return '#' + new THREE.Color(s.color).getHexString(); return '#333'; };
   const note = el.querySelector('.sg-note'), eq = el.querySelector('.sg-eq');
   function lockText(it) { const u = it.unlock; return u.type === 'earn' ? '🔒 ' + u.label : u.type === 'shop' ? `🔥 ${u.xrp} XRP · shop opens soon` : ''; }
@@ -163,7 +201,7 @@ G.open = function open() {
   rebuild(); render();
   let raf = 0, last = performance.now(), spin = 0, drag = null;
   cv.addEventListener('pointerdown', e => { drag = e.clientX; cv.setPointerCapture(e.pointerId); }); cv.addEventListener('pointermove', e => { if (drag != null) { spin += (e.clientX - drag) * .01; drag = e.clientX; } }); cv.addEventListener('pointerup', () => drag = null);
-  const loop = () => { raf = requestAnimationFrame(loop); const now = performance.now(), dt = (now - last) / 1000; last = now; if (drag == null) spin += dt * .5; holder.rotation.y = spin; holder.rotation.z = Math.sin(now / 1000 * .7) * .55 + (Math.sin(now / 1000 * .23) > .6 ? 2.6 : 0) * 0; const w = cv.clientWidth, h = cv.clientHeight; if (cv.width !== Math.round(w * r.getPixelRatio()) || cv.height !== Math.round(h * r.getPixelRatio())) { r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); } r.render(sc, cam); };
+  const loop = () => { raf = requestAnimationFrame(loop); const now = performance.now(), dt = (now - last) / 1000; last = now; if (drag == null) spin += dt * .5; holder.rotation.y = spin; holder.rotation.z = Math.sin(now / 1000 * .7) * .55 + (Math.sin(now / 1000 * .23) > .6 ? 2.6 : 0) * 0; const w = cv.clientWidth, h = cv.clientHeight; if (cv.width !== Math.round(w * r.getPixelRatio()) || cv.height !== Math.round(h * r.getPixelRatio())) { r.setSize(w, h, false); cam.aspect = w / h; fitPreview(); cam.updateProjectionMatrix(); } r.render(sc, cam); };
   loop();
   function close() { cancelAnimationFrame(raf); r.dispose(); r.forceContextLoss?.(); el.remove(); css.remove(); ui = null; }
   ui = { el, close, state: () => ({ tab, sel, preview, parts: pv.children.length }) };

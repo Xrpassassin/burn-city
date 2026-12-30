@@ -38,6 +38,7 @@ body.bc-sw-fight #bcPadBtn{display:none!important}
 #bcPad .pts{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;margin-top:6px}
 #bcPad .pts button{text-align:left;font-weight:700;letter-spacing:0}
 #bcPad .pts button.wp{background:#ff9a4a33;border-color:#ffb35c}
+#bcPad .story-leg{display:block;width:100%;min-height:44px;text-align:left;letter-spacing:0;white-space:normal;margin:8px 0 4px;padding:6px 10px;border-color:#ffb35c;background:#42210c;color:#ffe1ab}
 #bcPad .q{border-top:1px solid #ff9a4a33;padding:8px 0}#bcPad .q small{display:block;color:#c89a6a}
 #bcPad .bar{height:8px;border-radius:4px;background:linear-gradient(90deg,#c0392b,#3a3330 50%,#5ad1ff);position:relative;margin:6px 0}
 #bcPad .bar i{position:absolute;top:-3px;width:4px;height:14px;background:#fff;border-radius:2px;transform:translateX(-2px)}
@@ -59,7 +60,7 @@ export function getDatapad() {
   root.addEventListener('click', e => { if (e.target === root) close(); });
   root.querySelector('.x').addEventListener('click', () => close());
   const title = root.querySelector('header b'), tabsEl = root.querySelector('.tabs'), body = root.querySelector('.body');
-  let ctx = null, tab = 'map', level = null, wp = null, tour = loadTour(), lastTrack = '', trackHost = null, trackEl = null, renderT = 0;
+  let ctx = null, tab = 'map', level = null, wp = null, tour = loadTour(), lastTrack = '', trackHost = null, trackEl = null, renderT = 0, questKey = null;
   function loadTour() { try { return JSON.parse(localStorage.getItem(TOUR_KEY) || '{}') || {}; } catch { return {}; } }
   const saveTour = () => { try { localStorage.setItem(TOUR_KEY, JSON.stringify(tour)); } catch {} };
   addEventListener('keydown', e => {
@@ -114,6 +115,14 @@ export function getDatapad() {
   function render() {
     if (root.hidden || !ctx) return;
     title.textContent = 'BURN·PAD · ' + (ctx.title || area()?.name || '');
+    // Keep a live Quest action mounted while its accepted data is stable.
+    // The periodic context refresh otherwise replaces it mid-touch.
+    if (tab === 'quests') {
+      const a = area(), step = a && tourStep(a, tour[a.id] || 0);
+      const key = JSON.stringify([ctx.area, ctx.title, step, ctx.saga || [], ctx.missions || [], ctx.storyLeg || null]);
+      if (key === questKey) return;
+      questKey = key;
+    } else questKey = null;
     tabsEl.replaceChildren(tabBtn('map', 'MAP'), tabBtn('quests', 'QUESTS'), tabBtn('stats', 'STATS'));
     body.replaceChildren();
     if (tab === 'map') renderMap(); else if (tab === 'quests') renderQuests(); else renderStats();
@@ -144,10 +153,26 @@ export function getDatapad() {
     body.append(pts);
   }
   function renderQuests() {
-    const add = (t, s) => { const d = document.createElement('div'); d.className = 'q'; d.textContent = t; if (s) { const sm = document.createElement('small'); sm.textContent = s; d.append(sm); } body.append(d); };
+    const add = (t, s, leg = null) => {
+      const d = document.createElement('div'); d.className = 'q'; d.textContent = t;
+      if (s) { const sm = document.createElement('small'); sm.textContent = s; d.append(sm); }
+      if (leg && ctx.plotStory) {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'story-leg';
+        b.textContent = 'Plot next leg · ' + leg.label;
+        b.addEventListener('click', () => {
+          if (ctx?.plotStory?.(leg)) close();
+          else { questKey = null; render(); }
+        });
+        const hint = document.createElement('small');
+        hint.textContent = 'Sets your flight waypoint. Fly there and use the nearby action.';
+        d.append(b, hint);
+      }
+      body.append(d);
+    };
     const a = area(), step = a ? tourStep(a, tour[a.id] || 0) : null;
     if (step) add(`▸ Station tour ${step.n}/${step.of}`, step.text);
-    for (const o of ctx.saga || []) add((o.main ? '★ ' : '◇ ') + (o.mission ? `Mission ${o.mission.n}: ${o.mission.title}` : o.main ? 'The Ember Ledger' : 'Companion · Dax'), o.text);
+    for (const o of ctx.saga || []) add((o.main ? '★ ' : '◇ ') + (o.mission ? `Mission ${o.mission.n}: ${o.mission.title}` : o.main ? 'The Ember Ledger' : 'Companion · Dax'), o.text,
+      o.main && ctx.storyLeg?.objective === o.id ? ctx.storyLeg : null);
     for (const m of ctx.missions || []) add('▤ ' + m.title, m.ready ? 'Ready to turn in' : (m.progressText || ''));
     if (!step && !(ctx.saga || []).length && !(ctx.missions || []).length) add('No objectives', 'Check the mission board on the Command deck.');
   }

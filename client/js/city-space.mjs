@@ -577,7 +577,15 @@ function init() {
     if (!gofEnabled || gofLoading || (warEnabled && frontierEnabled && !war && !SP.warError)) return;
     gofLoading = import('../space/gof.mjs').then(m => {
       import('./ground-battle-launch.mjs').then(g => g.installGroundBattleLaunch()).catch(e => console.warn('ground launch', e));   // window.__groundBattleLaunch (space → Conquest)
-      gof = m.createGof({ city: c, roam, war, frontier, iss: () => iss, setFlight: st => { if (fs) fs.space = st; }, getFlight: () => fs?.stage === 'space' && !frontier?.docked && !frontier?.drilling && !gof?.busy ? fs.space : null, layer: SPACE_LAYER }); SP.gof = gof;
+      gof = m.createGof({ city: c, roam, war, frontier, iss: () => iss, setFlight: st => { if (fs) fs.space = st; }, getFlight: () => fs?.stage === 'space' && !frontier?.docked && !frontier?.drilling && !gof?.busy ? fs.space : null,
+        stationEnabled, plotFlightWaypoint: id => {
+          if (fs?.stage !== 'space' || frontier?.docked || frontier?.drilling || gof?.busy) return false;
+          const options = spaceWaypoints();
+          if (!options.some(w => w.id === id)) return false;
+          // Story and other waypoint entries can change within a system.
+          pilot.setWaypoints(options);
+          return pilot.select(id);
+        }, layer: SPACE_LAYER }); SP.gof = gof;
       SP.gofSystemName = () => ({ burn: 'X System', ashfall: 'Ashfall Belt', crimson: 'Crimson Veil' })[gof.system];
       if (fs?.stage === 'space') pilot.setWaypoints(spaceWaypoints());
     }).catch(e => { SP.gofError = String(e?.stack || e).slice(0, 300); console.warn('gof', e); });

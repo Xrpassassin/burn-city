@@ -58,7 +58,7 @@ async function open(touch,enabled=true){
  });
  // Public Explore deep-link starts normal walking view on mapped plaza ground.
  // Two separate passive player positions; no injected camera, actor or movement.
- await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:touch?'10.8,52,3.141592653589793':'13,52,3.141592653589793',q:touch?'low':'medium',noguide:'1',noenv:'1',live:'0',noaegis:'1',planetary:'1',skybox:'0',space:'0',citysrv:origin,...(enabled?{civicsim:'1'}:{})}),{waitUntil:'commit',timeout});
+ await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:touch?(decisions?'11,52,3.141592653589793':'10.8,52,3.141592653589793'):'13,52,3.141592653589793',q:touch?'low':'medium',noguide:'1',noenv:'1',live:'0',noaegis:'1',planetary:'1',skybox:'0',space:'0',citysrv:origin,...(enabled?{civicsim:'1'}:{})}),{waitUntil:'commit',timeout});
  await p.bringToFront();
  await p.waitForFunction(({ids,enabled})=>window.__cityCitizens?.ready&&window.__cityLife?.counts?.drawCalls>0&&window.__citySharedSocialEnabled===enabled&&(!enabled||window.__citySharedSocialAwaitWelcome===false)&&window.__citySharedResidents?.some(r=>r[0]==='calloway')&&(!enabled||ids.every(id=>window.__citySharedResidents?.some(r=>r[0]===id)&&window.__cityCitizens.agents.some(a=>a.sharedSocialId===id&&a.authorityBound)))&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',{ids,enabled},{timeout});
  if(enabled){
@@ -88,6 +88,37 @@ async function open(touch,enabled=true){
  }
  return client;
 }
+// Decision-specific composition: keep the original portrait/low tier and the
+// already acquired near rigs. A real native two-finger pinch widens the view
+// before the existing server decision trigger, so both entire plaza lanes are
+// in-frame throughout the naturally timed withdrawal.
+async function framePhoneDecision(client,before){
+ const {p,c}=client,dev=await c.newCDPSession(p);await p.bringToFront();
+ try{
+   const y=await p.evaluate(()=>[380,420,460,500].find(y=>[40,155,195,214,355].every(x=>document.elementFromPoint(x,y)===window.__city.R.domElement)));
+   assert.ok(y,'actual unobstructed canvas for decision view pinch');
+   await p.evaluate(()=>{window.__socialPinchTrusted=[];for(const type of ['touchstart','touchmove','touchend'])addEventListener(type,e=>{if(window.__socialPinchTrusted.length<30)window.__socialPinchTrusted.push({type,trusted:e.isTrusted,touches:e.touches.length});},{capture:true,passive:true});});
+   const send=(type,touchPoints)=>dev.send('Input.dispatchTouchEvent',{type,touchPoints});
+   for(let i=0;i<2;i++){await send('touchStart',[{x:40,y,id:1}]);await send('touchStart',[{x:40,y,id:1},{x:355,y,id:2}]);await send('touchMove',[{x:178,y,id:1},{x:214,y,id:2}]);await send('touchEnd',[]);}
+   // Import once, sample synchronously on actual rendered frames. Playwright's
+   // async predicate can resolve a Promise handle before the camera settles.
+   await p.evaluate(async ids=>{
+    const T=await import('three');
+    window.__socialCompositionRead=()=>{const city=window.__city,cc=window.__cityCitizens,actors=ids.map(id=>cc.agents.find(a=>a.sharedSocialId===id)),distance=Math.hypot(city.C.position.x-city.P.pos.x,city.C.position.z-city.P.pos.z);
+     const points=[7,10,11.6,15].map(x=>{const v=new T.Vector3(x,2.15,54).project(city.C);return{x,ndc:[v.x,v.y,v.z]};});
+     return {distance,points,camera:city.C.position.toArray(),player:city.P.pos.toArray(),actors:actors.map(a=>({id:a.sharedSocialId,rig:!!a.slot?.root.visible,tag:a.tag.textContent,tagVisible:a.tag.style.display!=='none'})),trusted:window.__socialPinchTrusted};
+    };
+   },ids);
+   let composition;try{
+    composition=await p.waitForFunction(()=>{const v=window.__socialCompositionRead();return v.distance>=13.8&&v.distance<=14.15&&v.points.every(({ndc:[x,y,z]})=>Math.abs(x)<1&&Math.abs(y)<1&&z>=-1&&z<1)&&v.actors.every(a=>a.rig&&a.tagVisible)?v:false;},null,{timeout:20000}).then(h=>h.jsonValue());
+   }catch(e){console.log('actual decision composition not reached',JSON.stringify(await p.evaluate(()=>window.__socialCompositionRead?.())));throw e;}
+   assert.ok(composition?.player,'actual native composition sample');
+   assert.ok(radius(composition.player,before.player)<.05,'native pinch never moves player');
+   assert.ok(composition.trusted.some(e=>e.type==='touchmove'&&e.trusted&&e.touches===2),'actual trusted two-contact native pinch');
+   console.log('native decision portrait composition',JSON.stringify(composition));
+   writeFileSync(out+'/phone-decision-composition.json',JSON.stringify(composition,null,2));
+ }finally{await dev.detach()}
+}
 async function sample(client,{stage,phase,visible=false,changedFrom=null,quiet=false}){
  const {p}=client;
  return p.waitForFunction(({ids,stage,phase,visible,changedFrom,quiet})=>{
@@ -116,14 +147,15 @@ function assertIdentity(s){
  assert.ok(s.near<=s.budget);
 }
 async function auditStart(client){
- await client.p.evaluate(({ids,decisionTrace})=>{
+ await client.p.evaluate(async ({ids,decisionTrace})=>{
+   const T=decisionTrace?await import('three'):null;
    window.__socialAudit=[];
    const until=performance.now()+30000;
    function sample(){
     const cc=window.__cityCitizens;
     const a=ids.map(id=>cc.agents.find(a=>a.sharedSocialId===id));
     if(a.every(x=>x?.authorityBound&&!x.hidden)&&Number.isFinite(cc.socialFrameAt)&&cc.socialFrameAt!==window.__socialAudit.at(-1)?.at&&window.__socialAudit.length<2000)
-      window.__socialAudit.push({at:cc.socialFrameAt,x:a.map(x=>x.x),z:a.map(x=>x.z),phase:a.map(x=>x.sharedSocialMeeting?'meeting':x.sharedLifeActivity),...(decisionTrace?{rig:a.map(x=>!!x.slot?.root.visible),root:a.map(x=>x.slot?.root.position.toArray()||null),tag:a.map(x=>{const r=x.tag?.getBoundingClientRect();return r&&x.tag.style.display!=='none'&&r.right>0&&r.left<innerWidth&&r.bottom>0&&r.top<innerHeight?x.tag.textContent:null;})}:{})});
+      window.__socialAudit.push({at:cc.socialFrameAt,x:a.map(x=>x.x),z:a.map(x=>x.z),phase:a.map(x=>x.sharedSocialMeeting?'meeting':x.sharedLifeActivity),...(decisionTrace?{projection:a.map(x=>{const v=new T.Vector3(x.x,x.y+2.15,x.z).project(window.__city.C);return[v.x,v.y,v.z];}),rig:a.map(x=>!!x.slot?.root.visible),root:a.map(x=>x.slot?.root.position.toArray()||null),tag:a.map(x=>{const r=x.tag?.getBoundingClientRect();return r&&x.tag.style.display!=='none'&&r.right>0&&r.left<innerWidth&&r.bottom>0&&r.top<innerHeight?x.tag.textContent:null;})}:{})});
     if(performance.now()<until)requestAnimationFrame(sample);
    }
    requestAnimationFrame(sample);
@@ -207,6 +239,7 @@ try{
  }
  console.log('native held meeting',JSON.stringify(hold));
  if(decisions){
+  await framePhoneDecision(phone,hold[0]);
   for(const c of clients)await auditStart(c);
   const trigger=await createDecisionTrigger(origin);
   try{
@@ -216,6 +249,7 @@ try{
     assert.deepEqual(quiet[0].rows.map(r=>r.slice(10)),[[trigger.seq,ids[0],'nearby-disturbance'],[trigger.seq,ids[0],'partner-deferred']]);
     for(const [i,c] of clients.entries()){
       assert.deepEqual(quiet[i].actors.map(a=>a.activity),['Taking space · plaza','Giving Morgan space']);
+      assert.ok(quiet[i].actors.every(a=>a.rig&&a.tagVisible),'both real quiet actors and labels visible in composed native view');
       assert.ok(radius(quiet[i].player,before[i].player)<.25);
       assert.equal(quiet[i].allCount,before[i].allCount);
       assert.equal(quiet[i].streetSlots,before[i].streetSlots);
@@ -226,6 +260,7 @@ try{
     assert.deepEqual(resumed[0].rows,resumed[1].rows,'both native clients rejoin the actual shared meeting');
     for(const [i,c] of clients.entries()){
       const trace=await c.p.evaluate(()=>window.__socialAudit);
+      writeFileSync(out+'/'+c.label+'-decision-trace.json',JSON.stringify(trace,null,2));
       auditMotion(trace);
       const departure=trace.filter(f=>f.phase[0]==='Taking space · plaza'&&f.phase[1]==='Giving Morgan space');
       assert.ok(departure.length>=2&&departure.some(f=>f.x[0]<9.8&&f.x[1]>11.8),'actual existing bodies take separate paths');
@@ -280,6 +315,7 @@ try{
  }
 }catch(e){
  for(const c of clients){
+  const trace=await c.p.evaluate(()=>window.__socialAudit||[]).catch(()=>[]);if(decisions)writeFileSync(out+'/'+c.label+'-failure-trace.json',JSON.stringify(trace,null,2));
   console.log('social native diagnostic',JSON.stringify({client:c.label,welcomes:c.welcomes.length,errors:c.errors,rows:c.wire.slice(-4),state:await c.p.evaluate(()=>({ready:window.__cityCitizens?.ready,error:window.__cityCitizens?.error,enabled:window.__citySharedSocialEnabled,rows:window.__citySharedResidents,actors:window.__cityCitizens?.agents?.filter(a=>a.sharedSocialId).map(a=>({id:a.sharedSocialId,x:a.x,z:a.z,hidden:a.hidden,authority:a.authorityBound,model:a.model,slot:!!a.slot,tag:a.tag?.textContent})),camera:window.__city?.C?.position.toArray()})).catch(()=>null)}));
   await c.p.screenshot({path:out+'/'+c.label+'-failure.png'}).catch(()=>{});
  }

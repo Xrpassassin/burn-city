@@ -1,9 +1,36 @@
 import { chainCity } from './chain-city.mjs';
 
+const cityList = value => Array.isArray(value) && value.every(id => typeof id === 'string' && id.length > 0);
+
+async function readRoutes() {
+  // Keep the original first deadline. Only a transport failure gets a second GET.
+  for (const ms of [12000, 4000]) {
+    const signal = AbortSignal.timeout(ms);
+    let response;
+    try {
+      response = await fetch('/api/universe/routes', { cache: 'no-store', signal });
+    } catch (error) {
+      if (error instanceof TypeError || error?.name === 'TimeoutError' || signal.aborted) continue;
+      return null;
+    }
+    if (!response.ok) return null;
+    try {
+      const data = await response.json();
+      if (data === false) return false;
+      if (!cityList(data?.landingCities) ||
+          (data.railCities !== undefined && !cityList(data.railCities)) ||
+          (data.fullCityPreview !== undefined && !cityList(data.fullCityPreview))) return null;
+      return data;
+    } catch {
+      if (!signal.aborted) return null;
+    }
+  }
+  return null;
+}
+
 let pending;
 export function universeRoutes() {
-  return pending ||= fetch('/api/universe/routes', { cache: 'no-store', signal: AbortSignal.timeout(12000) })
-    .then(r => r.ok ? r.json() : null).catch(() => null);
+  return pending ||= readRoutes();
 }
 
 export function enabledPlanet(id, routes) {

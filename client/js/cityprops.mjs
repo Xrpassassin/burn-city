@@ -10,7 +10,7 @@ import { createPiratePartyBarge } from './pirate-party-barge.mjs';
 import { createChickenWaterfront } from './chicken-run-waterfront.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { propBudget, layoutShops, shopPropFootprints, doorStep, pigeonHomes, pigeonStep, flyPos, duckPos, hash } from './cityprops-core.mjs';
+import { propBudget, layoutShops, shopPropFootprints, doorStep, doorNearest, pigeonHomes, pigeonStep, flyPos, duckPos, hash } from './cityprops-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 const ASSETS = new URL('../assets/props/', import.meta.url);
@@ -188,19 +188,13 @@ async function init() {
 
   const WATER = .22;   // lake surface height (estate.js)
   const cam = c.C, pp = new THREE.Vector3(); let last = performance.now(), T = 0;
-  // nearest person to a door: the player, or a Main Street shopper (who has to be right at the door, +2 m)
-  const nearestTo = (x, z) => {
-    let d = Infinity; const pos = c.P && c.P.pos; if (pos) d = Math.hypot(pos.x - x, pos.z - z);
-    const sm = L.shopperMesh; if (sm) { const a = sm.instanceMatrix.array; for (let i = 0; i < sm.count; i++) { const o = i * 16; if (a[o] * a[o] + a[o + 1] * a[o + 1] + a[o + 2] * a[o + 2] < 1e-6) continue; const e = Math.hypot(a[o + 12] - x, a[o + 14] - z) + 2; if (e < d) d = e; } }
-    return d;
-  };
   function tick() {
     requestAnimationFrame(tick); if (window.__cityPaused) { partyBarge?.update(0, pp, false); return; }
     const now = performance.now(), dt = Math.min(.1, (now - last) / 1000); last = now; T += dt;
     cam.getWorldPosition(pp);
     // doors
     let moved = false;
-    for (const d of lay.doors) { const o = doorStep(d.open, nearestTo(d.x, d.z), dt); if (o !== d.open) { d.open = o; moved = true; } }
+    for (const d of lay.doors) { const o = doorStep(d.open, doorNearest(d, c.P?.pos, window.__cityCitizens, L.shopperMesh), dt); if (o !== d.open) { d.open = o; moved = true; } }
     if (moved) drawDoors();
     for (const k of [DF, DA, DB, VM, AM]) k.cull(pp, B.cullShops);
     // pigeons

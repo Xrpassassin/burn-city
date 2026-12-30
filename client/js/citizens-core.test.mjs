@@ -173,3 +173,12 @@ console.log('citizens-core ok:', ids.length, 'models,', idx.citizens.length, 'li
   assert.equal(citizenChatActivity('maya',{entry:{activity:'Home for the evening'}},[row],true),'Home for the evening');
   assert.equal(citizenChatActivity('maya',null,null,false),'');
 }
+
+{ // ambient paint excludes genuinely offscreen head anchors; transform retains center
+ const {ambientCitizenPaintable,ambientCitizenTransform}=await import('./citizens-core.mjs');
+ for(const point of [{x:0,y:0,z:0},{x:-.999,y:.2,z:.99},{x:.99,y:-.99,z:-1}])assert.equal(ambientCitizenPaintable(point),true);
+ for(const point of [{x:-1,y:0,z:0},{x:1.01,y:0,z:0},{x:0,y:1,z:0},{x:0,y:-1.01,z:0},{x:0,y:0,z:1},{x:0,y:0,z:-1.01},{x:NaN,y:0,z:0},{x:0,y:Infinity,z:0}])assert.equal(ambientCitizenPaintable(point),false);
+ assert.equal(ambientCitizenTransform(160,100,320),'translate(160px,100px) translate(clamp(-156px,-50%,calc(156px - 100%)),-100%)');
+ assert.equal(ambientCitizenTransform(5,120,320),'translate(5px,120px) translate(clamp(-1px,-50%,calc(311px - 100%)),-100%)');
+ assert.equal(ambientCitizenTransform(315,120,320),'translate(315px,120px) translate(clamp(-311px,-50%,calc(1px - 100%)),-100%)');
+}

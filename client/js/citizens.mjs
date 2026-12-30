@@ -24,7 +24,7 @@ const koView = (a, now) => {
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, sharedResidentRequired, sharedResidentRow, SHARED_OFFICER, socialResidentSlots, sharedSocialPair, sharedSocialActivity, sharedRoutineActivity, validSharedRoutine, validSharedWithdrawal, sharedOfficerActivity, validOfficerRoutine, preserveSocialLocal, restoreSocialLocal, citizenRenderYaw } from './citizens-core.mjs';
+import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, sharedResidentRequired, sharedResidentRow, SHARED_OFFICER, socialResidentSlots, sharedSocialPair, sharedSocialActivity, sharedRoutineActivity, validSharedRoutine, validSharedWithdrawal, sharedOfficerActivity, validOfficerRoutine, preserveSocialLocal, restoreSocialLocal, citizenRenderYaw, ambientCitizenPaintable, ambientCitizenTransform } from './citizens-core.mjs';
 import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, MOTION, wrap, stepCitizenChatPose, sharedSocialFrameDelta, stepSharedSocialMotion } from './citizens-motion.mjs';
 import { DISTRICT_CAST, districtTargets, makeDistrict } from './citizens-district.mjs';
 import { activeNpcChatAgent, syncSharedNpcChat } from './npc-chat.mjs';
@@ -217,6 +217,10 @@ async function init() {
   // DOM name tags + dialogue for named citizens
   const css = document.createElement('style'); css.textContent = `.czTag{position:fixed;left:0;top:0;pointer-events:none;z-index:4;font:700 11px system-ui;color:#ffe2b8;text-shadow:0 0 4px #000;white-space:nowrap;transform:translate(-50%,-100%)}
 .czBub{position:fixed;left:0;top:0;pointer-events:none;z-index:4;max-width:220px;background:#16101ae6;border:1px solid #ff9b4a88;color:#fff;border-radius:10px;padding:6px 9px;font:12px/1.3 system-ui;opacity:0;transition:opacity .4s}.czBub.on{opacity:1}
+/* Intrinsic text widths fit even a narrow viewport. Only actor overlays use
+   the clamped transform; independent signs keep their original styling. */
+.czTag.czAmbient{box-sizing:border-box;width:max-content;max-width:calc(100vw - 8px);white-space:normal;overflow-wrap:anywhere;text-align:center}
+.czBub.czAmbient{max-width:min(220px,calc(100vw - 28px));overflow-wrap:anywhere}
 /* The chat sheet already names the speaker and shows the full reply. Keep
    the world and its ambient timers running, but unpaint only actor overlays
    for the duration of the real dialog (not unrelated world/location signs). */
@@ -224,9 +228,10 @@ body:has(> #npcChat:not([hidden])) > .czAmbient{visibility:hidden!important}
 /* Only a real shared reaction can reappear over a paused chat; unrelated
    ambient dialogue stays suppressed. A normal chat remains unchanged. */
 .czTag.czSharedSocial{white-space:pre;text-align:center;line-height:1.15}
+.czTag.czAmbient.czSharedSocial{white-space:pre-wrap}
 .czTag.czSharedStartled{color:#ffe2b8;background:#231711df;border:1px solid #a8673d;border-radius:5px;padding:2px 5px}
 body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedStartled{visibility:visible!important}
-@media (max-width:600px){.czBub{max-width:160px;font-size:10.5px}.czTag{font-size:9.5px}}`; document.head.append(css);
+@media (max-width:600px){.czBub{max-width:160px;font-size:10.5px}.czBub.czAmbient{max-width:min(160px,calc(100vw - 28px))}.czTag{font-size:9.5px}}`; document.head.append(css);
   const addTag = a => { a.tag = document.createElement('div'); a.tag.className = 'czTag czAmbient'; a.bub = document.createElement('div'); a.bub.className = 'czBub czAmbient'; document.body.append(a.tag, a.bub); a.next = 0; };
   for (const a of agents) if (a.named || a.mind || a.sharedSocialId) addTag(a);
   const districtAgents = district ? new Map(agents.filter(a => a.named).map(a => [a.named.id, a])) : null;
@@ -576,9 +581,10 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
     let crowdTags = 0;
     for (const a of agents) if (a.named || a.mind || a.sharedSocialId) {
       const d = Math.hypot(a.x - cx, a.z - cz); v.set(a.x, a.y + 2.15, a.z).project(cam); const on = !a.hidden && (a.named || a.mind || a.sharedSocial) && d < (a.named || a.sharedSocial ? 28 : 9) && (a.named || a.sharedSocial || crowdTags++ < 4) && v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
-      a.tag.style.display = a.bub.style.display = on ? '' : 'none'; if (!on) continue;
+      const paint=on&&ambientCitizenPaintable(v);
+      a.tag.style.display = a.bub.style.display = paint ? '' : 'none'; if (!on) continue;
       const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H; a.tag.classList.toggle('czSharedSocial',!!a.sharedSocial); a.tag.textContent = a.sharedSocial?a.sharedSocialProfile.name+'\n'+a.sharedLifeActivity:(a.named?.name || a.mind.profile.name) + (a.named?.faction ? ' · ' + a.named.faction : '') + (a.sharedLifeActivity || a.entry?.activity || a.lifeState ? ' · ' + (a.sharedLifeActivity || a.entry?.activity || a.lifeState) : '');
-      a.tag.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`; a.bub.style.transform = `translate(${x}px,${y - 16}px) translate(-50%,-100%)`;
+      if(paint){a.tag.style.transform=ambientCitizenTransform(x,y,W);a.bub.style.transform=ambientCitizenTransform(x,y-16,W);}
       if(a.sharedSocial||['startled','observing','reassured','withdrawing'].includes(a.sharedResidentState)||a.named?.id===SHARED_OFFICER.id){a.bub.classList.remove('on');a.bub.textContent='';a.hideAt=0;continue;}
       if (d < 10 && now > a.next) { const D = a.named?.dialogue || []; const line = district?.recall(a.named?.id) || a.pending || (a.arrived && recallLine(a.memory, a.place)) || (a.mind && (P && Math.hypot(P.x-a.x,P.z-a.z)<6 ? npcGreeting(a.mind, a.place || a.lifeTarget?.id || 'spawn') : npcRecall(a.mind, a.place || a.lifeTarget?.id || 'spawn'))) || D[(Math.random() * D.length) | 0]; a.pending = null; if (line) { a.bub.textContent = line; a.bub.classList.add('on'); a.hideAt = now + 5000; } a.next = now + 9000 + Math.random() * 6000; }
       if (a.hideAt && now > a.hideAt) { a.bub.classList.remove('on'); a.hideAt = 0; }

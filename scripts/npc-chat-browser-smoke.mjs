@@ -113,6 +113,19 @@ try {
       assert.equal(await page.locator('#npcChat input').inputValue(),'How is your morning going?');
       assert.equal(sent.length,0,'native starter only prepares editable text, never sends');
       await page.screenshot({path:join(OUT,v.name+'-starter.png')});
+      // Repeat a native pick on Maya's exposed upper body while composing.
+      const y2 = Math.round(y - vp.height * .08);
+      const exposed = await page.evaluate(([x,y])=>document.elementFromPoint(x,y)?.id==='c',[x,y2]);
+      console.log(v.name, 'upper body', x,y2, 'sheet top',box.y, 'exposed',exposed);
+      if (v.name!=='phone-landscape') assert(exposed,'Maya must be tappable above the sheet');
+      if (exposed) {
+        const misses = await page.evaluate(()=>window.__missed||0);
+        if (touch) await page.touchscreen.tap(x,y2); else await page.mouse.click(x,y2);
+        await page.screenshot({path:join(OUT,v.name+'-repick.png')});
+        assert.equal(await page.evaluate(()=>window.__missed||0),misses,'repeat pick handled');
+        assert.equal(await page.locator('#npcChat input').inputValue(),'How is your morning going?','repeat pick preserves draft');
+        assert.equal(sent.length,0);
+      }
       assert.equal(await starters.getByRole('button',{name:'Ask about the city'}).isDisabled(),true,'native starter cannot overwrite a draft');
       await page.locator('#npcChat input').fill('');
       assert.equal(await greeting.isEnabled(),true,'empty draft restores choice');

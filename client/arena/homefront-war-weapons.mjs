@@ -73,6 +73,32 @@ export const CLASS_CONFIG = {
   },
 };
 
+export const SCOPE_LEVELS = {
+  scout: [
+    { zoom: 4, fov: 22 },
+    { zoom: 8, fov: 12 },
+    { zoom: 12, fov: 8 },
+  ],
+  optic: [
+    { zoom: 2, fov: 42 },
+    { zoom: 4, fov: 24 },
+  ],
+};
+export const BASE_AIM_FOV = 74;
+
+export function zoomSensitivityScale(currentFov, baseFov = BASE_AIM_FOV) {
+  const rad = Math.PI / 360;
+  return Math.min(1, Math.tan(currentFov * rad) / Math.tan(baseFov * rad));
+}
+
+// Place a sight on the camera's forward axis. Rotation pivots around this point.
+export function deriveAdsPosition(sight, z, rotation = null, target = new THREE.Vector3()) {
+  target.copy(sight);
+  if (rotation) target.applyQuaternion(rotation);
+  const depth = z + sight.z;
+  return target.set(-target.x, -target.y, depth - target.z);
+}
+
 export class FirstPersonRig {
   constructor(camera) {
     this.camera = camera;
@@ -96,6 +122,7 @@ export class FirstPersonRig {
     this.attachments = { suppressor: false, ext_mag: false, optic: false };
     this._buildAll();
     this._attachModMounts();
+    this._buildAlignedSights();
     this._buildMuzzleFlash();
     this.setMode('rifleman');
   }
@@ -129,13 +156,9 @@ export class FirstPersonRig {
     const grip = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.098, 0.044), polymerMat);
     grip.position.set(0, -0.072, 0.042);
     grip.rotation.x = 0.30;
-    const rearSightL = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.018, 0.022), metalDark);
-    rearSightL.position.set(-0.012, 0.058, 0.02);
-    const rearSightR = rearSightL.clone();
-    rearSightR.position.x = 0.012;
     const slingFront = new THREE.Mesh(new THREE.TorusGeometry(0.010, 0.0022, 6, 10), metalBrushed);
     slingFront.position.set(-0.028, -0.012, -0.34);
-    m.add(upperBevel, ejectPort, trigGuard, trigger, grip, rearSightL, rearSightR, slingFront);
+    m.add(upperBevel, ejectPort, trigGuard, trigger, grip, slingFront);
 
     // Picatinny top rail + vented barrel shroud
     if (kind === 'rifleman') {
@@ -149,12 +172,6 @@ export class FirstPersonRig {
         vent.position.set(0, 0.026, -0.36 - i * 0.05);
         m.add(vent);
       }
-      // Hooded front sight
-      const hood = new THREE.Mesh(new THREE.TorusGeometry(0.013, 0.0025, 6, 12), metalDark);
-      hood.position.set(0, 0.050, -0.62);
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.016, 0.003), metalBrushed);
-      post.position.set(0, 0.048, -0.62);
-      m.add(hood, post);
     } else if (kind === 'engineer') {
       this._addPicatinnyRail(m, 0.0, -0.22, 0.058, metalDark, 8);
       const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.025, 0.18, 10), metalDark);
@@ -194,7 +211,7 @@ export class FirstPersonRig {
     const dotMat = new THREE.MeshBasicMaterial({ color: 0xff3a2f });
 
     const mountZ = { rifleman: -0.78, engineer: -0.56, scout: -0.84, medic: -0.60 };
-    const opticPos = { rifleman: [0, 0.068, -0.10], engineer: [0, 0.074, -0.12], medic: [0, 0.070, -0.12] };
+    const opticPos = { rifleman: [0, 0.094, -0.10], engineer: [0, 0.096, -0.12], medic: [0, 0.094, -0.12] };
     const extMagPos = { rifleman: [0, -0.095, -0.14], engineer: [0, -0.105, -0.17], scout: [0, -0.092, -0.14], medic: [0, -0.115, -0.16] };
 
     for (const [k, z] of Object.entries(mountZ)) {
@@ -269,12 +286,96 @@ export class FirstPersonRig {
         dot.position.set(0, 0.019, 0.014);
         const retRing = new THREE.Mesh(new THREE.RingGeometry(0.0065, 0.0082, 16), dotMat);
         retRing.position.set(0, 0.019, 0.014);
-        og.add(base, hoodTop, sideL, sideR, knob, lens, dot, retRing);
+        const riser = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.036, 0.060), metalDark);
+        riser.position.y = -0.022;
+        og.add(base, riser, hoodTop, sideL, sideR, knob, lens, dot, retRing);
+        og.userData.aimPoint = dot.position.clone();
         og.visible = false;
         m.add(og);
         m.userData.opticMesh = og;
       }
     }
+  }
+
+  _buildAlignedSights() {
+    const metal = new THREE.MeshStandardMaterial({ color: 0x2b3035, roughness: 0.48, metalness: 0.65 });
+    const beadMat = new THREE.MeshBasicMaterial({ color: 0xffd77a, toneMapped: false });
+    const definitions = {
+      rifleman: { frontZ: -0.70, rearZ: -0.08, tipY: 0.108, adsZ: -0.60 },
+      engineer: { frontZ: -0.53, rearZ: -0.08, tipY: 0.112, adsZ: -0.60 },
+      medic:    { frontZ: -0.53, rearZ: -0.08, tipY: 0.108, adsZ: -0.58 },
+      scout:    { frontZ: -0.68, rearZ: -0.08, tipY: 0.130, adsZ: -0.60 },
+    };
+    for (const [kind, d] of Object.entries(definitions)) {
+      const m = this.models[kind];
+      const iron = new THREE.Group();
+      iron.name = 'iron-sights';
+      const beadR = 0.0040;
+      const postBottom = 0.035;
+      const postTop = d.tipY - beadR;
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.0044, postTop - postBottom, 0.006), metal);
+      post.position.set(0, (postTop + postBottom) * 0.5, d.frontZ);
+      const bead = new THREE.Mesh(new THREE.SphereGeometry(beadR, 10, 8), beadMat);
+      bead.position.set(0, d.tipY - beadR, d.frontZ);
+      const rearBaseTop = d.tipY - 0.012;
+      const rearBaseBottom = 0.052;
+      const rearStemH = rearBaseTop - 0.004 - rearBaseBottom;
+      const rearBase = new THREE.Mesh(new THREE.BoxGeometry(0.010, rearStemH, 0.008), metal);
+      rearBase.position.set(0, rearBaseBottom + rearStemH * 0.5, d.rearZ);
+      const rearBridge = new THREE.Mesh(new THREE.BoxGeometry(0.030, 0.004, 0.008), metal);
+      rearBridge.position.set(0, rearBaseTop - 0.002, d.rearZ);
+      iron.add(rearBridge);
+      const earH = 0.016;
+      const earL = new THREE.Mesh(new THREE.BoxGeometry(0.0045, earH, 0.010), metal);
+      earL.position.set(-0.013, rearBaseTop + earH * 0.5, d.rearZ);
+      const earR = earL.clone();
+      earR.position.x = 0.013;
+      iron.add(post, bead, rearBase, earL, earR);
+      m.add(iron);
+
+      const ud = m.userData;
+      ud.ironSights = iron;
+      ud.frontBead = bead;
+      ud.frontSightTip = new THREE.Vector3(0, d.tipY, d.frontZ);
+      ud.rearSightCenter = new THREE.Vector3(0, d.tipY, d.rearZ);
+      ud.ironAdsPos = deriveAdsPosition(ud.frontSightTip, d.adsZ);
+      if (ud.opticMesh) {
+        ud.opticAimPoint = ud.opticMesh.position.clone().add(ud.opticMesh.userData.aimPoint);
+        ud.opticAdsPos = deriveAdsPosition(ud.opticAimPoint, d.adsZ);
+      }
+      if (kind === 'scout') {
+        // The Scout raises its integral scope before the optical overlay appears.
+        ud.scopeAimPoint = new THREE.Vector3(0, 0.092, -0.28);
+        ud.scopeAdsPos = deriveAdsPosition(ud.scopeAimPoint, d.adsZ);
+        iron.visible = false;
+      }
+      ud.adsArmRest = [ud.leftArm, ud.rightArm].filter(Boolean).map(a => ({ arm: a, pos: a.position.clone() }));
+    }
+    this._updateSightSelection();
+  }
+
+  _activeSight(m) {
+    const ud = m.userData;
+    if (ud.scopeAimPoint) return { point: ud.scopeAimPoint, pos: ud.scopeAdsPos };
+    if (this.attachments.optic && ud.opticAimPoint) return { point: ud.opticAimPoint, pos: ud.opticAdsPos };
+    if (ud.frontSightTip) return { point: ud.frontSightTip, pos: ud.ironAdsPos };
+    return null;
+  }
+
+  _updateSightSelection() {
+    for (const [kind, m] of Object.entries(this.models)) {
+      const sight = this._activeSight(m);
+      if (!sight) continue;
+      m.userData.adsPos.copy(sight.pos);
+      if (m.userData.ironSights) {
+        m.userData.ironSights.visible = kind !== 'scout' && !(this.attachments.optic && m.userData.opticAimPoint);
+      }
+    }
+  }
+
+  _muzzlePosition(m, y, z, target) {
+    m.updateMatrix();
+    return target.set(0, y, z).applyMatrix4(m.matrix);
   }
 
   setAttachments(att = {}) {
@@ -289,6 +390,7 @@ export class FirstPersonRig {
       if (m.userData.extMagMesh) m.userData.extMagMesh.visible = this.attachments.ext_mag;
       if (m.userData.opticMesh) m.userData.opticMesh.visible = this.attachments.optic;
     }
+    if (this.models.rifleman?.userData.frontSightTip) this._updateSightSelection();
   }
 
   _mats() {
@@ -463,13 +565,6 @@ export class FirstPersonRig {
       muzzleBrake.rotation.x = Math.PI / 2;
       muzzleBrake.position.set(0, 0.036, -0.74);
 
-      const rearSight = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.024, 0.028), m.steelDark);
-      rearSight.position.set(0, 0.068, 0.06);
-      const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.036, 0.014), m.steel);
-      frontSight.position.set(0, 0.066, -0.70);
-      const frontBead = new THREE.Mesh(new THREE.SphereGeometry(0.005, 6, 6), m.brass);
-      frontBead.position.set(0, 0.085, -0.70);
-
       const bolt = new THREE.Group();
       const boltStem = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.055, 8), m.brass);
       boltStem.rotation.z = Math.PI / 2;
@@ -487,7 +582,7 @@ export class FirstPersonRig {
       const rightArm = this._makeArm(m, 1);
       rightArm.position.set(0.085, -0.105, 0.14);
 
-      g.add(butt, grip, forend, band1, band2, receiver, ejectionPort, barrel, muzzleBrake, rearSight, frontSight, frontBead, bolt, clip, leftArm, rightArm);
+      g.add(butt, grip, forend, band1, band2, receiver, ejectionPort, barrel, muzzleBrake, bolt, clip, leftArm, rightArm);
       g.userData = { bolt, clip, leftArm, rightArm, restPos: new THREE.Vector3(0.20, -0.19, -0.36), adsPos: new THREE.Vector3(0, -0.095, -0.27), muzzleZ: -0.78 };
       this.models.rifleman = g;
       this.root.add(g);
@@ -511,9 +606,6 @@ export class FirstPersonRig {
       const barrelTip = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.10, 10), m.steel);
       barrelTip.rotation.x = Math.PI / 2;
       barrelTip.position.set(0, 0.024, -0.58);
-      const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.028, 0.014), m.brass);
-      frontSight.position.set(0, 0.052, -0.53);
-
       const drum = new THREE.Group();
       const drumCore = new THREE.Mesh(new THREE.CylinderGeometry(0.084, 0.084, 0.058, 18), m.steelDark);
       drumCore.rotation.x = Math.PI / 2;
@@ -532,7 +624,7 @@ export class FirstPersonRig {
       const rightArm = this._makeArm(m, 1);
       rightArm.position.set(0.08, -0.10, 0.12);
 
-      g.add(body, topRail, stock, pistolGrip, shroud, barrelTip, frontSight, drum, chHandle, leftArm, rightArm);
+      g.add(body, topRail, stock, pistolGrip, shroud, barrelTip, drum, chHandle, leftArm, rightArm);
       g.userData = { drum, chHandle, leftArm, rightArm, restPos: new THREE.Vector3(0.20, -0.20, -0.34), adsPos: new THREE.Vector3(0, -0.10, -0.25), muzzleZ: -0.64 };
       this.models.engineer = g;
       this.root.add(g);
@@ -681,10 +773,10 @@ export class FirstPersonRig {
     const m = this.models[this.activeMode];
     if (m && this.muzzleGroup) {
       const mz = m.userData.muzzleZ || -0.72;
-      this.muzzleGroup.position.set(m.position.x, m.position.y + 0.036, m.position.z + mz);
+      this._muzzlePosition(m, 0.036, mz, this.muzzleGroup.position);
       this.muzzleGroup.rotation.z = Math.random() * Math.PI * 2;
       this.muzzleGroup.visible = true;
-      this.muzzleLight.position.set(m.position.x, m.position.y + 0.06, m.position.z + mz - 0.08);
+      this._muzzlePosition(m, 0.06, mz - 0.08, this.muzzleLight.position);
       this.muzzleLight.intensity = 3.8;
     }
   }
@@ -720,7 +812,7 @@ export class FirstPersonRig {
       if (this.muzzleLight) this.muzzleLight.intensity = frac * (this.attachments?.suppressor ? 1.1 : 5.2);
       if (this.muzzleGroup) {
         const mz = m.userData.muzzleZ || -0.72;
-        this.muzzleGroup.position.set(m.position.x, m.position.y + 0.036, m.position.z + mz);
+        this._muzzlePosition(m, 0.036, mz, this.muzzleGroup.position);
         this.muzzleGroup.visible = this.muzzleFlashT > 0;
         const sc = 0.72 + frac * 0.68;
         this.muzzleGroup.scale.set(sc, sc, sc);
@@ -729,26 +821,59 @@ export class FirstPersonRig {
 
     const targetAds = (isAds && !this.reloading && m.userData.adsPos) ? 1 : 0;
     this.adsAmount += (targetAds - this.adsAmount) * Math.min(1, dt * 16);
+    if (Math.abs(targetAds - this.adsAmount) < 0.001) this.adsAmount = targetAds;
+    if (this.recoilKick < 0.001) this.recoilKick = 0;
+    if (Math.abs(this.recoilRoll) < 0.0001) this.recoilRoll = 0;
 
     const targetSprint = (opts.sprinting && isMoving && !isAds && !this.reloading) ? 1 : 0;
     this.sprintAmount += (targetSprint - this.sprintAmount) * Math.min(1, dt * 9.5);
+    if (Math.abs(targetSprint - this.sprintAmount) < 0.001) this.sprintAmount = targetSprint;
 
     this.bobT += dt * (isMoving ? (opts.sprinting ? 11.4 : 7.8) : 1.5);
-    const bobScale = (1 - this.adsAmount * 0.90) * (isMoving ? (1 + this.sprintAmount * 0.75) : 0.14);
+    const bobScale = isMoving ? (1 + this.sprintAmount * 0.75) : 0.14;
     const bobX = Math.cos(this.bobT) * 0.013 * bobScale;
     const bobY = Math.abs(Math.sin(this.bobT)) * 0.015 * bobScale;
 
+    const a = this.adsAmount;
     const rest = m.userData.restPos;
-    const ads = m.userData.adsPos || rest;
-    m.position.lerpVectors(rest, ads, this.adsAmount);
-    m.position.x += bobX - this.sprintAmount * 0.042;
-    m.position.y -= bobY + this.sprintAmount * 0.062;
-    m.position.z += this.recoilKick * 0.072 + this.sprintAmount * 0.025;
-    m.rotation.set(
+    const hipPos = (this._hipPos ||= new THREE.Vector3()).copy(rest);
+    hipPos.x += bobX - this.sprintAmount * 0.042;
+    hipPos.y -= bobY + this.sprintAmount * 0.062;
+    hipPos.z += this.recoilKick * 0.072 + this.sprintAmount * 0.025;
+    const hipEuler = (this._hipEuler ||= new THREE.Euler()).set(
       this.recoilKick * 0.175 - this.sprintAmount * 0.19,
       this.sprintAmount * 0.34,
       this.recoilRoll + this.sprintAmount * 0.15
     );
+
+    const sight = this._activeSight(m);
+    if (sight && a > 0) {
+      // Very small ADS bob and recoil rotate the weapon around its sight tip.
+      // Recoil kick decays to zero, leaving both sights on the camera axis.
+      const movingAmp = isMoving ? 1 : 0;
+      const adsEuler = (this._adsEuler ||= new THREE.Euler()).set(
+        this.recoilKick * 0.045 + Math.sin(this.bobT * 2) * 0.003 * movingAmp,
+        Math.cos(this.bobT) * 0.004 * movingAmp,
+        this.recoilRoll * 0.45 + Math.cos(this.bobT) * 0.010 * movingAmp
+      );
+      const hq = (this._hipQ ||= new THREE.Quaternion()).setFromEuler(hipEuler);
+      const aq = (this._adsQ ||= new THREE.Quaternion()).setFromEuler(adsEuler);
+      m.quaternion.copy(hq).slerp(aq, a);
+      const adsPos = deriveAdsPosition(
+        sight.point, sight.pos.z + this.recoilKick * 0.025, aq,
+        (this._adsTemp ||= new THREE.Vector3())
+      );
+      m.position.lerpVectors(hipPos, adsPos, a);
+    } else {
+      m.position.copy(hipPos);
+      m.rotation.copy(hipEuler);
+    }
+
+    if (!this.reloading && m.userData.adsArmRest) {
+      for (const { arm, pos } of m.userData.adsArmRest) {
+        arm.position.set(pos.x * (1 + a * 0.35), pos.y - a * 0.055, pos.z - a * 0.12);
+      }
+    }
 
     if (this.reloading) {
       const p = Math.min(1, this.reloadProgress);

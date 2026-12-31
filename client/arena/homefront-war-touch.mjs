@@ -32,6 +32,7 @@ export function createWarTouchControls(app) {
     dive: false,
     fire: false,
     ads: false,
+    steady: false,
     lookId: null,
     joyId: null,
     joyOrigin: null,
@@ -82,6 +83,10 @@ export function createWarTouchControls(app) {
       ${btn('hf-t-rotate', 'ROTATE')}
       ${btn('hf-t-bomb', 'BOMB')}
     </div>
+    <div id="hf-scope-controls" hidden>
+      ${btn('hf-t-scope-zoom', '4×')}
+      ${btn('hf-t-scope-steady', 'STEADY', 'hold')}
+    </div>
     ${btn('hf-t-use', 'USE', 'ctx')}
     ${btn('hf-t-breach', 'BREACH', 'ctx')}
   `;
@@ -123,6 +128,7 @@ export function createWarTouchControls(app) {
     state.dive = false;
     state.fire = false;
     state.ads = false;
+    state.steady = false;
     state.jumpQueued = false;
     app.mouseDown = false;
     app.adsDown = false;
@@ -175,7 +181,7 @@ export function createWarTouchControls(app) {
     joyEl.addEventListener(n, e => { if (e.pointerId === state.joyId) clearJoy(); });
   }
 
-  const lookSens = () => (app.adsDown && app.cls === 'scout' ? 0.0034 : 0.0056);
+  const lookSens = () => 0.0056 * (app.getLookSensitivityScale?.() ?? 1);
 
   const onCanvasDown = e => {
     if (!app.deployed) return;
@@ -233,7 +239,7 @@ export function createWarTouchControls(app) {
       const av = app.vehicleMgr.vehicles.get(app.activeVehicleId);
       if (av && av.type === 'aircraft') app.dropAircraftBomb(av);
     }
-  }, () => { state.ads = false; app.adsDown = false; });
+  }, () => { state.ads = false; app.adsDown = false; state.steady = false; });
   hold(root.querySelector('#hf-t-fire'), () => {
     state.fire = true;
     app.mouseDown = true;
@@ -265,6 +271,22 @@ export function createWarTouchControls(app) {
   });
   tap(root.querySelector('#hf-t-nade'), () => app.useSecondary());
   tap(root.querySelector('#hf-t-tool'), () => app.toggleTool());
+  const scopeControls = root.querySelector('#hf-scope-controls');
+  const scopeZoom = root.querySelector('#hf-t-scope-zoom');
+  const scopeSteady = root.querySelector('#hf-t-scope-steady');
+  // Use pointer-down for reliable multi-touch while the other finger holds ADS.
+  scopeZoom.addEventListener('pointerdown', e => {
+    stop(e);
+    app.cycleScopeZoom?.(1, true);
+  });
+  scopeZoom.addEventListener('click', e => {
+    e.stopPropagation();
+    e.preventDefault();
+    // Keyboard/assistive activation has no preceding pointer event.
+    if (e.detail === 0) app.cycleScopeZoom?.(1, true);
+  });
+  hold(scopeSteady, () => { state.steady = true; }, () => { state.steady = false; });
+
   tap(root.querySelector('#hf-t-use'), () => {
     app.interact();
   });
@@ -322,6 +344,20 @@ export function createWarTouchControls(app) {
   const sync = () => {
     const show = !!app.deployed;
     root.hidden = !show;
+    const scoped = !!(show && app._isScopedAiming?.());
+    if (scopeControls.hidden === scoped) scopeControls.hidden = !scoped;
+    if (!scoped) {
+      state.steady = false;
+      scopeSteady.classList.remove('on');
+    } else {
+      const level = app._scopeLevel();
+      const label = level.zoom + '×';
+      if (scopeZoom.textContent !== label) {
+        scopeZoom.textContent = label;
+        scopeZoom.setAttribute('aria-label', 'Scope zoom ' + label + '. Tap to change magnification');
+      }
+      scopeSteady.classList.toggle('on', !!app.holdingBreath);
+    }
     root.classList.toggle('in-vehicle', !!(app.inTruck || app.activeVehicleId));
     root.classList.toggle('in-truck', !!app.inTruck);
     root.classList.toggle('on-arty', !!app.onArtillery);

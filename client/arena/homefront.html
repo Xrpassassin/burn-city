@@ -63,7 +63,7 @@
     box-shadow: 0 0 3px rgba(0,0,0,0.9), 0 0 1px rgba(0,0,0,0.95);
     transition: opacity .12s ease, transform .09s ease, background .09s ease;
   }
-  #crosshair.ads { opacity: 0.14; transform: translate(-50%, -50%) scale(0.55); }
+  #crosshair.ads { opacity: 0; transform: translate(-50%, -50%) scale(0.55); }
   #crosshair.hit { background: #ff483b; transform: translate(-50%, -50%) scale(1.75); }
   #ads-vignette {
     position: fixed; inset: 0; pointer-events: none; z-index: 8; opacity: 0;
@@ -94,15 +94,68 @@
     100% { opacity: 0; transform: translateY(-10px); }
   }
 
-  /* Scout Dark-Vignette Mil-Dot Sniper Scope */
+  /* High-resolution optical scope */
   #scope-overlay {
-    position: fixed; inset: 0; pointer-events: none; z-index: 18; opacity: 0; transition: opacity .12s;
-    background: radial-gradient(circle at 50% 50%, transparent 0 31%, rgba(0,0,0,0.97) 33% 100%);
+    --scope-size: min(92vh, 94vw);
+    position: fixed; inset: 0; pointer-events: none; z-index: 18; opacity: 0;
+    overflow: hidden; transition: none; background: transparent;
   }
   #scope-overlay.active { opacity: 1; }
-  #scope-overlay .h-line, #scope-overlay .v-line { position: absolute; background: rgba(12,12,12,0.88); }
-  #scope-overlay .h-line { left: 18%; right: 18%; top: 50%; height: 1.5px; }
-  #scope-overlay .v-line { top: 10%; bottom: 10%; left: 50%; width: 1.5px; }
+  #scope-lens {
+    position: absolute; left: 50%; top: 50%; width: var(--scope-size); height: var(--scope-size);
+    box-sizing: border-box; border-radius: 50%;
+    transform: translate(-50%, -50%) scale(1.12);
+    border: 2px solid rgba(18, 22, 23, .96);
+    box-shadow: 0 0 0 3px rgba(155, 174, 178, .16), 0 0 0 200vmax rgba(5, 7, 9, .975),
+      inset 0 0 34px 12px rgba(2, 7, 10, .62), inset 0 0 5px 2px rgba(0, 0, 0, .9);
+    background:
+      linear-gradient(135deg, rgba(190, 225, 235, .10) 0%, transparent 24%, transparent 73%, rgba(150, 195, 210, .055) 100%),
+      radial-gradient(circle at center, transparent 58%, rgba(7, 16, 20, .10) 76%, rgba(3, 8, 11, .42) 100%);
+    transition: transform .24s cubic-bezier(.2,.75,.25,1);
+  }
+  #scope-overlay.active #scope-lens { transform: translate(-50%, -50%) scale(1); }
+  #scope-lens::before {
+    content: ''; position: absolute; inset: 2px; border-radius: 50%;
+    border-top: 1.5px solid rgba(225,244,250,.32);
+    border-left: 1.5px solid rgba(225,244,250,.20);
+    border-bottom: 1px solid rgba(180,215,225,.12);
+    pointer-events: none;
+  }
+  #scope-lens svg { position: absolute; inset: -2px; width: calc(100% + 4px); height: calc(100% + 4px); overflow: visible; }
+  .scope-readouts {
+    position: absolute; left: 18%; right: 18%; bottom: 15%;
+    display: flex; justify-content: space-between; align-items: center;
+    font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: #f1f0df; letter-spacing: .04em; font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 2px #000, 0 0 4px rgba(0,0,0,.9);
+  }
+  .scope-readouts span { padding: 5px 8px; border-radius: 6px; background: rgba(8,12,14,.38); }
+  #scope-overlay.tactical { --scope-size: min(94vh, 96vw); }
+  html.hf-touch-on #scope-overlay { --scope-size: min(90vh, 100vw); }
+  @media (orientation: landscape) and (max-height: 500px) {
+    html.hf-touch-on #scope-overlay { --scope-size: 94vh; }
+    .scope-readouts { bottom: 13%; left: 12%; right: 12%; font-size: 10px; }
+    .scope-readouts span { padding: 3px 5px; }
+  }
+  #hf-scope-controls { display: none; }
+  html.hf-touch-on #hf-scope-controls:not([hidden]) {
+    display: flex; position: absolute; left: auto;
+    right: calc(12px + env(safe-area-inset-right));
+    top: calc(68px + env(safe-area-inset-top)); bottom: auto;
+    flex-direction: row; gap: 8px; pointer-events: none; z-index: 3;
+  }
+  html.hf-touch-on #hf-scope-controls .hf-tbtn {
+    min-width: 52px; min-height: 44px; border-radius: 999px; padding: 0 13px;
+    background: rgba(14,18,22,.62); backdrop-filter: blur(4px);
+  }
+  html.hf-touch-on #hf-scope-controls .hf-tbtn.on { background: rgba(243,166,59,.42); border-color: #ffbd66; }
+  @media (orientation: portrait) {
+    html.hf-touch-on #hf-scope-controls:not([hidden]) { top: calc(136px + env(safe-area-inset-top)); }
+  }
+  html.hf-touch-on:has(#hf-tac-drawer:not([hidden])) #hf-scope-controls { display: none; }
+  @media (prefers-reduced-motion: reduce) {
+    #scope-lens, #scope-overlay.active #scope-lens { transition: none; }
+  }
 
   /* Bottom-Left: Circular Tactical Minimap + Class + Survival Bars */
   #hud-bl {
@@ -766,7 +819,7 @@
 <div id="ads-vignette"></div>
 <div id="damage-vignette"></div>
 <div id="bleed-vignette"></div>
-<div id="scope-overlay"><div class="h-line"></div><div class="v-line"></div></div>
+<div id="scope-overlay" aria-hidden="true"><div id="scope-lens"><svg viewBox="0 0 1000 1000" aria-hidden="true" focusable="false"><defs><clipPath id="scope-clip"><circle cx="500" cy="500" r="497"/></clipPath></defs><g clip-path="url(#scope-clip)" fill="none" stroke="#090d0e"><path d="M4 500H185 M815 500H996 M500 4V185 M500 815V996" stroke-width="7" opacity=".94"/><path d="M185 500H815 M500 185V815" stroke-width="1.35"/><circle cx="248" cy="500" r="3.1" fill="#090d0e" stroke="none"/><circle cx="500" cy="248" r="3.1" fill="#090d0e" stroke="none"/><circle cx="290" cy="500" r="3.1" fill="#090d0e" stroke="none"/><circle cx="500" cy="290" r="3.1" fill="#090d0e" stroke="none"/><circle cx="332" cy="500" r="3.1" fill="#090d0e" stroke="none"/><circle cx="500" cy="332" r="3.1" fill="#090d0e" stroke="none"/><circle cx="374" cy="500" r="3.1" fill="#090d0e" stroke="none"/><circle cx="500" cy="374" r="3.1" fill="#090d0e" stroke="none"/><circle cx="416" cy="500" r="3.1" fill="#090d0e" stroke="none"/><circle cx="500" cy="416" r="3.1" fill="#090d0e" stroke="none"/><circle cx="458" cy="500" r="3.1" fill="#090d0e" stroke="none"/><circle cx="500" cy="458" r="3.1" fill="#090d0e" stroke="none"/><circle cx="542" cy="500" r="3.1" fill="#090d0e" stroke="none"/><circle cx="500" cy="542" r="3.1" fill="#090d0e" stroke="none"/><circle cx="584" cy="500" r="3.1" fill="#090d0e" stroke="none"/><circle cx="500" cy="584" r="3.1" fill="#090d0e" stroke="none"/><circle cx="626" cy="500" r="3.1" fill="#090d0e" stroke="none"/><circle cx="500" cy="626" r="3.1" fill="#090d0e" stroke="none"/><circle cx="668" cy="500" r="3.1" fill="#090d0e" stroke="none"/><circle cx="500" cy="668" r="3.1" fill="#090d0e" stroke="none"/><circle cx="710" cy="500" r="3.1" fill="#090d0e" stroke="none"/><circle cx="500" cy="710" r="3.1" fill="#090d0e" stroke="none"/><circle cx="752" cy="500" r="3.1" fill="#090d0e" stroke="none"/><circle cx="500" cy="752" r="3.1" fill="#090d0e" stroke="none"/><path d="M269 496V504 M496 269H504" stroke-width="1"/><path d="M311 496V504 M496 311H504" stroke-width="1"/><path d="M353 496V504 M496 353H504" stroke-width="1"/><path d="M395 496V504 M496 395H504" stroke-width="1"/><path d="M437 496V504 M496 437H504" stroke-width="1"/><path d="M479 496V504 M496 479H504" stroke-width="1"/><path d="M521 496V504 M496 521H504" stroke-width="1"/><path d="M563 496V504 M496 563H504" stroke-width="1"/><path d="M605 496V504 M496 605H504" stroke-width="1"/><path d="M647 496V504 M496 647H504" stroke-width="1"/><path d="M689 496V504 M496 689H504" stroke-width="1"/><path d="M731 496V504 M496 731H504" stroke-width="1"/><path d="M478 542H522" stroke-width="1.15" opacity=".85"/><path d="M468 584H532" stroke-width="1.15" opacity=".85"/><path d="M458 626H542" stroke-width="1.15" opacity=".85"/><path d="M448 668H552" stroke-width="1.15" opacity=".85"/><path d="M438 710H562" stroke-width="1.15" opacity=".85"/></g><g fill="#111617" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" font-weight="600"><text x="529" y="547">100</text><text x="539" y="589">200</text><text x="549" y="631">300</text><text x="559" y="673">400</text><text x="416" y="480" text-anchor="middle">2</text><text x="584" y="480" text-anchor="middle">2</text><text x="332" y="480" text-anchor="middle">4</text><text x="668" y="480" text-anchor="middle">4</text><text x="248" y="480" text-anchor="middle">6</text><text x="752" y="480" text-anchor="middle">6</text></g><circle cx="500" cy="500" r="2.2" fill="#d94c35"/></svg><div class="scope-readouts"><span id="scope-magnification">4.0×</span><span id="scope-range">---</span></div></div></div>
 <div id="arty-hud"></div>
 <div id="toast-banner"></div>
 <div id="interact-prompt"></div>
@@ -775,6 +828,7 @@
   <b>LIVE-ACTION CONTROLS [H]</b><br>
   <b>WASD / Shift / C / Space</b> Move · Sprint · Crouch · Jump<br>
   <b>LMB / RMB / R / G</b> Fire · ADS/Scope · Reload · Grenade/Flare<br>
+  <b>Wheel / Z · Shift</b> Scope zoom · Hold breath (while scoped)<br>
   <b>1-4</b> Switch Class · <b>B</b> Hammer / Bandage<br>
   <b>E</b> Truck / Vehicles / Crates / Loot / Recruit / Artillery<br>
   <b>H</b> Bandage/Help · <b>L</b> Flashlight · <b>N</b> Day/Night · <b>V</b> Blood Moon · <b>Tab</b> Unified Camp

@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test client/js/pirate-party-barge-layout.test.mjs client/js/pirate-deck-finish.test.mjs client/js/light-slots.test.mjs
+      - run: node --test client/js/pirate-party-barge-layout.test.mjs client/js/pirate-deck-finish.test.mjs client/js/pirate-lantern-art.test.mjs client/js/light-slots.test.mjs
       - run: |
           npm install --no-save --ignore-scripts playwright@1.56.1
           npx playwright install --with-deps chromium

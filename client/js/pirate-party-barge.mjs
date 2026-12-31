@@ -3,6 +3,7 @@ import { attachJobNpc, jobEvent, jobGreeting } from './npc-life-adapters.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bakeDeckCrewPose, moveDeckCrew } from './pirate-deck-crew.mjs';
+import { pirateLanternEnabled, pirateLanternParts } from './pirate-lantern-art.mjs';
 import { createChickenArena } from './chicken-arena.mjs';
 import { emberDeckBarEnabled, BAR_FINISH, deckCounterParts, BARREL_PROFILE, BARREL_BANDS } from './pirate-deck-finish.mjs';
 import { SHIP_MODEL, PIER_START, shipDeckY, findPartyBargeBerth, partyBargeBlocksBoat, emberGangwayEnabled, gangwayTimberBands, GANGWAY_EDGE_COLOR, gangwayLanternParts } from './pirate-party-barge-layout.mjs';
@@ -219,9 +220,15 @@ function buildDeck(root, berth, shoreSign, Y, preview) {
     if ((ix + iz) % 2) continue;
     block(partyLights[(ix + 9) % 2], 1.6, .06, 1.6, ix * 1.7 - shoreSign * 3, Y + .04, boardZ + 3 + iz * 1.7);
   }
+  const lanternArt = pirateLanternEnabled(globalThis.location?.search);
   for (const z of [boardZ - 12, boardZ + 9]) for (const x of [-rail + 2, rail - 2]) {
-    block(iron, .25, 3.2, .25, x, Y + 1.6, z);
-    block(lamp, .7, .8, .7, x, Y + 3.4, z);
+    if (lanternArt) {
+      for (const [w,h,d,dx,dy,dz,role] of pirateLanternParts())
+        block(role === 'iron' ? iron : lamp, w,h,d,x+dx,Y+dy,z+dz);
+    } else {
+      block(iron, .25, 3.2, .25, x, Y + 1.6, z);
+      block(lamp, .7, .8, .7, x, Y + 3.4, z);
+    }
   }
   pieces.build();
   sign(root, 'EMBER BAR', barX + shoreSign * 2.2, Y + 3.2, barZ, -shoreSign * Math.PI / 2, 6);

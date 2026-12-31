@@ -3,6 +3,7 @@ import {Mine,CELL,HUB,BAG_CAP,MATERIALS,PICKAXES,nearbyChunks,lookDirection,inHu
 import {mineReturnURL} from './city-return.mjs';
 import {meshChunk} from './mesh.mjs';
 import {makeRockPixels,ROCK_TEXTURE_SIZE,stoneVertexColors,makeRockDetailPixels,rockDetailAttributes,installRockDetail} from './rock-texture.mjs';
+import {makeRockReliefPixels,RELIEF_SIZE,rockReliefUVs} from './rock-relief.mjs';
 import {createMinePickaxe} from './pickaxe-viewmodel.mjs';
 import {installHubFit} from './hub-fitout.mjs';
 import {mineVisualSettings} from './visual-settings.mjs';
@@ -20,31 +21,33 @@ renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.4));renderer.outputColorSp
 const visuals=mineVisualSettings(location.search);
 const stonePreview=visuals.stone,pickaxePreview=visuals.pickaxe;
 const rockDetail=stonePreview&&new URLSearchParams(location.search).get('rockdetail')!=='0';
+const rockRelief=rockDetail&&new URLSearchParams(location.search).get('rockrelief')!=='0';
 const hubFit=visuals.hubfit?installHubFit(THREE,scene):null;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=stonePreview ? .86 : 1.2;
 const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.94,metalness:.04});
 if(stonePreview){
  // One tiny tile, one existing material, no additional meshes or draw calls.
- const rock=new THREE.DataTexture(rockDetail?makeRockDetailPixels():makeRockPixels(),ROCK_TEXTURE_SIZE,ROCK_TEXTURE_SIZE,THREE.RGBAFormat);
+ const size=rockRelief?RELIEF_SIZE:ROCK_TEXTURE_SIZE;
+ const rock=new THREE.DataTexture(rockRelief?makeRockReliefPixels():rockDetail?makeRockDetailPixels():makeRockPixels(),size,size,THREE.RGBAFormat);
  rock.wrapS=rock.wrapT=THREE.RepeatWrapping;rock.magFilter=THREE.LinearFilter;rock.minFilter=THREE.LinearMipmapLinearFilter;rock.generateMipmaps=true;rock.needsUpdate=true;
- material.map=rock;material.bumpMap=rock;material.bumpScale=rockDetail?.085:.055;material.roughness=.96;
- if(rockDetail)installRockDetail(material);
+ material.map=rock;if(!rockRelief){material.bumpMap=rock;material.bumpScale=rockDetail?.085:.055;}material.roughness=.96;
+ if(rockDetail)installRockDetail(material,{relief:rockRelief});
 }
 scene.add(new THREE.HemisphereLight(0xb1c5d6,0x493323,stonePreview ? .65 : 1.65));
 const lamp=new THREE.PointLight(0xffd6a1,stonePreview?15:30,13,2);scene.add(lamp);
 const heldTool=pickaxePreview?createMinePickaxe(scene,camera,{reduced:matchMedia('(prefers-reduced-motion: reduce)').matches}):null;
 const chunks=new Map(),moveHold=createMoveHold(),pressed=new Set();let faces=0,triangles=0,yaw=0,pitch=0,held=false,activeInput=null,drag=null;
-let direct=new URLSearchParams(location.search).get('controls')!=='classic',stick=null,stickAxes=[0,0],lastFrame=now(),impactAt=-Infinity,impactPoint=null,lockEntry=false;
+let direct=new URLSearchParams(location.search).get('controls')!=='classic',stick=null,stickAxes=[0,0],lastFrame=now(),impactAt=-Infinity,impactPoint=null,lockEntry=false,climbHold=null;
 const impactGeo=new THREE.BufferGeometry(),impactPositions=new Float32Array(36);impactGeo.setAttribute('position',new THREE.BufferAttribute(impactPositions,3));
 const impactMaterial=new THREE.PointsMaterial({color:0xb8a18a,size:.055,transparent:true,opacity:0,depthWrite:false});
 const dust=new THREE.Points(impactGeo,impactMaterial);dust.visible=false;dust.frustumCulled=false;scene.add(dust);
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
 function clearStick(){stick=null;stickAxes=[0,0];$('stick').style.setProperty('--stick-x','0px');$('stick').style.setProperty('--stick-y','0px');}
-function stopMovement(){moveHold.stop();pressed.clear();clearStick();}
+function stopMovement(){moveHold.stop();pressed.clear();clearStick();climbHold=null;}
 function stopImpact(){impactAt=-Infinity;impactPoint=null;dust.visible=false;document.querySelector('.reticle').classList.remove('impact');}
-function setControlMode(){document.getElementById('mine').classList.toggle('direct',direct);$('control-mode').textContent=direct?'Button controls':'First-person controls';$('control-mode').setAttribute('aria-pressed',String(!direct));$('control-hint').textContent=direct?'WASD · click view to look · hold mouse/Space to swing':'WASD · arrows look · Q/E lower/climb · hold Space to dig · R surface';}
+function setControlMode(){document.getElementById('mine').classList.toggle('direct',direct);$('control-mode').textContent=direct?'Button controls':'First-person controls';$('control-mode').setAttribute('aria-pressed',String(!direct));$('control-hint').textContent=direct?'WASD · Q/E climb · mouse look · hold mouse/Space to swing':'WASD · arrows look · Q/E lower/climb · hold Space to dig · R surface';}
 setControlMode();
-$('control-mode').addEventListener('click',()=>{stopMovement();cancel();drag=null;stopImpact();if(document.pointerLockElement===canvas)document.exitPointerLock();direct=!direct;setControlMode();}); // no audio playback in this practice.
+$('control-mode').addEventListener('click',()=>{if(mine.climb)return;stopMovement();cancel();drag=null;stopImpact();if(document.pointerLockElement===canvas)document.exitPointerLock();direct=!direct;setControlMode();}); // no audio playback in this practice.
 const direction=()=>lookDirection(yaw,pitch);
 function remove(k){const old=chunks.get(k);if(!old)return;if(old.mesh){scene.remove(old.mesh);old.mesh.geometry.dispose();}chunks.delete(k);}
 function updateChunks(dirty=[],reset=false){
@@ -53,7 +56,7 @@ function updateChunks(dirty=[],reset=false){
  for(const k of dirty)if(wanted.has(k))remove(k);
  for(const k of wanted){if(chunks.has(k))continue;
   const m=meshChunk((...p)=>mine.cell(...p),...k.split(',').map(Number));let mesh=null;
-  if(m.faces){const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(m.positions,3));geo.setAttribute('normal',new THREE.BufferAttribute(m.normals,3));const detail=rockDetail?rockDetailAttributes(m,CELL,MATERIALS):null;geo.setAttribute('color',new THREE.BufferAttribute(detail?detail.colors:stonePreview?stoneVertexColors(m,CELL):m.colors,3));if(stonePreview)geo.setAttribute('uv',new THREE.BufferAttribute(detail?detail.uvs:m.uvs,2));if(detail)geo.setAttribute('rockOre',new THREE.BufferAttribute(detail.oreMask,1,true));geo.setIndex(new THREE.BufferAttribute(m.indices,1));geo.computeBoundingSphere();
+  if(m.faces){const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(m.positions,3));geo.setAttribute('normal',new THREE.BufferAttribute(m.normals,3));const detail=rockDetail?rockDetailAttributes(m,CELL,MATERIALS):null;geo.setAttribute('color',new THREE.BufferAttribute(detail?detail.colors:stonePreview?stoneVertexColors(m,CELL):m.colors,3));if(stonePreview)geo.setAttribute('uv',new THREE.BufferAttribute(rockRelief?rockReliefUVs(m):detail?detail.uvs:m.uvs,2));if(detail)geo.setAttribute('rockOre',new THREE.BufferAttribute(detail.oreMask,1,true));geo.setIndex(new THREE.BufferAttribute(m.indices,1));geo.computeBoundingSphere();
    mesh=new THREE.Mesh(geo,material);mesh.name='rock chunk '+k;scene.add(mesh);}
   chunks.set(k,{mesh,faces:m.faces});
  }
@@ -66,39 +69,43 @@ function setHeld(v){held=v;$('dig').classList.toggle('held',v);}
 function cancel(){activeInput=null;setHeld(false);mine.cancel();}
 function visualEpoch(old){if(mine.epoch===old)return false;stopMovement();cancel();drag=null;stopImpact();yaw=0;pitch=0;updateChunks([],true);pose();return true;}
 function move(dx,dd,dz){cancel();const old=mine.epoch,moved=mine.move(dx,dd,dz,now());if(!visualEpoch(old)){updateChunks();pose();}return moved;}
+function beginClimb(dd){const old=mine.epoch,started=mine.beginClimb(dd,now());visualEpoch(old);return started;}
+function climbDirection(){const key=Number(pressed.has('KeyQ'))-Number(pressed.has('KeyE')),touch=climbHold?.dd||0;return Math.sign(key+touch);}
+function releaseClimb(id){if(climbHold?.id===id)climbHold=null;}
 function relative(f,s){const k=Math.round(yaw/(Math.PI/2)),dx=Math.round(Math.sin(k*Math.PI/2)),dz=Math.round(Math.cos(k*Math.PI/2));return move(f*dx-s*dz,0,f*dz+s*dx);}
 function aim(dy,dp){if(!direct){moveHold.stop();cancel();}yaw=(yaw+dy)%(Math.PI*2);pitch=Math.max(-1.38,Math.min(1.38,pitch+dp));pose();}
 function surface(){stopMovement();cancel();drag=null;stopImpact();if(document.pointerLockElement===canvas)document.exitPointerLock();const old=mine.epoch;mine.surface(now());updateChunks([],mine.epoch!==old);yaw=0;pitch=0;pose();}
 function begin(input){if(held)return;if(!direct)moveHold.stop();const old=mine.epoch;
- if(direct){activeInput=input;setHeld(true);if(!pressed.size&&!stickAxes.some(Boolean))mine.begin(direction(),now());}else if(mine.begin(direction(),now())){activeInput=input;setHeld(true);}visualEpoch(old);}
+ if(direct){activeInput=input;setHeld(true);if(!pressed.size&&!stickAxes.some(Boolean)&&!mine.climb&&!climbHold)mine.begin(direction(),now());}else if(mine.begin(direction(),now())){activeInput=input;setHeld(true);}visualEpoch(old);}
 function impact(result,t){if(!direct)return;const d=direction(),origin=mine.eye();impactPoint=origin.map((v,i)=>v+d[i]*Math.max(0,result.dist-.045));impactAt=t;impactMaterial.color.setHex(MATERIALS[result.material].color);}
 function paintImpact(t){const age=(t-impactAt)/1000,show=direct&&impactPoint&&age<.50&&age>=0;document.querySelector('.reticle').classList.toggle('impact',!!show&&age<.14);dust.visible=!!show&&!reducedMotion;
  if(!dust.visible)return;for(let i=0;i<12;i++){const a=i*2.399963,spread=.6+((i*7)%11)*.09;impactPositions[i*3]=impactPoint[0]+Math.cos(a)*age*spread;impactPositions[i*3+1]=impactPoint[1]+(.55+Math.sin(a)*.6)*age-3*age*age;impactPositions[i*3+2]=impactPoint[2]+Math.sin(a)*age*spread;}impactGeo.attributes.position.needsUpdate=true;impactMaterial.opacity=Math.max(0,1-age/.50);}
 
 const step=Math.PI/12;
 const actions={
- 'turn-left':()=>aim(Math.PI/2,0),forward:()=>relative(1,0),'turn-right':()=>aim(-Math.PI/2,0),rise:()=>move(0,-1,0),
- left:()=>relative(0,-1),back:()=>relative(-1,0),right:()=>relative(0,1),lower:()=>move(0,1,0),
+ 'turn-left':()=>aim(Math.PI/2,0),forward:()=>relative(1,0),'turn-right':()=>aim(-Math.PI/2,0),rise:()=>direct?beginClimb(-1):move(0,-1,0),
+ left:()=>relative(0,-1),back:()=>relative(-1,0),right:()=>relative(0,1),lower:()=>direct?beginClimb(1):move(0,1,0),
  'aim-up':()=>aim(0,step),'aim-down':()=>aim(0,-step),surface,
  sell:()=>{cancel();const old=mine.epoch;mine.sell(now());visualEpoch(old);},
  upgrade:()=>{cancel();const old=mine.epoch;mine.upgrade(now());visualEpoch(old);}
 };
 let surfacePointerHandled=false;
-const movement=new Set(['forward','left','back','right','rise','lower']);
+const movement=new Set(['forward','left','back','right','rise','lower']),vertical=new Set(['rise','lower']);
 for(const [id,action] of Object.entries(actions)){
  const button=$(id);
  if(!movement.has(id)){button.addEventListener('click',e=>{if(id==='surface'&&(e.detail>0||e.pointerType)&&(direct||surfacePointerHandled)){surfacePointerHandled=false;return;}moveHold.stop();action();});continue;}
  button.classList.add('move-hold');button.title='Tap or hold to move';button.setAttribute('aria-description','Hold for repeated movement until blocked.');
  button.addEventListener('pointerdown',e=>{
-  if(e.button!==0||moveHold.active)return;e.preventDefault();
-  try{button.setPointerCapture(e.pointerId);}catch{}
+  if(e.button!==0||moveHold.active)return;
+  if(direct&&vertical.has(id)){if(climbHold)return;e.preventDefault();try{button.setPointerCapture(e.pointerId);}catch{}climbHold={id:e.pointerId,dd:id==='rise'?-1:1};climbDirection()&&beginClimb(climbDirection());return;}
+  e.preventDefault();try{button.setPointerCapture(e.pointerId);}catch{}
   moveHold.begin(e.pointerId,now(),action);
  });
  // The pointer already made its first step; only keyboard/AT click is new.
  button.addEventListener('click',e=>{if(e.detail>0||e.pointerType)return;moveHold.stop();action();});
- button.addEventListener('lostpointercapture',e=>moveHold.stop(e.pointerId));
+ button.addEventListener('lostpointercapture',e=>{moveHold.stop(e.pointerId);releaseClimb(e.pointerId);});
 }
-for(const name of ['pointerup','pointercancel'])window.addEventListener(name,e=>moveHold.stop(e.pointerId),true);
+for(const name of ['pointerup','pointercancel'])window.addEventListener(name,e=>{moveHold.stop(e.pointerId);releaseClimb(e.pointerId);},true);
 // A second finger can escape while the primary finger is holding Dig.
 // Ordinary click/keyboard activation still uses the same idempotent action.
 $('surface').addEventListener('pointerdown',e=>{surfacePointerHandled=false;if(e.button===0&&(direct||held||moveHold.active||stick!==null||pressed.size)){surfacePointerHandled=true;e.preventDefault();surface();}});
@@ -127,7 +134,7 @@ const keys={KeyW:actions.forward,KeyS:actions.back,KeyA:actions.left,KeyD:action
 window.addEventListener('keydown',e=>{
  if(e.target instanceof HTMLButtonElement||e.target instanceof HTMLAnchorElement){if(e.code==='Space'||e.code==='Enter')return;}
  if(e.code==='Space'){e.preventDefault();if(!e.repeat)begin(['key','Space']);return;}
- if(direct&&['KeyW','KeyA','KeyS','KeyD'].includes(e.code)){e.preventDefault();pressed.add(e.code);return;}
+ if(direct&&['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE'].includes(e.code)){e.preventDefault();pressed.add(e.code);if(!e.repeat&&(e.code==='KeyQ'||e.code==='KeyE')&&climbDirection())beginClimb(climbDirection());return;}
  if(keys[e.code]){e.preventDefault();moveHold.stop();if(!e.repeat||e.code!=='KeyR')keys[e.code]();}
 });
 window.addEventListener('keyup',e=>{pressed.delete(e.code);if(activeInput?.[0]==='key'&&activeInput[1]===e.code){e.preventDefault();cancel();}});
@@ -138,10 +145,10 @@ function hud(){
  const s=mine.snapshot(),hit=mine.target(direction()),m=hit&&MATERIALS[hit.material],sec=Math.ceil(s.remaining/1000),next=PICKAXES[s.tier+1];
  // First-person players can stand close to rock: keep actual texture readable.
  const lampBase=stonePreview?15:30;lamp.intensity=direct?lanternIntensity(lampBase,hit?.dist):lampBase;
- text('depth',Math.max(0,(s.pos.d-HUB.d)*CELL).toFixed(1)+' m');
+ text('depth',Math.max(0,s.depthM-HUB.d*CELL).toFixed(1)+' m');$('control-mode').disabled=direct&&!!s.climbing;
  text('cargo',s.bag+'/'+BAG_CAP);text('credits',String(s.credits));text('timer',String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0'));
- text('tool',PICKAXES[s.tier].name+' pickaxe');text('sell',s.worth?'Sell · '+s.worth:'Sell ore');$('sell').disabled=!s.hub||!s.worth;
- text('upgrade',next?'Upgrade · '+next.cost:'Max tool');$('upgrade').disabled=!s.hub||!next||s.credits<next.cost;
+ text('tool',PICKAXES[s.tier].name+' pickaxe');text('sell',s.worth?'Sell · '+s.worth:'Sell ore');$('sell').disabled=!!s.climbing||!s.hub||!s.worth;
+ text('upgrade',next?'Upgrade · '+next.cost:'Max tool');$('upgrade').disabled=!!s.climbing||!s.hub||!next||s.credits<next.cost;
  text('location',inHub(s.pos)?'SAFE HUB':'MINE · LOCAL');text('target',!m?'Open passage':m.tier===99?'Protected rock':m.label+(m.tier>s.tier?' · '+PICKAXES[m.tier].name+' required':''));
  // The progress and instruction belong to the same active native hold.
  // Keep the live status static during a hold; the accessible progress
@@ -156,9 +163,13 @@ function frame(){
  const old=mine.epoch;if(mine.advance(t))visualEpoch(old);
  moveHold.advance(t);
  const seconds=Math.max(0,(t-lastFrame)/1000);lastFrame=t;
- const [dx,dz]=direct?walkDelta(yaw,stickAxes[0]+Number(pressed.has('KeyD'))-Number(pressed.has('KeyA')),stickAxes[1]+Number(pressed.has('KeyW'))-Number(pressed.has('KeyS')),seconds):[0,0];
+ const climbWasActive=!!mine.climb;
+ if(direct&&climbWasActive){const p=mine.pos;if(mine.climbStep(seconds,t)){if(p.d!==mine.pos.d)updateChunks();pose();}}
+ const nextClimb=direct&&!climbWasActive&&!mine.climb?climbDirection():0;if(nextClimb)beginClimb(nextClimb);
+ const climbingFrame=climbWasActive||!!mine.climb;
+ const [dx,dz]=direct&&!climbingFrame?walkDelta(yaw,stickAxes[0]+Number(pressed.has('KeyD'))-Number(pressed.has('KeyA')),stickAxes[1]+Number(pressed.has('KeyW'))-Number(pressed.has('KeyS')),seconds):[0,0];
  let walking=false;if(dx||dz){const p=mine.pos;walking=mine.walk(dx,dz,t);if(walking){if(p.x!==mine.pos.x||p.z!==mine.pos.z)updateChunks();pose();}}
- if(held&&!walking){
+ if(held&&!walking&&!climbingFrame){
   if(mine.pending){const result=mine.finish(direction(),t);if(result){updateChunks(result.dirty);impact(result,t);if(!direct){setHeld(false);activeInput=null;}}else if(!mine.pending&&!direct){setHeld(false);activeInput=null;}}
   else if(direct&&t-impactAt>180)mine.begin(direction(),t);
  }
@@ -167,4 +178,4 @@ function frame(){
 updateChunks();pose();frame();
 // Read-only diagnostics exist only for native acceptance; nothing here can
 // mutate time, terrain, economy, player or camera.
-if(new URLSearchParams(location.search).get('debug')==='1')window.__mineDebug={snapshot:()=>({...mine.snapshot(),target:mine.target(direction()),yaw,pitch,eye:camera.position.toArray(),loadedChunks:chunks.size,meshChunks:[...chunks.values()].filter(c=>c.mesh).length,faces,triangles,draws:renderer.info.render.calls,renderTriangles:renderer.info.render.triangles,renderTextures:renderer.info.memory.textures,renderGeometries:renderer.info.memory.geometries,frames,visuals:{...visuals},rockDetail,controls:direct?'direct':'classic',impact:!!impactPoint&&now()-impactAt<500,impactPoint:impactPoint?.slice()??null,pickaxe:heldTool?.read()??null,hubFit:hubFit?.read()??null})};
+if(new URLSearchParams(location.search).get('debug')==='1')window.__mineDebug={snapshot:()=>({...mine.snapshot(),target:mine.target(direction()),yaw,pitch,eye:camera.position.toArray(),loadedChunks:chunks.size,meshChunks:[...chunks.values()].filter(c=>c.mesh).length,faces,triangles,draws:renderer.info.render.calls,renderTriangles:renderer.info.render.triangles,renderTextures:renderer.info.memory.textures,renderGeometries:renderer.info.memory.geometries,frames,visuals:{...visuals},rockDetail,rockRelief,rockTextureSize:material.map?.image?.width||0,controls:direct?'direct':'classic',impact:!!impactPoint&&now()-impactAt<500,impactPoint:impactPoint?.slice()??null,pickaxe:heldTool?.read()??null,hubFit:hubFit?.read()??null})};

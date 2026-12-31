@@ -2,6 +2,8 @@
 // The bounded voxel grid uses depth increasing downward; both rendering and
 // collision ask the very same cell() function.
 export const BODY_RADIUS=.24, WALK_STEP=.08, WALK_MAX=.36;
+export const CLIMB_SPEED=2.1, CLIMB_FRAME_MAX=.09, CLIMB_HANDHOLD=1.05;
+const BODY_HEAD=1.35, BODY_FOOT=.75, BODY_EPS=1e-6;
 export const CELL=1.5, CHUNK=8, RESET_MS=30*60*1000, EDIT_CAP=2048, BAG_CAP=12, REACH=4.8;
 export const BOUNDS=Object.freeze({minX:-16,maxX:15,minD:0,maxD:29,minZ:-16,maxZ:15});
 export const HUB=Object.freeze({x:0,d:2,z:0});
@@ -81,12 +83,12 @@ export function firstHit(cell,origin,direction,reach=REACH){
 export class Mine {
  constructor(start=0,seed=1701){
   if(!Number.isFinite(start))throw new TypeError('finite start required');
-  this.seed=seed|0;this.now=start;this.deadline=start+RESET_MS;this.epoch=0;this.edits=new Set();this.pos={...HUB};this.world={x:HUB.x*CELL,z:HUB.z*CELL};this.ore=Object.fromEntries(ores.map(m=>[m,0]));
+  this.seed=seed|0;this.now=start;this.deadline=start+RESET_MS;this.epoch=0;this.edits=new Set();this.pos={...HUB};this.world={x:HUB.x*CELL,z:HUB.z*CELL};this.depthM=HUB.d*CELL;this.climb=null;this.ore=Object.fromEntries(ores.map(m=>[m,0]));
   this.credits=0;this.tier=0;this.pending=null;this.note='Safe hub · earn ore, then refine or upgrade.';this.revision=0;
  }
  cell(x,d,z){return !protectedCell(x,d,z)&&this.edits.has(key(x,d,z))?'empty':baseCell(x,d,z,this.seed);}
  clear(p){return inside(p.x,p.d,p.z)&&this.cell(p.x,p.d,p.z)==='empty'&&this.cell(p.x,p.d-1,p.z)==='empty';}
- eye(){return [this.world.x,-this.pos.d*CELL+1.05,this.world.z];}
+ eye(){return [this.world.x,-this.depthM+1.05,this.world.z];}
  // Swept, radius-aware horizontal collision. The voxel still owns every
  // solid face, while the actual player and ray share a continuous origin.
  clearAt(x,d,z){
@@ -96,9 +98,51 @@ export class Mine {
    if(!this.clear({x:index(xx),d,z:index(zz)}))return false;
   return true;
  }
- setWorld(x,z,d=this.pos.d){this.world={x,z};this.pos={x:Math.floor(x/CELL+.5),d,z:Math.floor(z/CELL+.5)};}
+ setWorld(x,z,d=this.pos.d){this.world={x,z};this.depthM=d*CELL;this.pos={x:Math.floor(x/CELL+.5),d,z:Math.floor(z/CELL+.5)};}
+ // Full occupied vertical volume for a continuously moving body. At a
+ // resting cell this is the original two-cell clearance. Between cells it
+ // may touch three; there is never an unchecked head or foot voxel.
+ clearAtDepth(x,depth,z){
+  if(![x,depth,z].every(Number.isFinite))return false;
+  const index=v=>Math.floor(v/CELL+.5),top=index(depth-BODY_HEAD),bottom=index(depth+BODY_FOOT-BODY_EPS);
+  for(const xx of [x-BODY_RADIUS,x+BODY_RADIUS])for(const zz of [z-BODY_RADIUS,z+BODY_RADIUS])for(let d=top;d<=bottom;d++)if(this.cell(index(xx),d,index(zz))!=='empty')return false;
+  return true;
+ }
+ // A climb is a hand-over-hand shaft traversal, not a flying elevator:
+ // require a real rock face within arm's reach throughout the full path.
+ climbHandhold(depth){
+  const origin=[this.world.x,-depth+.55,this.world.z],cell=(...p)=>this.cell(...p);
+  return [[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]].some(dir=>!!firstHit(cell,origin,dir,CLIMB_HANDHOLD));
+ }
+ climbPath(from,to){
+  const steps=Math.max(1,Math.ceil(Math.abs(to-from)/WALK_STEP));
+  for(let i=0;i<=steps;i++){
+   const d=from+(to-from)*i/steps;
+   if(!this.clearAtDepth(this.world.x,d,this.world.z))return 'blocked';
+  }
+  for(let i=0;i<=steps;i++)if(!this.climbHandhold(from+(to-from)*i/steps))return 'handhold';
+  return null;
+ }
+ beginClimb(dd,now=this.now){
+  if(this.advance(now)||this.climb||![1,-1].includes(dd)||this.depthM!==this.pos.d*CELL)return false;
+  const from=this.depthM,to=from+dd*CELL,reason=this.climbPath(from,to);
+  if(reason){this.note=reason==='blocked'?'Blocked · excavate room for both head and feet.':'Climb beside solid rock for a handhold.';return false;}
+  this.cancel();this.climb={from,to,dd,epoch:this.epoch};this.note=dd>0?'Climbing down the rock face…':'Climbing up the rock face…';return true;
+ }
+ climbStep(seconds,now=this.now){
+  if(this.advance(now)||!this.climb||!Number.isFinite(seconds)||seconds<=0)return false;
+  const c=this.climb,from=this.depthM,delta=CLIMB_SPEED*Math.min(CLIMB_FRAME_MAX,seconds),to=c.dd>0?Math.min(c.to,from+delta):Math.max(c.to,from-delta);
+  if(c.epoch!==this.epoch||this.climbPath(from,to)){
+   this.climb=null;const start=c.from/CELL;
+   if(this.clearAtDepth(this.world.x,c.from,this.world.z))this.setWorld(this.world.x,this.world.z,start);else this.setWorld(HUB.x*CELL,HUB.z*CELL,HUB.d);
+   this.note='Climb interrupted · returned to stable footing.';return true;
+  }
+  this.depthM=to;this.pos={...this.pos,d:Math.floor(to/CELL+.5)};
+  if(to===c.to){this.climb=null;this.note='Reached stable footing.';}
+  return to!==from;
+ }
  walk(dx,dz,now=this.now){
-  if(this.advance(now)||![dx,dz].every(Number.isFinite))return false;
+  if(this.advance(now)||this.climb||![dx,dz].every(Number.isFinite))return false;
   const distance=Math.hypot(dx,dz);if(!(distance>0&&distance<=WALK_MAX+1e-9))return false;
   const start={...this.world},steps=Math.ceil(distance/WALK_STEP);
   for(let i=0;i<steps;i++){
@@ -119,11 +163,11 @@ export class Mine {
   if(!Number.isFinite(now))throw new TypeError('finite clock required');
   this.now=Math.max(this.now,now);
   if(this.now<this.deadline)return false;
-  const elapsed=1+Math.floor((this.now-this.deadline)/RESET_MS);this.deadline+=elapsed*RESET_MS;this.epoch+=elapsed;this.edits.clear();this.cancel();this.setWorld(HUB.x*CELL,HUB.z*CELL,HUB.d);this.revision++;this.note='Mine regenerated · safe hub reached. Cargo, credits and tool retained.';
+  const elapsed=1+Math.floor((this.now-this.deadline)/RESET_MS);this.deadline+=elapsed*RESET_MS;this.epoch+=elapsed;this.edits.clear();this.cancel();this.climb=null;this.setWorld(HUB.x*CELL,HUB.z*CELL,HUB.d);this.revision++;this.note='Mine regenerated · safe hub reached. Cargo, credits and tool retained.';
   return true;
  }
  move(dx,dd,dz,now=this.now){
-  if(this.advance(now))return false;this.cancel();
+  if(this.advance(now)||this.climb)return false;this.cancel();
   if(!integer(dx,dd,dz)||Math.abs(dx)+Math.abs(dd)+Math.abs(dz)!==1)return false;
   const next={x:this.pos.x+dx,d:this.pos.d+dd,z:this.pos.z+dz};
   const x=this.world.x+dx*CELL,z=this.world.z+dz*CELL;
@@ -131,29 +175,29 @@ export class Mine {
   for(let i=1;i<=steps;i++)if(!this.clearAt(this.world.x+dx*CELL*i/steps,next.d,this.world.z+dz*CELL*i/steps)){this.note='Blocked · excavate room for both head and feet.';return false;}
   this.setWorld(x,z,next.d);this.note='';return true;
  }
- surface(now=this.now){const reset=this.advance(now);this.cancel();this.setWorld(HUB.x*CELL,HUB.z*CELL,HUB.d);if(!reset)this.note='Returned to safe hub · cargo preserved.';return true;}
+ surface(now=this.now){const reset=this.advance(now);this.cancel();this.climb=null;this.setWorld(HUB.x*CELL,HUB.z*CELL,HUB.d);if(!reset)this.note='Returned to safe hub · cargo preserved.';return true;}
  begin(dir,now=this.now){
-  if(this.advance(now)||this.pending)return false;
+  if(this.advance(now)||this.climb||this.pending)return false;
   const hit=this.target(dir);if(!hit)return false;
   const m=MATERIALS[hit.material];
   if(protectedCell(hit.x,hit.d,hit.z)||m.tier>this.tier){this.note=m.tier===99?'Protected rock cannot be mined.':m.label+' needs '+PICKAXES[m.tier].name+'.';return false;}
   if(this.edits.size>=EDIT_CAP){this.note='Practice dig limit reached · wait for regeneration.';return false;}
   if(this.bag()+m.yield>BAG_CAP){this.note='Cargo full · return to the hub to sell.';return false;}
-  this.pending={hit,origin:{...this.pos},world:{...this.world},epoch:this.epoch,start:this.now,finish:this.now+m.time/PICKAXES[this.tier].speed};this.note='';return true;
+  this.pending={hit,origin:{...this.pos},world:{...this.world},depthM:this.depthM,epoch:this.epoch,start:this.now,finish:this.now+m.time/PICKAXES[this.tier].speed};this.note='';return true;
  }
  progress(){return this.pending?Math.min(1,(this.now-this.pending.start)/(this.pending.finish-this.pending.start)):0;}
  // The pending receipt is discarded before reward, cannot be replayed, and
  // requires the same first face, same position, tool gate and edit budget.
  finish(dir,now=this.now){
-  if(this.advance(now)||!this.pending)return null;
-  const p=this.pending,h=this.target(dir);if(p.epoch!==this.epoch||!same(p.origin,this.pos)||p.world.x!==this.world.x||p.world.z!==this.world.z||!same(h,p.hit)||h.material!==p.hit.material){this.cancel();return null;}
+  if(this.advance(now)||this.climb||!this.pending)return null;
+  const p=this.pending,h=this.target(dir);if(p.epoch!==this.epoch||!same(p.origin,this.pos)||p.world.x!==this.world.x||p.world.z!==this.world.z||p.depthM!==this.depthM||!same(h,p.hit)||h.material!==p.hit.material){this.cancel();return null;}
   if(this.now<p.finish)return null;
   this.cancel();const m=MATERIALS[h.material],k=key(h.x,h.d,h.z);
   if(protectedCell(h.x,h.d,h.z)||this.edits.has(k)||m.tier>this.tier||this.edits.size>=EDIT_CAP||this.bag()+m.yield>BAG_CAP)return null;
   this.edits.add(k);if(m.yield)this.ore[h.material]+=m.yield;this.revision++;this.note=m.yield?'Recovered '+m.yield+' '+m.label.toLowerCase()+'.':'Stone cleared.';
   return {...h,dirty:neighborChunks(h.x,h.d,h.z),yield:m.yield};
  }
- sell(now=this.now){if(this.advance(now)||!inHub(this.pos))return 0;this.cancel();const v=this.worth();ores.forEach(m=>this.ore[m]=0);this.credits+=v;this.note=v?'Refined cargo · +'+v+' practice credits.':'No ore to sell.';return v;}
- upgrade(now=this.now){if(this.advance(now)||!inHub(this.pos)||this.tier>=PICKAXES.length-1)return false;this.cancel();const p=PICKAXES[this.tier+1];if(this.credits<p.cost){this.note='Need '+p.cost+' practice credits.';return false;}this.credits-=p.cost;this.tier++;this.note='Equipped '+p.name+'.';return true;}
- snapshot(){return {pos:{...this.pos},world:{...this.world},ore:{...this.ore},credits:this.credits,tier:this.tier,bag:this.bag(),worth:this.worth(),epoch:this.epoch,deadline:this.deadline,remaining:Math.max(0,this.deadline-this.now),edits:this.edits.size,revision:this.revision,pending:!!this.pending,clear:this.clear(this.pos),hub:inHub(this.pos),note:this.note};}
+ sell(now=this.now){if(this.advance(now)||this.climb||!inHub(this.pos))return 0;this.cancel();const v=this.worth();ores.forEach(m=>this.ore[m]=0);this.credits+=v;this.note=v?'Refined cargo · +'+v+' practice credits.':'No ore to sell.';return v;}
+ upgrade(now=this.now){if(this.advance(now)||this.climb||!inHub(this.pos)||this.tier>=PICKAXES.length-1)return false;this.cancel();const p=PICKAXES[this.tier+1];if(this.credits<p.cost){this.note='Need '+p.cost+' practice credits.';return false;}this.credits-=p.cost;this.tier++;this.note='Equipped '+p.name+'.';return true;}
+ snapshot(){return {pos:{...this.pos},world:{...this.world},depthM:this.depthM,climbing:this.climb?{from:this.climb.from,to:this.climb.to,dd:this.climb.dd,progress:Math.abs(this.depthM-this.climb.from)/CELL}:null,ore:{...this.ore},credits:this.credits,tier:this.tier,bag:this.bag(),worth:this.worth(),epoch:this.epoch,deadline:this.deadline,remaining:Math.max(0,this.deadline-this.now),edits:this.edits.size,revision:this.revision,pending:!!this.pending,clear:this.clearAtDepth(this.world.x,this.depthM,this.world.z),hub:inHub(this.pos),note:this.note};}
 }

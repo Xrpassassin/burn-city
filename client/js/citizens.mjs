@@ -592,6 +592,17 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
     } else if (closureSign) closureSign.hidden = true;
     let crowdTags = 0;const paintedTags=[];
     for (const a of agents) if (a.named || a.mind || a.sharedSocialId) {
+      // The existing accepted down state has its own Knocked out / medical
+      // marker. Do not also advertise a normal activity or old speech over it.
+      // Recovery resumes the same label, routine and ordinary speech clock.
+      if (KO_ON && a.ko) {
+        if(a.tag.style.display!=='none')a.tag.style.display='none';
+        if(a.bub.style.display!=='none')a.bub.style.display='none';
+        a.bub.classList.remove('on');
+        if(a.bub.textContent)a.bub.textContent='';
+        a.hideAt=0;a.speechLayoutUntil=0;
+        continue;
+      }
       const d = Math.hypot(a.x - cx, a.z - cz); v.set(a.x, a.y + 2.15, a.z).project(cam); const on = !a.hidden && (a.named || a.mind || a.sharedSocial) && d < (a.named || a.sharedSocial ? 28 : 9) && (a.named || a.sharedSocial || crowdTags++ < 4) && v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
       const paint=on&&ambientCitizenPaintable(v);
       const display=paint?'':'none';if(a.tag.style.display!==display)a.tag.style.display=display;if(a.bub.style.display!==display)a.bub.style.display=display;if(!on)continue;

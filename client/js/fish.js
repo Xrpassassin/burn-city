@@ -235,7 +235,7 @@ const css = document.createElement('style'); css.textContent = `#fBar{position:f
 #fUI .fMeter{height:6px;margin:5px 0 11px;border-radius:6px;background:#19352a;overflow:hidden}
 #fUI .fMeter>i{display:block;height:100%;background:var(--f-meter,#62e9b4);transform-origin:left;transform:scaleX(var(--f-progress,0))}
 #fUI[data-reel=run] .zone{background:#ff945488}#fUI[data-reel=run] #fReel{border-color:#ff9454}
-#fReel,#fHook{min-height:44px}#fReel:focus-visible,#fHook:focus-visible,#fGo:focus-visible,#fAimCancel:focus-visible{outline:2px solid #fff;outline-offset:2px}
+#fReel,#fHook,#fCancel{min-height:44px}#fCancel{min-width:44px;vertical-align:middle}#fReel:focus-visible,#fHook:focus-visible,#fGo:focus-visible,#fAimCancel:focus-visible,#fCancel:focus-visible{outline:2px solid #fff;outline-offset:2px}
 #fUI .fAimActions{display:flex;gap:8px}#fGo{flex:1;min-width:0;font-size:18px}#fAimCancel{flex:none;background:#132018;border-color:#9ab7a28c;color:#e8fff0}
 @media (max-height:460px){#fUI{bottom:calc(78px + env(safe-area-inset-bottom));width:min(62vw,330px);padding:6px 10px}#fUI .bar{height:18px;margin:5px 0}#fUI .fMeter{margin-bottom:5px}}
 .nv{font-size:11px;opacity:.7}`; document.head.append(css);
@@ -255,9 +255,11 @@ let FISHOK = false;
 // cast = aim: a power meter swings; release in the gold band for a Perfect cast (wider reel zone on this fish)
 const ripple = (p, a) => window.__lakeRipple && window.__lakeRipple(p.x, p.z, a);
 let aimT = 0; const FL = { on: 0, t0: 0, dur: 1, h: 3 };   // bobber flight
-function doCast() { stopCtl(false);
+function doCast() {
+  if (state !== 'idle' || !FISHOK) return;
+  stopCtl(false);
   const focused = document.activeElement === $('fCast');
-  if (state !== 'idle' || !FISHOK) return; state = 'aim'; aimT = performance.now(); ui.style.display = 'block';
+  state = 'aim'; aimT = performance.now(); ui.style.display = 'block';
   ui.innerHTML = `<b>🎯 Aim your cast</b> <span class="nv">tap in the gold band for a Perfect cast</span><div class="bar"><div class="zone" style="left:0;width:100%;background:linear-gradient(90deg,#3dff8a33,#3dff8a99)"></div><div class="zone" style="left:72%;width:14%;background:#ffc64acc"></div><div class="mk" id="fMk"></div></div><div class="fAimActions"><button id="fGo" type="button">🎣 Cast!</button><button id="fAimCancel" type="button" aria-label="Cancel cast">Cancel</button></div>`;
   const go = $('fGo'); go.onclick = () => castAt(aimPow()); $('fAimCancel').onclick = stop; conveyFocus(focused, go) }
 const aimPow = () => { const u = ((performance.now() - aimT) / 1300) % 2; return u < 1 ? u : 2 - u };
@@ -284,7 +286,7 @@ function bite() {
   const focused = ui.contains(document.activeElement), gen = castGen;
   state = 'bite'; cur.biteT = performance.now();
   ui.innerHTML = '<b role="status">Float under! Hook now.</b><div id="fBiteMeter" class="fMeter" aria-hidden="true" style="--f-progress:1;--f-meter:#ffd075"><i></i></div><button id="fHook">Hook it!</button>';
-  $('fHook').onclick = hook; conveyFocus(focused, $('fHook')); ripple(bobber.position, 1.4);
+  $('fHook').onclick = hook; stopCtl(true); conveyFocus(focused, $('fHook')); ripple(bobber.position, 1.4);
   setTimeout(() => { if (state === 'bite' && gen === castGen) { msg('It got away… (hook faster)'); land(false) } }, BITE_MS);
 }
 function hook() {
@@ -367,14 +369,14 @@ function leaps(t) { const dt = Math.min(.05, t - (leaps.lt || t)); leaps.lt = t;
   // now and then an ambient fish jumps near whoever is fishing
   if (FISHOK && e && t > LEAP.next) { LEAP.next = t + 7 + Math.random() * 12; const f = AMB[Math.floor(Math.random() * AMB.length)];
     if (f && f.w > 0) { const sp = ['minnow', 'bluegill', 'perch', 'shiner', 'trout'][Math.floor(Math.random() * 5)]; leapFish(f.x, f.z, sp, sp === 'trout' ? 1 : 0, .4) } } }
-async function land(ok) { const was = cur, gen = castGen; if (!was) return; was.bob = bobber.position.clone(); state = 'idle'; bobber.visible = false;
+async function land(ok) { const was = cur, gen = castGen; if (!was) return; stopCtl(false); was.bob = bobber.position.clone(); state = 'idle'; bobber.visible = false;
   let f = null; if (was.srv) { const r = await api('reel', { cid: was.cid, ok }).catch(() => ({})); if (r.fish) { f = r.fish; prof = r.profile; W()._ft = r.today; if (r.streak) { streak = r.streak.cur - 1; srvBest = r.streak.wbest } } else if (ok && gen === castGen && state === 'idle') return msg(r.error === 'timing' ? 'Too slow, it slipped off.' : 'Server busy.') }
   else { if (bait !== 'worm' && prof.bait[bait] > 0) prof.bait[bait]--; if (ok) { f = was.fish; const L = prof.log[f.id] || { n: 0, best: 0 }; L.n++; L.best = Math.max(L.best, f.kg); prof.log[f.id] = L; prof.creel.push([f.id, f.kg, f.val]); prof.n++; prof.xp += xpForCatch(f) } saveLocal() }
   if (!ok) { streak = 0; return } if (!f) return; if (!was.srv) { const saved = guestDailyCatches(); saved.catches.push({ sp: f.id, kg: f.kg }); try { LS.bcFishChallengeLog = JSON.stringify({ day: saved.day, catches: saved.catches }) } catch (e) { } } if (gen !== castGen || state !== 'idle') return; streak++; rod.lift = 1; rod.r = f.r; if (rod.fm) W().S.remove(rod.fm); rod.fm = buildFish(f.id, f.r, f.kg); W().S.add(rod.fm); rod.from.copy(was.bob || bobber.position).setY(.3); rod.fm.position.copy(rod.from); splash(rod.from); window.__citySend && window.__citySend({ t: 'fc' }); dispatchEvent(new CustomEvent('bc-fish-catch', { detail: { today: (was.srv && W()._ft) || 0 } })); ui.style.display = 'none'; await new Promise(r => setTimeout(r, 1100)); if (gen !== castGen || state !== 'idle') return; ui.style.display = 'block'; ui.innerHTML = `<div style="color:${RC[f.r]};font-weight:800">${RN[f.r]}</div><div style="font-size:20px;font-weight:800">🐟 ${f.name}</div>${f.kg} kg · worth ${f.val} 🪙<div class="nv">✓ added to your creel & fish log</div>${STKS()}`; clearTimeout(land.k); land.k = setTimeout(() => { if (state === 'idle') ui.style.display = 'none' }, 2600) }
 function splash(p) { const a = rod.drops.geometry.attributes.position, v = rod.dv, n = rod.r < 0 ? 6 : 10 + rod.r * 4; for (let i = 0; i < a.count; i++) { const on = i < n, ang = Math.random() * 6.283, sp = 1 + Math.random() * 2.5; a.setXYZ(i, p.x, on ? .3 : -50, p.z); v[i * 3] = Math.cos(ang) * sp; v[i * 3 + 1] = on ? 3 + Math.random() * 4 : 0; v[i * 3 + 2] = Math.sin(ang) * sp } a.needsUpdate = true; rod.drops.visible = true;
   ripple(p, 1.7); rod.ring.position.copy(p).setY(.3); rod.ring.scale.setScalar(.5); rod.ring.material.opacity = .8; rod.ring.visible = true }
 function stop() { stopCtl(false); ++castGen; cur = null; state = 'idle'; FL.on = 0; STK.on = 0; bobber.visible = false; ui.style.display = 'none' }
-function msg(t) { state = 'idle'; bobber.visible = false; ui.style.display = 'block'; ui.innerHTML = t + '<br><button id="fOk">OK</button>'; ui.querySelector('#fOk').onclick = () => ui.style.display = 'none' }
+function msg(t) { stopCtl(false); state = 'idle'; bobber.visible = false; ui.style.display = 'block'; ui.innerHTML = t + '<br><button id="fOk">OK</button>'; ui.querySelector('#fOk').onclick = () => ui.style.display = 'none' }
 // ---------- shop + log ----------
 async function refresh() { if (!tok()) return; const r = await api('state').catch(() => null); if (!r || !r.rod) return; prof = r;
   // one-time: bring this browser's guest progress into the wallet profile (server validates + caps it)
@@ -541,9 +543,9 @@ const PCK = !/Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent) && !(nav
   lab('fCast', 'F') }   // key hints only on PC; keys still work with a phone + Bluetooth keyboard
   addEventListener('keydown', ev => { if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) return; const c = ev.code, act = c === 'Space' || c === 'KeyF', okUp = ui.style.display !== 'none' && ui.querySelector('#fOk');
     if (state === 'idle' && !okUp) { if (c === 'KeyF' && !ev.repeat && FISHOK && bar.style.display !== 'none' && bar.querySelector('#fCast').style.display !== 'none' && !(window.__drone && window.__drone.on)) { doCast(); ev.preventDefault(); ev.stopImmediatePropagation() } return }
-    if (c === 'Escape' && (state === 'wait' || state === 'aim')) { stop(); ev.preventDefault(); ev.stopImmediatePropagation(); return }
-    // A focused Cancel button owns native Space activation on release.
-    if (state === 'aim' && c === 'Space' && document.activeElement === $('fAimCancel')) { ev.stopImmediatePropagation(); return }
+    if (c === 'Escape' && state !== 'idle') { stop(); ev.preventDefault(); ev.stopImmediatePropagation(); return }
+    // A focused Cancel/Stop button owns native Space activation on release.
+    if (c === 'Space' && ((state === 'aim' && document.activeElement === $('fAimCancel')) || ((state === 'bite' || state === 'reel') && document.activeElement === stopBtn))) { ev.stopImmediatePropagation(); return }
     if (!act) return; ev.preventDefault(); ev.stopImmediatePropagation(); if (ev.repeat) return;   // swallow Space so you don't jump mid-cast
     if (okUp && state === 'idle') { ui.style.display = 'none'; return }
     if (state === 'aim') castAt(aimPow()); else if (state === 'wait' || state === 'bite') hook(); else if (state === 'reel') tapReel() }, true);

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SHOP_WALLS, registerWalkInShop } from './walk-in-shop-core.mjs';
 import { tackleStock } from './shop-fitouts.mjs';
+import { tackleExteriorEnabled, applyTackleExterior } from './tackle-exterior-art.mjs';
 
 export function mountWalkInShop({ scene, id, position, yaw, label, pick }) {
   const layout=registerWalkInShop(id,position,yaw);
@@ -14,8 +15,12 @@ export function mountWalkInShop({ scene, id, position, yaw, label, pick }) {
     const m=new THREE.Mesh(merged,new THREE.MeshLambertMaterial({color,emissive}));
     m.name=name; group.add(m); return m;
   };
-  solids('shop-walls',0x938467,SHOP_WALLS.slice(0,-1),0x30281c);
-  solids('shop-roof',0x344943,[SHOP_WALLS.at(-1),[9.65,.25,7.65,0,4.77,0]],0x050c09);
+  const walls=solids('shop-walls',0x938467,SHOP_WALLS.slice(0,-1),0x30281c);
+  const roof=solids('shop-roof',0x344943,[SHOP_WALLS.at(-1),[9.65,.25,7.65,0,4.77,0]],0x050c09);
+  if(tackleExteriorEnabled(new URLSearchParams(globalThis.location?.search??''),globalThis.__cityScene,id)){
+    applyTackleExterior(walls.material,globalThis.__city?.U,'wall');
+    applyTackleExterior(roof.material,globalThis.__city?.U,'roof');
+  }
   solids('shop-threshold',0x685442,[[2.35,.075,.6,0,.1725,3.5]],0x160f07);
   // Stock and timber share one vertex-coloured draw call.
   const painted=(geo,color)=>{

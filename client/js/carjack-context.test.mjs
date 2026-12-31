@@ -162,28 +162,3 @@ test('unsupported nearest traffic does not mask a reachable supported car or par
     delete root.ECO;delete root.__cityScene;delete root.__cityWanted;
   }
 });
-
-test('occupied initial entry cancels on real close, without a stale seat transition or additional runner',()=>{
- for(const mode of ['flee','yank','fight']){
-  pos.set(1.9,0,.2);
-  const id='j'+(['flee','yank','fight'].indexOf(mode)+1);
-  api.event({t:'cj',op:'jack',id,by:1,x:0,z:0,yaw:0,ty:1,col:0,mode,pa:0});
-  api.freeze(mode==='fight'?2.6:1.1);on();
-  const first=api.state().scenes.find(s=>s.id===id);assert.ok(first&&!first.done);
-  const runners=api.state().runners;
-  api.close();assert.equal(api.state().scenes.find(s=>s.id===id).done,true);
-  assert.deepEqual([pos.x,pos.y,pos.z],[1.9,0,.2]);assert.equal(c.avatar.visible,true);assert.equal(api.state().cars.length,0);
-  api.freeze(null);on();assert.equal(api.state().runners,runners);
- }
-});
-
-test('occupied owner loss via parked or reassigned snapshot cancels the old presentation before fresh claim',()=>{
- pos.set(1.9,0,.2);
- api.event({t:'cj',op:'jack',id:'j1',by:1,x:0,z:0,yaw:0,ty:1,col:0,mode:'flee',pa:0});
- api.freeze(1.1);on();assert.ok(pos.x<1.9);
- api.rows([['j1',0,0,0,0,1,0,1]]);
- assert.ok(api.state().scenes[0].done);assert.deepEqual([pos.x,pos.z],[1.9,.2]);assert.equal(api.state().runners,0);
- api.event({t:'cj',op:'jack',id:'j1',by:2,x:0,z:0,yaw:0,ty:1,col:0,mode:'empty',pa:0});
- assert.ok(!api.state().scenes[1].done&&!api.state().scenes[1].mine);assert.equal(api.cars.get('j1').driver,2);
- api.freeze(null);
-});

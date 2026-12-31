@@ -53,7 +53,7 @@ body.wl-travel #bcMoveGamesPanel [data-move=estates],body.wl-travel #bcMoveGames
 #bcMoveGamesPanel .bc-mg-games [data-game]:focus-visible{outline:2px solid #ffe6ae;outline-offset:2px}
 #bcMoveGamesPanel .bc-mg-games [data-game]:hover{box-shadow:inset 0 0 0 1px #ffc67b88}
 #bcMoveGamesPanel .bc-mg-cover{height:54px;width:100%;border-radius:5px;object-fit:cover;background:linear-gradient(150deg,#562d36,#192336);border:1px solid #ffc38638;box-sizing:border-box}
-#bcMoveGamesPanel [data-game=ember-mine] .bc-mg-icon{display:grid;place-items:center;width:100%;height:54px;border-radius:5px;background:linear-gradient(150deg,#553b27,#222329);border:1px solid #ffc38638;box-sizing:border-box;font-size:28px;color:#ffd6a1}
+#bcMoveGamesPanel [data-game=homefront] .bc-mg-icon,#bcMoveGamesPanel [data-game=ember-mine] .bc-mg-icon{display:grid;place-items:center;width:100%;height:54px;border-radius:5px;background:linear-gradient(150deg,#553b27,#222329);border:1px solid #ffc38638;box-sizing:border-box;font-size:28px;color:#ffd6a1}
 #bcMoveGamesPanel [data-game=arena] .bc-mg-cover{object-fit:contain;background:linear-gradient(125deg,#283927,#101713)}
 #bcMoveGamesPanel .bc-mg-games [data-game] small{color:#ddd0c9;line-height:1.3}
 #bcMoveGamesPanel .bc-mg-foot{margin:12px 2px 0;color:#89888f;font:11px/1.45 var(--f-ui,system-ui)}
@@ -181,6 +181,18 @@ if(universeEntry){
 }
 syncInfamousEntry();
 let settingsDirectory=false;
+let homefrontEntry=null;
+function syncHomefrontEntry(){
+ if(window.__homefrontDirectory?.available!==true){homefrontEntry?.remove();homefrontEntry=null;return}
+ if(homefrontEntry)return;
+ homefrontEntry=document.createElement('button');
+ homefrontEntry.type='button';homefrontEntry.className='bc-mg-entry';homefrontEntry.dataset.game='homefront';
+ homefrontEntry.innerHTML='<span class="bc-mg-icon" aria-hidden="true">🏚</span><span><strong>Homefront</strong><small>Go to the airport expedition desk · confirm your flight there</small></span>';
+ if(settingsDirectory){homefrontEntry.classList.add('gm-row');homefrontEntry.dataset.kind='destination';homefrontEntry.dataset.id='homefront'}
+ gamesPanel.querySelector('[data-game="arena"]').after(homefrontEntry);
+}
+addEventListener('bc:homefront-directory',syncHomefrontEntry);
+syncHomefrontEntry();
 function loadCovers(){
  for(const entry of gamesPanel.querySelectorAll('[data-game]')){
   const path=covers[entry.dataset.game], icon=entry.querySelector('.bc-mg-icon');
@@ -248,7 +260,7 @@ async function travel(k){
 const close=(focus=true)=>{panel.classList.remove('on');document.body.classList.remove('bcMenuOpen');opener.setAttribute('aria-expanded','false');if(focus)opener.focus()};
 const open=()=>{
  if(window.__estatesIslandLive?.active)return;
- syncGolfEntry();
+ syncGolfEntry();syncHomefrontEntry();
  if(settingsDirectory)return window.__bcMenu?.open({tab:'destinations'});
  const fh=panel.querySelector('.bc-mg-flyhint');if(fh)fh.textContent=touch()?'Free-fly above the city · left stick, drag to look, ▲ / ▼':'Free-fly above the city · WASD, Space up, C down';
  const bh=panel.querySelector('.bc-mg-boathint');if(bh)bh.textContent=touch()?'Takes you to the boat dock · tap 🚤 Board boat':'Takes you to the boat dock · board with E';
@@ -289,6 +301,10 @@ panel.addEventListener('click',e=>{
  if(key==='arena'){const pb=document.getElementById('playBtn');if(pb)pb.click();else location.href='arena/';return}
  if(locked()&&key!=='explore'){say(window.__undercroft&&window.__undercroft.active?'🕯️ In the Undercroft you travel on foot. Take the stair back up first.':'🌲 In the Wilds you travel on foot. Walk back out through the gate first.',true);return}
  if(key==='universe'){document.getElementById('universe-toggle')?.click();return}
+ if(key==='homefront'){
+  if(!window.__homefrontDirectory?.open())say('Homefront: leave your vehicle or pursuit, stand in BURN City and try again when the airport is ready.',true);
+  return;
+ }
  if(key==='ember-mine'){
   const registry=window.__burnExperienceRegistry;if(!registry?.get(key)?.available){say('Ember Mine is not ready.',true);return;}
   void registry.enter(key).then(result=>{if(!result.ok)say(result.error?.message||'Stand safely on foot in BURN City to enter Ember Mine.',true);});return;
@@ -343,7 +359,7 @@ function mountSettingsDirectory(){
  document.body.classList.add('bc-destinations-ready');
  document.dispatchEvent(new Event('bc:destinations-mounted'));
  panel.parentElement.addEventListener('bc:destinations-visible',()=>{
-  syncGolfEntry();
+  syncGolfEntry();syncHomefrontEntry();
   opener.setAttribute('aria-expanded','true');
   gamesPanel.hidden=false;movementPanel.hidden=false;
   const fh=panel.querySelector('.bc-mg-flyhint');

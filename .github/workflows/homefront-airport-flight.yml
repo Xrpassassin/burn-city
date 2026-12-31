@@ -30,8 +30,12 @@ on:
       - 'client/arena/flight-lobby.html'
       - 'client/arena/index.html'
       - 'client/arena/homefront.html'
+      - 'client/arena/homefront-war-main.mjs'
+      - 'client/arena/homefront-classic.html'
       - 'client/js/app.js'
       - 'client/js/airport.js'
+      - 'client/js/movement-games-menu.js'
+      - 'client/js/homefront-directory.test.mjs'
       - 'client/js/airport-banner-route*.mjs'
       - 'client/js/experience-registry.mjs'
       - 'client/js/experience-registry.test.mjs'
@@ -77,10 +81,18 @@ jobs:
         run: |
           node --input-type=module --check < client/js/app.js
           node --input-type=module --check < client/js/airport.js
+          node --input-type=module --check < client/js/movement-games-menu.js
+          node --test client/js/homefront-directory.test.mjs
           node --test client/js/airport-banner-route.test.mjs
           node --input-type=module --check < client/js/experience-registry.mjs
           node -e 'const fs=require("fs");const s=fs.readFileSync("client/arena/flight-lobby.html","utf8");const m=s.match(/<script>([\s\S]*?)<\/script>/);if(!m)throw Error("Missing flight-lobby script");new Function(m[1])'
-          node --input-type=module --check < <(node -e 'const fs=require("fs");const s=fs.readFileSync("client/arena/homefront.html","utf8");const m=s.match(/<script type="module">([\s\S]*?)<\/script>/);if(!m)process.exit(2);process.stdout.write(m[1])')
+          # Homefront now boots an external War runtime; verify the actual entry and
+          # retain a non-empty inline syntax check for the separate classic page.
+          node -e 'const fs=require("fs");const s=fs.readFileSync("client/arena/homefront.html","utf8");if(!/<script type="module" src="\.\/homefront-war-main\.mjs"><\/script>/.test(s))throw Error("Missing Homefront War runtime entry")'
+          test -s client/arena/homefront-war-main.mjs
+          node --check client/arena/homefront-war-main.mjs
+          set -o pipefail
+          node -e 'const fs=require("fs");const s=fs.readFileSync("client/arena/homefront-classic.html","utf8");const m=s.match(/<script type="module">([\s\S]*?)<\/script>/);if(!m||!m[1].trim())throw Error("Missing non-empty classic Homefront module");process.stdout.write(m[1])' | node --input-type=module --check
       - name: Test airport experience registry
         run: npm run test:experience-registry
       - name: Test helicopter arrival spawn

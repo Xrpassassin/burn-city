@@ -301,7 +301,10 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
     open();
   });
   opener.addEventListener('pointerdown',e => {
-    if(e.pointerType!=='touch' || !e.isPrimary || drag || !open(true)) return;
+    // A player may keep one thumb on movement while opening Gear with the
+    // other. Capture only the intentional Gear contact, not the primary
+    // touch: movement and other fingers remain independent.
+    if(e.pointerType!=='touch' || drag || !open(true)) return;
     e.preventDefault();
     drag={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false,slot:-1,maxRadius:stage.getBoundingClientRect().width/2};
     paint(null,true);

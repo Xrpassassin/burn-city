@@ -97,6 +97,15 @@ golfer=makeGolfer(world.scene);
 const camera=new THREE.PerspectiveCamera(58,1,.04,500);
 let courseArt=debug?world.artSignature():null,cameraReset=false,lastRoundAction=-Infinity;
 let lastPhase='',lastStrokes=-1,previousReady=false,last=performance.now(),renderCount=0,shotOrigin=null;
+// Reuse the existing Best tile instead of adding a permanent course overlay.
+const bestTile=$('best').parentElement,cardToggle=document.createElement('button');
+cardToggle.type='button';cardToggle.id='roundCardToggle';cardToggle.textContent='Scorecard';
+cardToggle.setAttribute('aria-controls','result');cardToggle.setAttribute('aria-expanded','false');
+let scorecardOpen=false;
+on(cardToggle,'click',()=>{
+  if(!roundPreview||game.state.phase!=='ready')return;
+  scorecardOpen=!scorecardOpen;updateUI(true);
+});
 function setFormatLabels(){
   const classes=root.querySelector('body').classList;
   classes.toggle('golf-round',roundPreview);
@@ -106,7 +115,14 @@ function setFormatLabels(){
   classes.toggle('golf-round-seven',round7);
   classes.toggle('golf-round-eight',round8);
   classes.toggle('golf-round-nine',round9);
-  $('best').parentElement.firstChild.textContent=roundPreview?'Round best':'Best';
+  scorecardOpen=false;
+  if(roundPreview){
+    if(!cardToggle.parentNode){bestTile.replaceWith(cardToggle);cardToggle.append(bestTile);}
+    bestTile.firstChild.textContent='Best ';
+  }else{
+    if(cardToggle.parentNode)cardToggle.replaceWith(bestTile);
+    bestTile.firstChild.textContent='Best';
+  }
   $('result').replaceChildren();
   $('result').setAttribute('role','status');
   if(!roundPreview){
@@ -254,7 +270,7 @@ function switchRoundHole(){
     world.dispose();world=replacement;course=next;model=modelFor(course);
     if(debug)courseArt=world.artSignature();
   }
-  game=activeRound?.game??newPractice();cameraReset=true;
+  game=activeRound?.game??newPractice();cameraReset=true;scorecardOpen=false;
   if(spinChoice)spinChoice.value='neutral';
   shotOrigin=null;previousReady=false;lastPhase='';lastStrokes=-1;resetInputs();updateUI(true);
 }
@@ -280,16 +296,23 @@ function roundHUD(s){
   root.querySelector('header h1 span').textContent='Hole '+course.hole+'/'+roundHoles.length+' · Par '+course.par+' · Total '+score.total;
   $('course-label').textContent='EMBER LINKS · '+(course===COURSE?'CINDER GREEN':course.name.toUpperCase());
   $('best').textContent=readRoundBest(getStorage(),roundOpts)??'—';
+  const viewing=s.phase==='ready'&&scorecardOpen;
+  cardToggle.disabled=s.phase!=='ready';
+  cardToggle.firstChild.textContent=viewing?'Close card':'Scorecard';
+  cardToggle.setAttribute('aria-expanded',String(viewing||s.phase==='holed'));
+  cardToggle.setAttribute('aria-label',(viewing?'Close':'View')+' round scorecard; round best '+$('best').textContent);
   $('restart').textContent=s.phase==='holed'?(score.complete?'New round':'Next hole'):'Restart';
   $('restart').setAttribute('aria-label',s.phase==='holed'?(score.complete?'Start new '+(round9?'nine':round8?'eight':round7?'seven':round6?'six':round5?'five':round4?'four':'three')+'-hole round':'Continue to hole '+(course.hole+1)):'Restart '+(round9?'nine':round8?'eight':round7?'seven':round6?'six':round5?'five':round4?'four':'three')+'-hole round');
-  if(s.phase!=='holed')return;
+  if(s.phase!=='holed'&&!viewing)return;
   const result=$('result'),title=document.createElement('strong'),summary=document.createElement('small'),card=document.createElement('div');
-  title.textContent=score.complete?'Round complete · '+score.total+' strokes':'Hole '+course.hole+' · '+s.strokes+' strokes · '+scoreName(s.strokes-course.par);
+  title.textContent=viewing?'Round scorecard · Hole '+course.hole:score.complete?'Round complete · '+score.total+' strokes':'Hole '+course.hole+' · '+s.strokes+' strokes · '+scoreName(s.strokes-course.par);
   summary.textContent=(score.complete?'Par '+score.par:'Total '+score.total+' · through par '+score.playedPar)+' · '+signedScore(score.finishedTotal-score.playedPar);
   card.className='round-scorecard';card.setAttribute('aria-label','Hole scorecard');
   for(const h of roundHoles){
-    const row=score.holes.find(x=>x.id===h.id),cell=document.createElement('span');
-    cell.dataset.hole=String(h.hole);cell.textContent='H'+h.hole+' · '+(row?row.strokes:'—');cell.setAttribute('aria-label','Hole '+h.hole+', par '+h.par+', '+(row?row.strokes+' strokes':'not played'));card.append(cell);
+    const row=score.holes.find(x=>x.id===h.id),cell=document.createElement('span'),current=viewing&&h.id===course.id;
+    cell.dataset.hole=String(h.hole);cell.textContent='H'+h.hole+' · '+(row?row.strokes:current?s.strokes:'—');
+    if(current)cell.setAttribute('aria-current','step');
+    cell.setAttribute('aria-label','Hole '+h.hole+', par '+h.par+', '+(row?row.strokes+' strokes':current?'current hole, '+s.strokes+' strokes':'not played'));card.append(cell);
   }
   result.replaceChildren(title,summary,card);
   if(score.complete){const best=document.createElement('small');best.textContent='Round best '+(readRoundBest(getStorage(),roundOpts)??'—')+(leave?' · Return to Lounge or play again':' · Return to City or play again');result.append(best)}
@@ -308,7 +331,8 @@ function updateUI(force=false){
   if(pad){pad.setAttribute('aria-disabled',String(!ready));ballControl.setAttribute('aria-disabled',String(!ready));$('swingMode').disabled=!ready;spinChoice.disabled=!ready||$club.value==='putter';if($club.value==='putter')spinChoice.value='neutral';}
   $('cancel').disabled=!canCancel;$('restart').disabled=!['ready','holed'].includes(s.phase);
   $('swing').textContent=s.phase==='holed'?'Complete':s.phase==='swing'?'Swinging…':s.phase==='moving'?'Ball in play':'Swing';
-  $('result').hidden=s.phase!=='holed';
+  if(!ready)scorecardOpen=false;
+  $('result').hidden=s.phase!=='holed'&&!(roundPreview&&scorecardOpen&&ready);
   if(roundPreview)roundHUD(s);
   else if(s.phase==='holed'){
     saveBest(getStorage(),s.strokes);$('best').textContent=readBest(getStorage())??'—';

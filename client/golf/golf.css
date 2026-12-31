@@ -133,6 +133,14 @@ body.golf-compact{min-height:0;grid-template-columns:minmax(0,1fr);grid-template
    The active shot still has the same clean view and running total in header. */
 .golf-round #result{display:grid;gap:3px;padding:7px 10px;font-size:13px;line-height:1.24;white-space:normal;width:max-content;max-width:96%;pointer-events:none}
 .golf-round #result[hidden]{display:none}
+/* The existing Best tile opens the in-round card; no extra dock row. */
+.golf-round #stats{align-items:center;padding-block:2px}
+#roundCardToggle{display:grid;place-items:center;gap:1px;padding:2px 4px;min-height:44px;font-size:11px;line-height:1.15;color:var(--accent);background:#18372a}
+#roundCardToggle>span{display:block;font-size:10px;font-weight:500;color:#b4c4b9}
+#roundCardToggle #best{display:inline;font-size:12px}
+#roundCardToggle[aria-expanded=true]{border-color:#e6bf79}
+#roundCardToggle:disabled{opacity:.72}
+.round-scorecard span[aria-current=step]{border-color:var(--accent);color:#ffdf8c}
 .golf-round #result small{font-size:10px;font-weight:500;color:#d6e1cf}
 .round-scorecard{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
 .round-scorecard span{padding:3px 5px;border-radius:4px;background:#0e251c;border:1px solid #ffffff36;font-size:11px;white-space:nowrap}

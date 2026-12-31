@@ -2,6 +2,7 @@
 // and the trim is emissive, so low-tier phones (iPhone 13) do not pay for extra lamps.
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { STARLINE_WALLET } from './starline-destinations.mjs';
+import { starlineFloorEnabled,markStarlineFloor,starlineFloorMaterial } from './starline-floor-art.mjs';
 
 function moved(THREE, geo, x, y, z) {
   geo.translate(x, y, z);
@@ -101,9 +102,11 @@ export function buildStarlineStation(THREE, { rows = [], classic = false } = {})
   const litMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
   const boxes = [];
   const lights = [];
+  const floorArt=starlineFloorEnabled(new URLSearchParams(globalThis.location?.search??''));
   const add = (list, color, w, h, d, x, y, z) => {
     const geo = moved(THREE, new THREE.BoxGeometry(w, h, d), x, y, z);
     if (color) paint(THREE, geo, color);
+    if(floorArt&&list===boxes)markStarlineFloor(THREE,geo,boxes.length===0);
     list.push(geo);
   };
   add(boxes, 0, 20, 0.32, 16, 0, 0.16, 0);
@@ -126,7 +129,8 @@ export function buildStarlineStation(THREE, { rows = [], classic = false } = {})
   const ring = new THREE.TorusGeometry(2.15, 0.08, 6, 20);
   ring.translate(0, 2.35, -4.6);
   lights.push(paint(THREE, ring, 0x9af8ff));
-  const structure = new THREE.Mesh(mergeGeometries(boxes, false), metal);
+  const structure = new THREE.Mesh(mergeGeometries(boxes, false), floorArt?starlineFloorMaterial(metal,globalThis.__city?.U):metal);
+  structure.name='starline-structure';
   const trim = new THREE.Mesh(mergeGeometries(lights, false), litMat);
   structure.userData.noBatch = trim.userData.noBatch = 1;
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.95), new THREE.MeshBasicMaterial({ map: signTexture(THREE), toneMapped: false }));

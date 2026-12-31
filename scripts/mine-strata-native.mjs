@@ -9,6 +9,7 @@ const base=new URL(process.argv[2]||'http://127.0.0.1:8768').origin;
 assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
 const shots=process.env.MINE_STRATA_SHOTS||'';if(shots)mkdirSync(shots,{recursive:true});
 const cityEntry=process.env.MINE_STRATA_CITY_ENTRY==='1';
+const reliefAB=process.env.MINE_RELIEF_AB==='1';
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 const structure=s=>Object.fromEntries(['pos','world','eye','target','faces','triangles','meshChunks','loadedChunks','draws','renderTriangles','renderTextures','renderGeometries','clear','hub','edits','bag','credits','tier','controls'].map(k=>[k,s[k]]));
 async function compare(page,a,b,label){
@@ -28,7 +29,7 @@ async function compare(page,a,b,label){
  console.log(label,'matched actual pixels',JSON.stringify(out));
 }
 try{
- for(const [name,width,height,touch] of [['desktop',960,640,false],['portrait',390,844,true]].filter(d=>!process.env.MINE_STRATA_DEVICE||d[0]===process.env.MINE_STRATA_DEVICE)){
+ for(const [name,width,height,touch] of [['desktop',960,640,false],['portrait',390,844,true],...(reliefAB?[['landscape',568,320,true]]:[])].filter(d=>!process.env.MINE_STRATA_DEVICE||d[0]===process.env.MINE_STRATA_DEVICE)){
   let prior=null;
   for(const detail of [false,true]){
    const ctx=await browser.newContext({viewport:{width,height},hasTouch:touch,isMobile:touch,deviceScaleFactor:1,serviceWorkers:'block'});
@@ -42,7 +43,7 @@ try{
    const rect=id=>page.locator('#'+id).boundingBox();
    const point=async(id,ox=0,oy=0)=>{const b=await rect(id);assert.ok(b);return{x:b.x+b.width/2+ox,y:b.y+b.height/2+oy};};
    const touchEvent=(type,touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
-   const capture=async label=>{const start=(await state()).frames;await wait(n=>window.__mineDebug.snapshot().frames>=n+4,start);const s=await state(),bytes=await page.locator('#world').screenshot();if(shots){writeFileSync(shots+'/'+name+'-'+(detail?'detail':'legacy')+'-'+label+'-canvas.png',bytes);await page.screenshot({path:shots+'/'+name+'-'+(detail?'detail':'legacy')+'-'+label+'.png'});}return {s:structure(s),bytes};};
+   const capture=async label=>{const start=(await state()).frames;await wait(n=>window.__mineDebug.snapshot().frames>=n+4,start);const s=await state();if(reliefAB&&(label==='hub'||label==='matched-tunnel')){const timing=await page.evaluate(()=>new Promise(resolve=>{const f=window.__mineDebug.snapshot().frames,t=performance.now();function sample(){const count=window.__mineDebug.snapshot().frames-f;if(count>=12)resolve({frames:count,msPerFrame:(performance.now()-t)/count});else requestAnimationFrame(sample);}requestAnimationFrame(sample);}));assert.ok(timing.frames>=12&&Number.isFinite(timing.msPerFrame)&&timing.msPerFrame>0);console.log(name,detail,label,'actual frame timing (software renderer)',JSON.stringify(timing));}const bytes=await page.locator('#world').screenshot();if(shots){writeFileSync(shots+'/'+name+'-'+(detail?(reliefAB?'relief':'detail'):(reliefAB?'prior-strata':'legacy'))+'-'+label+'-canvas.png',bytes);await page.screenshot({path:shots+'/'+name+'-'+(detail?(reliefAB?'relief':'detail'):(reliefAB?'prior-strata':'legacy'))+'-'+label+'.png'});}return {s:structure(s),bytes};};
    async function move(forward,target){
     if(touch){const q={...await point('stick',0,forward?-28:28),id:1};await touchEvent('touchStart',[q]);}else await page.keyboard.down(forward?'KeyW':'KeyS');
     try{await wait(({forward,target})=>forward?window.__mineDebug.snapshot().world.z>=target:window.__mineDebug.snapshot().world.z<=target,{forward,target});}
@@ -63,7 +64,7 @@ try{
    }
    try{
     let returnPose=null;
-    if(detail&&cityEntry){
+    if(detail&&cityEntry&&!reliefAB){
      const query='q=low&noguide=1&citysrv='+encodeURIComponent(base)+'&debug=1&mode=explore&pos=104,5,.4&tod=0.65';
      await page.goto(base+'/?'+query,{waitUntil:'domcontentloaded'});
      await page.waitForFunction(()=>window.__ready&&window.__cityWanted?.citywide&&window.__city?.P?.onGround&&window.__cityWanted.canLeaveForPractice&&window.__mineEntranceSite,null,{timeout:120000});
@@ -81,9 +82,9 @@ try{
      returnPose=await page.evaluate(k=>JSON.parse(sessionStorage.getItem(k)).pose,MINE_TRIP);
      assert.ok(Math.hypot(...before.map((v,i)=>v-returnPose.pos[i]))<.15);
      console.log(name,'actual city walk-up and mine portal',JSON.stringify(returnPose));
-    }else await page.goto(base+'/mine/?debug=1'+(detail?'':'&rockdetail=0'),{waitUntil:'domcontentloaded'});
+    }else await page.goto(base+'/mine/?debug=1'+(detail?'':reliefAB?'&rockrelief=0':'&rockdetail=0'),{waitUntil:'domcontentloaded'});
     await wait(()=>window.__mineDebug?.snapshot().draws>0&&window.__mineDebug.snapshot().frames>3);
-    let s=await state();assert.equal(s.rockDetail,detail);assert.equal(s.controls,'direct');assert.ok(s.hub&&s.clear&&s.target.material==='iron');
+    let s=await state();assert.equal(s.rockDetail,detail||reliefAB);assert.equal(s.rockRelief,detail);assert.equal(s.rockTextureSize,detail?512:256);assert.equal(s.controls,'direct');assert.ok(s.hub&&s.clear&&s.target.material==='iron');
     const hub=await capture('hub');
     s=await move(true,2.15);assert.ok(s.world.z>2.1&&s.world.z<3.5);s=await dig(3);
     s=await move(true,3.30);assert.ok(s.world.z<=3.51+1e-8&&s.pos.z===2&&s.hub);s=await move(false,2.15);

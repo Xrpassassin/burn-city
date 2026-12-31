@@ -1,3 +1,4 @@
+import {ROCK_RELIEF_NORMAL_GLSL} from './rock-relief.mjs';
 // Original periodic mineral strata texture. No external assets, fixed CPU budget.
 // Values are linear reflectance, multiplied by the existing ore vertex tint.
 export const ROCK_TEXTURE_SIZE=256;
@@ -119,13 +120,14 @@ export const ROCK_DETAIL_MAP_GLSL=`vec4 bcRock=texture2D(map,vMapUv);
 export const ROCK_DETAIL_COLOR_GLSL=`vec3 bcStone=vec3(.218,.229,.246);
  vec3 bcMineral=mix(bcStone,vColor.rgb,.16+.84*bcRock.g);
  diffuseColor.rgb*=mix(vColor.rgb,bcMineral,vRockOre);`;
-export function installRockDetail(material){
+export function installRockDetail(material,{relief=false}={}){
  material.onBeforeCompile=shader=>{
   shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float rockOre;\nvarying float vRockOre;')
    .replace('#include <color_vertex>','#include <color_vertex>\nvRockOre=rockOre;');
   shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float vRockOre;')
    .replace('#include <map_fragment>',ROCK_DETAIL_MAP_GLSL)
    .replace('#include <color_fragment>',ROCK_DETAIL_COLOR_GLSL);
+  if(relief) shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',ROCK_RELIEF_NORMAL_GLSL);
  };
- material.customProgramCacheKey=()=> 'ember-mine-strata-v1';
+ material.customProgramCacheKey=()=>relief?'ember-mine-strata-relief-v2':'ember-mine-strata-v1';
 }

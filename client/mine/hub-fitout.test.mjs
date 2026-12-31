@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/build/three.module.min.js';
-import {Mine,HUB,eye,lookDirection,MATERIALS} from './core.mjs';
+import {Mine,HUB,CELL,lookDirection,MATERIALS} from './core.mjs';
 import {hubFitParts,installHubFit,HUB_FLOOR,HUB_ROOF} from './hub-fitout.mjs';
 const parts=Object.values(hubFitParts()).flat(),boxes=parts.map(({x,y,z,w,h,d})=>({min:[x-w/2,y-h/2,z-d/2],max:[x+w/2,y+h/2,z+d/2]}));
 assert.equal(HUB_ROOF,-.75);assert.equal(HUB_FLOOR,-3.75);assert.ok(parts.length*12<=1000);
@@ -16,14 +16,14 @@ function distance(o,d,b){let lo=0,hi=Infinity;for(let k=0;k<3;k++){
  }return lo;}
 const mine=new Mine(),before=mine.snapshot();let samples=0,oreRays=0;
 for(let x=-2;x<=2;x++)for(let z=-2;z<=2;z++){
- mine.pos={x,d:HUB.d,z};assert.ok(mine.clear(mine.pos));const o=eye(mine.pos);
+ mine.setWorld(x*CELL,z*CELL,HUB.d);assert.ok(mine.clear(mine.pos));const o=mine.eye();
  for(let a=0;a<144;a++)for(let p=-18;p<=18;p++){
   const d=lookDirection(a*Math.PI/72,p*1.38/18),hit=mine.target(d);samples++;
   if(!hit||MATERIALS[hit.material].tier===99)continue;oreRays++;
   for(const b of boxes)assert.ok(distance(o,d,b)>=hit.dist-1e-7,JSON.stringify({pos:mine.pos,d,hit,b}));
  }
 }
-mine.pos={...HUB};assert.deepEqual(mine.snapshot(),before);
+mine.setWorld(0,0,HUB.d);assert.deepEqual(mine.snapshot(),before);
 const scene=new THREE.Scene(),fit=installHubFit(THREE,scene),root=scene.getObjectByName('mine-safe-hub-fitout');
 assert.equal(root.children.length,3);assert.deepEqual(fit.read(),{drawBudget:3,instances:parts.length,triangles:parts.length*12});
 assert.equal(root.children.reduce((n,m)=>n+m.count,0),parts.length);

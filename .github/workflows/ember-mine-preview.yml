@@ -9,6 +9,7 @@ on:
       - 'scripts/mine-hub-fitout-browser.mjs'
       - 'scripts/mine-visual-defaults-browser.mjs'
       - 'scripts/mine-pickaxe-browser.mjs'
+      - 'scripts/mine-direct-native.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
       - 'client/js/mine-entrance*.mjs'
       - 'client/js/mine-rock-facade*.mjs'
@@ -28,6 +29,7 @@ on:
       - 'scripts/mine-hub-fitout-browser.mjs'
       - 'scripts/mine-visual-defaults-browser.mjs'
       - 'scripts/mine-pickaxe-browser.mjs'
+      - 'scripts/mine-direct-native.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
       - 'client/js/mine-entrance*.mjs'
       - 'client/js/mine-rock-facade*.mjs'
@@ -52,6 +54,8 @@ jobs:
           node --check scripts/ember-mine-browser.mjs
           node --check scripts/mine-dig-feedback-browser.mjs
           node client/mine/core.test.mjs
+          node client/mine/direct-control.test.mjs
+          node --check scripts/mine-direct-native.mjs
           node client/mine/rock-texture.test.mjs
           node client/mine/hub-fitout.test.mjs
           node client/mine/visual-settings.test.mjs
@@ -164,4 +168,26 @@ jobs:
         with:
           name: mine-dig-feedback-native
           path: mine-feedback-output
+          if-no-files-found: ignore
+
+  mine-direct-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: |
+          python3 -m http.server 8381 --bind 127.0.0.1 --directory client &
+          trap 'kill $!' EXIT
+          MINE_DIRECT_SHOTS=mine-direct-output node scripts/mine-direct-native.mjs http://127.0.0.1:8381
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mine-direct-native
+          path: mine-direct-output/
           if-no-files-found: ignore

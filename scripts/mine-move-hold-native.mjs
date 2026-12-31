@@ -23,7 +23,7 @@ try{
   const audit=s=>{assert.deepEqual([s.edits,s.bag,s.credits,s.tier,s.pending,s.epoch],[0,0,0,0,false,0]);assert.ok(s.hub&&s.clear&&s.draws>0&&s.frames>0);};
   const at=(s,x,z)=>{assert.deepEqual(s.pos,{x,d:2,z});audit(s);};
   try{
-   await p.goto(base+'/mine/?debug=1',{waitUntil:'domcontentloaded'});
+   await p.goto(base+'/mine/?debug=1&controls=classic',{waitUntil:'domcontentloaded'});
    await wait(()=>window.__mineDebug?.snapshot().draws>0&&window.__mineDebug.snapshot().frames>2);
    const start=await state();assert.deepEqual(start.pos,HUB);audit(start);
    await down('forward');

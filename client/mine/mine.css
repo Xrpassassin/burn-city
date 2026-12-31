@@ -7,3 +7,14 @@
 
 /* Held direction is a native game control, not a scrolling gesture. */
 .controls .move-hold{touch-action:none;user-select:none}
+
+/* First-person control deck: the world remains unobstructed. The legacy
+   one-cell buttons remain available without leaving the current session. */
+#stick,.direct-stick{display:none}#control-mode{background:#18232a;font-size:11px;color:#aec0c4;flex-shrink:0}#control-hint{flex:1;text-align:right}
+.direct .controls{grid-template-columns:104px repeat(3,minmax(0,1fr));grid-template-rows:48px 48px;gap:4px}.direct .controls :is(#turn-left,#turn-right,#forward,#back,#left,#right,#aim-up,#aim-down){display:none}
+.direct #stick{display:block;position:relative;grid-column:1;grid-row:1/3;touch-action:none;user-select:none;border-radius:50%;background:radial-gradient(circle,#2b3a40 0%,#1c282e 70%);border:1px solid #596d73;overflow:hidden}.stick-knob{position:absolute;left:50%;top:50%;width:38px;height:38px;border-radius:50%;border:1px solid #93a29a;background:#435957;transform:translate(calc(-50% + var(--stick-x,0px)),calc(-50% + var(--stick-y,0px)));pointer-events:none}.stick-label{position:absolute;left:0;right:0;bottom:8px;color:#c3d1c8;font-size:9px;letter-spacing:.1em;pointer-events:none}.direct #rise{grid-column:2;grid-row:1}.direct #lower{grid-column:2;grid-row:2}.direct #dig{grid-column:3/5;grid-row:1;font-size:13px}.direct #surface{grid-column:3/5;grid-row:2}.direct .reticle.impact{border-color:#e8b57f;box-shadow:0 0 7px #ffa760}.direct .reticle.impact:before,.direct .reticle.impact:after{background:#ffc18e}
+@media(min-width:760px){.direct .controls{grid-template-columns:104px repeat(3,minmax(0,1fr));max-width:760px;width:100%;align-self:center}.direct #view{min-height:200px}}
+@media(max-height:450px) and (min-width:500px){.direct .controls{grid-column:2;grid-row:2;grid-template-columns:80px repeat(3,minmax(0,1fr));grid-template-rows:44px 44px;max-width:none}.direct #view{min-height:0}.direct .stick-knob{width:32px;height:32px}.direct #stick{align-self:center;height:76px}.direct #dig{font-size:11px}}
+@media(max-width:500px){.direct #control-hint{display:none}.direct .controls{grid-template-columns:98px repeat(3,minmax(0,1fr))}}
+
+@media(min-width:760px) and (pointer:fine){.direct header{display:grid;grid-template-columns:160px minmax(260px,1fr) minmax(240px,.8fr);align-items:center;gap:8px}.direct .title{flex-direction:column;align-items:flex-start}.direct .readouts{margin:0;gap:4px}.direct .readouts div{padding:3px 5px}.direct .refinery{grid-template-columns:1fr 1fr;gap:3px}.direct .refinery #tool{grid-column:1/-1}.direct .controls{grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:44px;gap:5px;max-width:600px}.direct #stick{display:none}.direct #rise{grid-column:1;grid-row:1}.direct #lower{grid-column:2;grid-row:1}.direct #dig{grid-column:3;grid-row:1}.direct #surface{grid-column:4;grid-row:1}}

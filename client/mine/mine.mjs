@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three/build/three.module.min.js';
-import {Mine,CELL,HUB,BAG_CAP,MATERIALS,PICKAXES,nearbyChunks,eye,lookDirection,inHub} from './core.mjs';
+import {Mine,CELL,HUB,BAG_CAP,MATERIALS,PICKAXES,nearbyChunks,lookDirection,inHub} from './core.mjs';
 import {mineReturnURL} from './city-return.mjs';
 import {meshChunk} from './mesh.mjs';
 import {makeRockPixels,ROCK_TEXTURE_SIZE,stoneVertexColors} from './rock-texture.mjs';
@@ -7,6 +7,7 @@ import {createMinePickaxe} from './pickaxe-viewmodel.mjs';
 import {installHubFit} from './hub-fitout.mjs';
 import {mineVisualSettings} from './visual-settings.mjs';
 import {createMoveHold} from './move-hold.mjs';
+import {stickVector,walkDelta,lanternIntensity,lockedLook} from './direct-control.mjs';
 const $=x=>document.getElementById(x),canvas=$('world'),now=()=>performance.now();
 try{$('city-return').href=mineReturnURL(location.href,sessionStorage);}catch{}
 // Set the return link before attempting WebGL so even an unavailable renderer can return.
@@ -30,7 +31,18 @@ if(stonePreview){
 scene.add(new THREE.HemisphereLight(0xb1c5d6,0x493323,stonePreview ? .65 : 1.65));
 const lamp=new THREE.PointLight(0xffd6a1,stonePreview?15:30,13,2);scene.add(lamp);
 const heldTool=pickaxePreview?createMinePickaxe(scene,camera,{reduced:matchMedia('(prefers-reduced-motion: reduce)').matches}):null;
-const chunks=new Map(),moveHold=createMoveHold();let faces=0,triangles=0,yaw=0,pitch=0,held=false,activeInput=null,drag=null; // no audio playback in this practice.
+const chunks=new Map(),moveHold=createMoveHold(),pressed=new Set();let faces=0,triangles=0,yaw=0,pitch=0,held=false,activeInput=null,drag=null;
+let direct=new URLSearchParams(location.search).get('controls')!=='classic',stick=null,stickAxes=[0,0],lastFrame=now(),impactAt=-Infinity,impactPoint=null,lockEntry=false;
+const impactGeo=new THREE.BufferGeometry(),impactPositions=new Float32Array(36);impactGeo.setAttribute('position',new THREE.BufferAttribute(impactPositions,3));
+const impactMaterial=new THREE.PointsMaterial({color:0xb8a18a,size:.055,transparent:true,opacity:0,depthWrite:false});
+const dust=new THREE.Points(impactGeo,impactMaterial);dust.visible=false;dust.frustumCulled=false;scene.add(dust);
+const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function clearStick(){stick=null;stickAxes=[0,0];$('stick').style.setProperty('--stick-x','0px');$('stick').style.setProperty('--stick-y','0px');}
+function stopMovement(){moveHold.stop();pressed.clear();clearStick();}
+function stopImpact(){impactAt=-Infinity;impactPoint=null;dust.visible=false;document.querySelector('.reticle').classList.remove('impact');}
+function setControlMode(){document.getElementById('mine').classList.toggle('direct',direct);$('control-mode').textContent=direct?'Button controls':'First-person controls';$('control-mode').setAttribute('aria-pressed',String(!direct));$('control-hint').textContent=direct?'WASD · click view to look · hold mouse/Space to swing':'WASD · arrows look · Q/E lower/climb · hold Space to dig · R surface';}
+setControlMode();
+$('control-mode').addEventListener('click',()=>{stopMovement();cancel();drag=null;stopImpact();if(document.pointerLockElement===canvas)document.exitPointerLock();direct=!direct;setControlMode();}); // no audio playback in this practice.
 const direction=()=>lookDirection(yaw,pitch);
 function remove(k){const old=chunks.get(k);if(!old)return;if(old.mesh){scene.remove(old.mesh);old.mesh.geometry.dispose();}chunks.delete(k);}
 function updateChunks(dirty=[],reset=false){
@@ -47,15 +59,20 @@ function updateChunks(dirty=[],reset=false){
 }
 function resize(){const w=canvas.clientWidth,h=canvas.clientHeight;if(w<1||h<1)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
 new ResizeObserver(resize).observe(canvas);resize();
-function pose(){camera.position.fromArray(eye(mine.pos));const d=direction();camera.lookAt(camera.position.x+d[0],camera.position.y+d[1],camera.position.z+d[2]);lamp.position.copy(camera.position);lamp.position.y+=.2;}
+function pose(){camera.position.fromArray(mine.eye());const d=direction();camera.lookAt(camera.position.x+d[0],camera.position.y+d[1],camera.position.z+d[2]);lamp.position.copy(camera.position);lamp.position.y+=.2;}
 function setHeld(v){held=v;$('dig').classList.toggle('held',v);}
 function cancel(){activeInput=null;setHeld(false);mine.cancel();}
-function visualEpoch(old){if(mine.epoch===old)return false;moveHold.stop();cancel();drag=null;yaw=0;pitch=0;updateChunks([],true);pose();return true;}
+function visualEpoch(old){if(mine.epoch===old)return false;stopMovement();cancel();drag=null;stopImpact();yaw=0;pitch=0;updateChunks([],true);pose();return true;}
 function move(dx,dd,dz){cancel();const old=mine.epoch,moved=mine.move(dx,dd,dz,now());if(!visualEpoch(old)){updateChunks();pose();}return moved;}
 function relative(f,s){const k=Math.round(yaw/(Math.PI/2)),dx=Math.round(Math.sin(k*Math.PI/2)),dz=Math.round(Math.cos(k*Math.PI/2));return move(f*dx-s*dz,0,f*dz+s*dx);}
-function aim(dy,dp){moveHold.stop();cancel();yaw=(yaw+dy)%(Math.PI*2);pitch=Math.max(-1.38,Math.min(1.38,pitch+dp));pose();}
-function surface(){moveHold.stop();cancel();const old=mine.epoch;mine.surface(now());updateChunks([],mine.epoch!==old);yaw=0;pitch=0;pose();}
-function begin(input){if(held)return;moveHold.stop();const old=mine.epoch;if(mine.begin(direction(),now())){activeInput=input;setHeld(true);}visualEpoch(old);}
+function aim(dy,dp){if(!direct){moveHold.stop();cancel();}yaw=(yaw+dy)%(Math.PI*2);pitch=Math.max(-1.38,Math.min(1.38,pitch+dp));pose();}
+function surface(){stopMovement();cancel();drag=null;stopImpact();if(document.pointerLockElement===canvas)document.exitPointerLock();const old=mine.epoch;mine.surface(now());updateChunks([],mine.epoch!==old);yaw=0;pitch=0;pose();}
+function begin(input){if(held)return;if(!direct)moveHold.stop();const old=mine.epoch;
+ if(direct){activeInput=input;setHeld(true);if(!pressed.size&&!stickAxes.some(Boolean))mine.begin(direction(),now());}else if(mine.begin(direction(),now())){activeInput=input;setHeld(true);}visualEpoch(old);}
+function impact(result,t){if(!direct)return;const d=direction(),origin=mine.eye();impactPoint=origin.map((v,i)=>v+d[i]*Math.max(0,result.dist-.045));impactAt=t;impactMaterial.color.setHex(MATERIALS[result.material].color);}
+function paintImpact(t){const age=(t-impactAt)/1000,show=direct&&impactPoint&&age<.50&&age>=0;document.querySelector('.reticle').classList.toggle('impact',!!show&&age<.14);dust.visible=!!show&&!reducedMotion;
+ if(!dust.visible)return;for(let i=0;i<12;i++){const a=i*2.399963,spread=.6+((i*7)%11)*.09;impactPositions[i*3]=impactPoint[0]+Math.cos(a)*age*spread;impactPositions[i*3+1]=impactPoint[1]+(.55+Math.sin(a)*.6)*age-3*age*age;impactPositions[i*3+2]=impactPoint[2]+Math.sin(a)*age*spread;}impactGeo.attributes.position.needsUpdate=true;impactMaterial.opacity=Math.max(0,1-age/.50);}
+
 const step=Math.PI/12;
 const actions={
  'turn-left':()=>aim(Math.PI/2,0),forward:()=>relative(1,0),'turn-right':()=>aim(-Math.PI/2,0),rise:()=>move(0,-1,0),
@@ -64,10 +81,11 @@ const actions={
  sell:()=>{cancel();const old=mine.epoch;mine.sell(now());visualEpoch(old);},
  upgrade:()=>{cancel();const old=mine.epoch;mine.upgrade(now());visualEpoch(old);}
 };
+let surfacePointerHandled=false;
 const movement=new Set(['forward','left','back','right','rise','lower']);
 for(const [id,action] of Object.entries(actions)){
  const button=$(id);
- if(!movement.has(id)){button.addEventListener('click',()=>{moveHold.stop();action();});continue;}
+ if(!movement.has(id)){button.addEventListener('click',e=>{if(id==='surface'&&(e.detail>0||e.pointerType)&&(direct||surfacePointerHandled)){surfacePointerHandled=false;return;}moveHold.stop();action();});continue;}
  button.classList.add('move-hold');button.title='Tap or hold to move';button.setAttribute('aria-description','Hold for repeated movement until blocked.');
  button.addEventListener('pointerdown',e=>{
   if(e.button!==0||moveHold.active)return;e.preventDefault();
@@ -81,28 +99,43 @@ for(const [id,action] of Object.entries(actions)){
 for(const name of ['pointerup','pointercancel'])window.addEventListener(name,e=>moveHold.stop(e.pointerId),true);
 // A second finger can escape while the primary finger is holding Dig.
 // Ordinary click/keyboard activation still uses the same idempotent action.
-$('surface').addEventListener('pointerdown',e=>{if(held||moveHold.active){e.preventDefault();surface();}});
+$('surface').addEventListener('pointerdown',e=>{surfacePointerHandled=false;if(e.button===0&&(direct||held||moveHold.active||stick!==null||pressed.size)){surfacePointerHandled=true;e.preventDefault();surface();}});
 const dig=$('dig');
-dig.addEventListener('pointerdown',e=>{if(!e.isPrimary||e.button!==0)return;e.preventDefault();dig.setPointerCapture(e.pointerId);begin(['pointer',e.pointerId]);});
+dig.addEventListener('pointerdown',e=>{if((!direct&&!e.isPrimary)||e.button!==0||held)return;e.preventDefault();dig.setPointerCapture(e.pointerId);begin(['pointer',e.pointerId]);});
 for(const ev of ['pointerup','pointercancel','lostpointercapture'])dig.addEventListener(ev,e=>{if(activeInput?.[0]==='pointer'&&activeInput[1]===e.pointerId)cancel();});
 dig.addEventListener('keydown',e=>{if((e.code==='Space'||e.code==='Enter')&&!e.repeat){e.preventDefault();begin(['key',e.code]);}});
 dig.addEventListener('keyup',e=>{if(activeInput?.[0]==='key'&&activeInput[1]===e.code){e.preventDefault();cancel();}});
-canvas.addEventListener('pointerdown',e=>{if(!e.isPrimary||e.button!==0)return;moveHold.stop();cancel();canvas.focus({preventScroll:true});canvas.setPointerCapture(e.pointerId);drag={id:e.pointerId,x:e.clientX,y:e.clientY};});
-canvas.addEventListener('pointermove',e=>{if(drag?.id!==e.pointerId)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;aim(-dx*.006,dy*.006);});
+const stickButton=$('stick');
+function updateStick(e){const r=stickButton.getBoundingClientRect(),dx=e.clientX-r.x-r.width/2,dy=e.clientY-r.y-r.height/2,rad=Math.min(r.width,r.height)*.33;stickAxes=stickVector(dx,dy,rad);stickButton.style.setProperty('--stick-x',Math.round(stickAxes[0]*rad)+'px');stickButton.style.setProperty('--stick-y',Math.round(-stickAxes[1]*rad)+'px');}
+stickButton.addEventListener('pointerdown',e=>{if(!direct||stick!==null||e.button!==0)return;e.preventDefault();stick=e.pointerId;stickButton.setPointerCapture(e.pointerId);updateStick(e);});
+stickButton.addEventListener('pointermove',e=>{if(stick===e.pointerId)updateStick(e);});
+for(const ev of ['pointerup','pointercancel','lostpointercapture'])stickButton.addEventListener(ev,e=>{if(stick===e.pointerId)clearStick();});
+canvas.addEventListener('pointerdown',e=>{if((!direct&&!e.isPrimary)||e.button!==0||drag)return;canvas.focus({preventScroll:true});
+ if(direct&&e.pointerType==='mouse'&&document.pointerLockElement===canvas){e.preventDefault();begin(['pointer',e.pointerId]);return;}
+ if(!direct){moveHold.stop();cancel();}canvas.setPointerCapture(e.pointerId);drag={id:e.pointerId,x:e.clientX,y:e.clientY};
+ if(direct&&e.pointerType==='mouse'&&canvas.requestPointerLock){try{const r=canvas.requestPointerLock();r?.catch(()=>{});}catch{}}});
+document.addEventListener('pointerlockchange',()=>{drag=null;lockEntry=document.pointerLockElement===canvas;if(!lockEntry){stopMovement();cancel();}});
+document.addEventListener('mousemove',e=>{if(direct&&document.pointerLockElement===canvas){const [dy,dp]=lockedLook(e.movementX,e.movementY,lockEntry);lockEntry=false;if(dy||dp)aim(dy,dp);}});
+window.addEventListener('pointerup',e=>{if(activeInput?.[0]==='pointer'&&activeInput[1]===e.pointerId)cancel();},true);
+window.addEventListener('pointercancel',e=>{if(activeInput?.[0]==='pointer'&&activeInput[1]===e.pointerId)cancel();},true);
+canvas.addEventListener('pointermove',e=>{if(drag?.id!==e.pointerId)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;aim(-dx*.006,(direct?-dy:dy)*.006);});
 for(const ev of ['pointercancel','pointerup','lostpointercapture'])canvas.addEventListener(ev,e=>{if(drag?.id===e.pointerId)drag=null;});
 const keys={KeyW:actions.forward,KeyS:actions.back,KeyA:actions.left,KeyD:actions.right,KeyQ:actions.lower,KeyE:actions.rise,
  ArrowLeft:()=>aim(step,0),ArrowRight:()=>aim(-step,0),ArrowUp:actions['aim-up'],ArrowDown:actions['aim-down'],KeyR:surface};
 window.addEventListener('keydown',e=>{
  if(e.target instanceof HTMLButtonElement||e.target instanceof HTMLAnchorElement){if(e.code==='Space'||e.code==='Enter')return;}
  if(e.code==='Space'){e.preventDefault();if(!e.repeat)begin(['key','Space']);return;}
+ if(direct&&['KeyW','KeyA','KeyS','KeyD'].includes(e.code)){e.preventDefault();pressed.add(e.code);return;}
  if(keys[e.code]){e.preventDefault();moveHold.stop();if(!e.repeat||e.code!=='KeyR')keys[e.code]();}
 });
-window.addEventListener('keyup',e=>{if(activeInput?.[0]==='key'&&activeInput[1]===e.code){e.preventDefault();cancel();}});
-window.addEventListener('blur',()=>{moveHold.stop();cancel();drag=null;});document.addEventListener('visibilitychange',()=>{if(document.hidden){moveHold.stop();cancel();drag=null;}});
-window.addEventListener('pagehide',()=>{moveHold.stop();cancel();});
+window.addEventListener('keyup',e=>{pressed.delete(e.code);if(activeInput?.[0]==='key'&&activeInput[1]===e.code){e.preventDefault();cancel();}});
+window.addEventListener('blur',()=>{stopMovement();cancel();drag=null;});document.addEventListener('visibilitychange',()=>{if(document.hidden){stopMovement();cancel();drag=null;stopImpact();}});
+window.addEventListener('pagehide',()=>{stopMovement();cancel();stopImpact();});
 function text(id,s){const e=$(id);if(e.textContent!==s)e.textContent=s;}
 function hud(){
  const s=mine.snapshot(),hit=mine.target(direction()),m=hit&&MATERIALS[hit.material],sec=Math.ceil(s.remaining/1000),next=PICKAXES[s.tier+1];
+ // First-person players can stand close to rock: keep actual texture readable.
+ const lampBase=stonePreview?15:30;lamp.intensity=direct?lanternIntensity(lampBase,hit?.dist):lampBase;
  text('depth',Math.max(0,(s.pos.d-HUB.d)*CELL).toFixed(1)+' m');
  text('cargo',s.bag+'/'+BAG_CAP);text('credits',String(s.credits));text('timer',String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0'));
  text('tool',PICKAXES[s.tier].name+' pickaxe');text('sell',s.worth?'Sell · '+s.worth:'Sell ore');$('sell').disabled=!s.hub||!s.worth;
@@ -113,21 +146,23 @@ function hud(){
  // element reports its real value without repeatedly announcing messages.
  const extracting=held&&s.pending;
  $('mining-meter').hidden=!extracting;
- text('message',extracting&&m?'Extracting '+m.label+' · keep holding':s.note||'Clear head + feet to move. Surface preserves cargo.');$('progress').value=mine.progress();
+ text('message',extracting&&m?'Extracting '+m.label+' · keep holding':s.note||(direct?'Move freely · aim at rock · hold to swing.':'Clear head + feet to move. Surface preserves cargo.'));$('progress').value=mine.progress();
 }
 let frames=0;
 function frame(){
  requestAnimationFrame(frame);const t=now();
  const old=mine.epoch;if(mine.advance(t))visualEpoch(old);
  moveHold.advance(t);
- if(held&&mine.pending){
-  const result=mine.finish(direction(),t);
-  if(result){updateChunks(result.dirty);setHeld(false);activeInput=null;}
-  else if(!mine.pending){setHeld(false);activeInput=null;}
+ const seconds=Math.max(0,(t-lastFrame)/1000);lastFrame=t;
+ const [dx,dz]=direct?walkDelta(yaw,stickAxes[0]+Number(pressed.has('KeyD'))-Number(pressed.has('KeyA')),stickAxes[1]+Number(pressed.has('KeyW'))-Number(pressed.has('KeyS')),seconds):[0,0];
+ let walking=false;if(dx||dz){const p=mine.pos;walking=mine.walk(dx,dz,t);if(walking){if(p.x!==mine.pos.x||p.z!==mine.pos.z)updateChunks();pose();}}
+ if(held&&!walking){
+  if(mine.pending){const result=mine.finish(direction(),t);if(result){updateChunks(result.dirty);impact(result,t);if(!direct){setHeld(false);activeInput=null;}}else if(!mine.pending&&!direct){setHeld(false);activeInput=null;}}
+  else if(direct&&t-impactAt>180)mine.begin(direction(),t);
  }
- hud();heldTool?.update(mine.tier,mine.progress(),held&&!!mine.pending);renderer.render(scene,camera);frames++;
+ paintImpact(t);hud();heldTool?.update(mine.tier,direct&&t-impactAt<130?1:mine.progress(),held&&!!mine.pending||direct&&t-impactAt<130,direct);renderer.render(scene,camera);frames++;
 }
 updateChunks();pose();frame();
 // Read-only diagnostics exist only for native acceptance; nothing here can
 // mutate time, terrain, economy, player or camera.
-if(new URLSearchParams(location.search).get('debug')==='1')window.__mineDebug={snapshot:()=>({...mine.snapshot(),target:mine.target(direction()),yaw,pitch,eye:camera.position.toArray(),loadedChunks:chunks.size,meshChunks:[...chunks.values()].filter(c=>c.mesh).length,faces,triangles,draws:renderer.info.render.calls,renderTriangles:renderer.info.render.triangles,renderTextures:renderer.info.memory.textures,renderGeometries:renderer.info.memory.geometries,frames,visuals:{...visuals},pickaxe:heldTool?.read()??null,hubFit:hubFit?.read()??null})};
+if(new URLSearchParams(location.search).get('debug')==='1')window.__mineDebug={snapshot:()=>({...mine.snapshot(),target:mine.target(direction()),yaw,pitch,eye:camera.position.toArray(),loadedChunks:chunks.size,meshChunks:[...chunks.values()].filter(c=>c.mesh).length,faces,triangles,draws:renderer.info.render.calls,renderTriangles:renderer.info.render.triangles,renderTextures:renderer.info.memory.textures,renderGeometries:renderer.info.memory.geometries,frames,visuals:{...visuals},controls:direct?'direct':'classic',impact:!!impactPoint&&now()-impactAt<500,impactPoint:impactPoint?.slice()??null,pickaxe:heldTool?.read()??null,hubFit:hubFit?.read()??null})};

@@ -88,7 +88,7 @@ async function test(config){
   return snap(page);
  }
  try{
-  await page.goto(base+'/mine/?debug=1',{waitUntil:'domcontentloaded',timeout:45000});
+  await page.goto(base+'/mine/?debug=1&controls=classic',{waitUntil:'domcontentloaded',timeout:45000});
   await wait(page,()=>window.__mineDebug?.snapshot().draws>0&&window.__mineDebug.snapshot().frames>2);
   assert.deepEqual(await page.evaluate(()=>({native:window.__mineFixtureClock.inspect().nativeScheduling,paused:window.__mineFixtureClock.inspect().paused})),{native:true,paused:false},'real native Mine frame/timer scheduling');
   let s=await snap(page);assert.deepEqual(s.pos,HUB);assert.deepEqual(s.visuals,{stone:true,pickaxe:true,hubfit:true});assert.ok(s.pickaxe?.tier===0&&s.renderTextures===1);assert.equal(s.faces,90);assert.equal(s.triangles,s.faces*2);assert.ok(s.meshChunks>0&&s.loadedChunks<=27&&s.hubFit?.drawBudget===3&&s.hubFit.triangles<=1000&&s.draws<=s.meshChunks+1+s.hubFit.drawBudget);assert.ok(s.remaining>RESET_MS-30000&&s.remaining<=RESET_MS);

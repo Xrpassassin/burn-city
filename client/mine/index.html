@@ -13,7 +13,7 @@
   <div class="refinery"><span id="tool">Basic pickaxe</span><button id="sell" disabled>Sell ore</button><button id="upgrade">Upgrade · 24</button></div>
  </header>
  <section id="view" aria-label="Three-dimensional practice mine">
-  <canvas id="world" tabindex="0" aria-label="Mine view; drag to aim"></canvas>
+  <canvas id="world" tabindex="0" aria-label="Mine view; drag to look, or click for desktop mouse-look"></canvas>
   <div class="reticle" aria-hidden="true"></div>
   <div id="location" class="location">SAFE HUB</div>
   <div id="target" class="target">Aim at rock</div>
@@ -23,6 +23,7 @@
   </div>
  </section>
  <nav class="controls" aria-label="Mining controls">
+  <button id="stick" class="direct-stick" aria-label="Walk with thumbstick"><span class="stick-knob" aria-hidden="true"></span><span class="stick-label">MOVE</span></button>
   <button id="turn-left" aria-label="Turn left">↶ Turn</button>
   <button id="forward" aria-label="Move forward">↑ Forward</button>
   <button id="turn-right" aria-label="Turn right">Turn ↷</button>
@@ -36,8 +37,8 @@
   <button id="aim-down" aria-label="Aim down">Aim ↓</button>
   <button id="surface" aria-label="Return to surface">Surface</button>
  </nav>
- <footer><a id="city-return" href="../?mode=explore">← Return to City</a><span>WASD · arrows look · Q/E lower/climb · hold Space to dig · R surface</span></footer>
- <p class="sr-only">Local practice only. Dig in any direction, clear both head and feet before moving, sell at the protected hub, and improve tools with earned practice credits. Terrain resets every thirty minutes without taking your cargo, tool or earned credits. This session is not saved or shared.</p>
+ <footer><a id="city-return" href="../?mode=explore">← Return to City</a><button id="control-mode" type="button">Button controls</button><span id="control-hint">WASD · click view to look · hold mouse/Space to swing</span></footer>
+ <p class="sr-only">Local practice only. Walk with WASD or the thumbstick, look with the mouse or touch drag, hold to swing. Button controls are available as an alternative. Dig in any direction, clear both head and feet before moving, sell at the protected hub, and improve tools with earned practice credits. Terrain resets every thirty minutes without taking your cargo, tool or earned credits. This session is not saved or shared.</p>
 </main>
 <script type="module" src="mine.mjs"></script>
 </body></html>

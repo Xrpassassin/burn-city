@@ -54,6 +54,7 @@ import './market-boulevard.mjs';   // Market Street boulevard into the meme quar
 import './traffic.mjs';   // traffic realism: right-hand lanes, signal phases, queues, turns, peds at crosswalks, shop hours (?traffic=classic = the old loop cars)
 import './airport.js';
 import './airport-shuttle.mjs';   // BURN Air 1: shared scenic flight, ride + cabin/cockpit camera, quiet WebAudio sounds (?shuttle=0 disables)
+import {streetFxChunks,installStreetShafts} from './street-fx.mjs';   // AAA street cues: wet asphalt + puddle reflections, wear/grime, aerial fade, depth-tinted river, light shafts (?streetfx=0 disables)
 import './blackhole-dive.mjs';   // fly into a token black hole: lensing, time dilation, the horizon opens BURN City's past (Replay); ?bhdive=0 disables
 import './city-space.mjs';   // CC BY ISS (BlendRuN) + CB1 (Keremz) in the City sky and on the airport pad, in-City docking flight; ?space=0 disables, see city-credits.html
 import './ember-bar-building.mjs';   // THE EMBER BAR: its own tavern on the BURN ring road (procedural exterior; interior = tower-interior.js 'ember' venue); ?emberbar=0 disables
@@ -197,7 +198,7 @@ const qPref=Q.get('q')||localStorage.getItem('bc_quality')||'auto';
 // the CPU, so 'high' (1.75x pixel ratio, reflections, 480 cars) runs at well under 1 fps there; cap it at 'medium'.
 const softGL=()=>{try{const c=document.createElement('canvas'),gl=c.getContext('webgl2')||c.getContext('webgl');if(!gl)return false;const e=gl.getExtension('WEBGL_debug_renderer_info'),r=String(e?gl.getParameter(e.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER));gl.getExtension('WEBGL_lose_context')?.loseContext();return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(r)}catch{return false}};
 const autoTier=()=>{const cores=navigator.hardwareConcurrency||4,mem=navigator.deviceMemory||4;if(MOBILE)return(cores<=4||mem<=3)?'low':'medium';return(cores<=2||mem<=2||softGL())?'medium':'high'};
-const TIER=TIERS[qPref]?qPref:autoTier();const LV=TIERS[TIER],COMPANION_LITE=companionLowCost(TIER,Q);
+const TIER=TIERS[qPref]?qPref:autoTier();const SFX=streetFxChunks(TIER,location.search);const LV=TIERS[TIER],COMPANION_LITE=companionLowCost(TIER,Q);
 // phones: High = medium+ (no 2nd-scene reflector, capped DPR, no MSAA, half-res bloom, fewer cars/rain/trees)
 if(MOBILE&&TIER==='high')Object.assign(LV,{pr:1.4,aa:false,bloomScale:.5,reflect:false,cars:240,rain:3000,trees:200,sats:.8});
 const stage=(p,txt)=>new Promise(r=>{window.__load&&window.__load(p,txt);requestAnimationFrame(()=>setTimeout(r,0))});
@@ -420,20 +421,20 @@ const ground=new THREE.Mesh(new THREE.CircleGeometry(GROUND,96),groundMat);groun
 
 // ---------- river ring around the XRP hub ----------
 const RIVER_BR={value:Array.from({length:24},()=>new THREE.Vector2())};   // avenues crossing the river: unit directions, filled once the streets exist (deck = the road below, ember rails)
-const river=new THREE.Mesh(new THREE.RingGeometry(75,87,160,1),new THREE.ShaderMaterial({transparent:true,depthWrite:false,fog:true,uniforms:{...fogU(),t:U.t,day:U.day,brd:RIVER_BR},
+const river=new THREE.Mesh(new THREE.RingGeometry(75,87,160,1),new THREE.ShaderMaterial({transparent:true,depthWrite:false,fog:true,uniforms:{...fogU(),t:U.t,day:U.day,brd:RIVER_BR,storm:U.storm},
  vertexShader:`varying vec2 v;\n${FOGV}\nvoid main(){v=position.xy;vec4 mvPosition=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mvPosition;\n#include <fog_vertex>\n}`,
- fragmentShader:`uniform float t,day;uniform vec2 brd[24];varying vec2 v;\n#include <fog_pars_fragment>\n${NOISE}
+ fragmentShader:`uniform float t,day;uniform vec2 brd[24];varying vec2 v;\n#include <fog_pars_fragment>\n${NOISE}\n${SFX.water.fpars}
  void main(){vec2 w=vec2(v.x,-v.y);float rail=0.;for(int i=0;i<24;i++){vec2 d=brd[i];if(dot(d,d)<.5)continue;float lat=abs(w.x*d.y-w.y*d.x);if(dot(w,d)>0.){if(lat<4.8)discard;rail=max(rail,1.-smoothstep(.05,.3,abs(lat-5.)));}}
  float a=atan(v.y,v.x);float r=length(v);vec2 q=vec2(a*90.,r*1.5);float flow=fbm(q*.15+vec2(t*.6,0.));float sp=smoothstep(.8,.95,vn(q*.9+vec2(t*2.,0.)));
  float edge=(1.-smoothstep(0.,1.2,abs(r-75.)))+(1.-smoothstep(0.,1.2,abs(r-87.)));vec3 c=mix(vec3(.0,.04,.1),vec3(.0,.2,.4),flow)+vec3(.4,.9,1.)*sp*.7+vec3(.2,.9,1.)*edge*.55;
- c=mix(c,vec3(.2,.35,.45),day*.5);c=mix(c,vec3(1.,.45,.12)*(1.4-day*.7),rail);gl_FragColor=vec4(c,max(.55+edge*.2,rail));\n${TAIL}\n}`}));
+ c=mix(c,vec3(.2,.35,.45),day*.5);${SFX.water.fmain}c=mix(c,vec3(1.,.45,.12)*(1.4-day*.7),rail);gl_FragColor=vec4(c,max(.55+edge*.2,rail));\n${TAIL}\n}`}));
 river.rotation.x=-Math.PI/2;river.position.y=.12;S.add(river);
 
 // ---------- building material: shader windows, fake AO, top-edge glow (instanced + non-instanced) ----------
-function bMat(color=0xffffff,dens=1,lit=0,emberCore=0){return new THREE.ShaderMaterial({fog:true,defines:vistaDefines(),uniforms:{...fogU(),c:{value:new THREE.Color(color)},d:{value:dens},uLit:{value:lit},t:U.t,day:U.day,flash:U.flash,emberVista:U.emberVista,uEmberCore:{value:emberCore}},   // lit: extra lit-window share (grand towers), a uniform so every facade keeps ONE program
+function bMat(color=0xffffff,dens=1,lit=0,emberCore=0){return new THREE.ShaderMaterial({fog:true,defines:vistaDefines(),uniforms:{...fogU(),c:{value:new THREE.Color(color)},d:{value:dens},uLit:{value:lit},t:U.t,day:U.day,flash:U.flash,sfxWet:U.wet,storm:U.storm,emberVista:U.emberVista,uEmberCore:{value:emberCore}},   // lit: extra lit-window share (grand towers), a uniform so every facade keeps ONE program
  vertexShader:`varying vec3 wp,wn,vC,vN,vV;varying float ly;\n${FOGV}\nvoid main(){mat4 M=modelMatrix;\n#ifdef USE_INSTANCING\nM=modelMatrix*instanceMatrix;\n#endif\n
  vec4 w=M*vec4(position,1.);wp=w.xyz;wn=normalize(transpose(inverse(mat3(M)))*normal);ly=position.y;\n#ifdef USE_INSTANCING_COLOR\nvC=instanceColor;\n#else\nvC=vec3(1.);\n#endif\nvec4 mvPosition=viewMatrix*w;vV=-mvPosition.xyz;vN=normalize((viewMatrix*vec4(wn,0.)).xyz);gl_Position=projectionMatrix*mvPosition;\n#include <fog_vertex>\n}`,
- fragmentShader:`uniform vec3 c;uniform float d,t,day,flash,uLit,emberVista,uEmberCore;varying vec3 wp,wn,vC,vN,vV;varying float ly;\n#include <fog_pars_fragment>\n${NOISE}
+ fragmentShader:`uniform vec3 c;uniform float d,t,day,flash,uLit,emberVista,uEmberCore;varying vec3 wp,wn,vC,vN,vV;varying float ly;\n#include <fog_pars_fragment>\n${NOISE}\n${SFX.base.fpars}
  // procedural facade: glass curtain wall w/ mullions + floor bands, gradient-sky reflection, random lit windows (more at night), distance LOD, base AO. NaN-safe (clamped pow/normalize).
  void main(){vec3 col=c*vC;vec3 o=mix(vec3(.016,.02,.038),vec3(.12,.135,.16),day);vec3 N=normalize(wn+vec3(0.,1e-5,0.)),vw=normalize(cameraPosition-wp+vec3(1e-4));
  float ndv=clamp(abs(dot(N,vw)),0.,1.),fr=pow(1.-ndv,3.);
@@ -510,7 +511,7 @@ function bMat(color=0xffffff,dens=1,lit=0,emberCore=0){return new THREE.ShaderMa
   sf=mix(sf,grounded,emberVista*nearStreet);
 #endif
   o=sf;shop=1.;}
- o*=mix((.3+.7*smoothstep(0.,6.,wp.y))*(.6+.4*smoothstep(0.,22.,wp.y)),1.,shop);o+=col*fr*.3;o+=vec3(.6,.65,1.)*flash*.25;o=clamp(o,0.,16.);gl_FragColor=vec4(o,1.);\n${TAIL}\n}`})}
+ o*=mix((.3+.7*smoothstep(0.,6.,wp.y))*(.6+.4*smoothstep(0.,22.,wp.y)),1.,shop);o+=col*fr*.3;o+=vec3(.6,.65,1.)*flash*.25;${SFX.base.fmain}o=clamp(o,0.,16.);gl_FragColor=vec4(o,1.);\n${TAIL}\n}`})}
 const matCache={};const towerMat=c=>matCache[c]||(matCache[c]=bMat(c,1.15));
 const stdCache={};const neonStd=(c,k)=>stdCache[c+'_'+k]||(stdCache[c+'_'+k]=new THREE.MeshStandardMaterial({color:0x0b1020,emissive:c,emissiveIntensity:k,metalness:.9,roughness:.3}));
 
@@ -1364,9 +1365,9 @@ const P=[],UV=[],IX=[],AJ=[],SW=9.6,HW=SW/2,RF=2.0;
    STRIP(pts,true,SW,P,UV,IX,AJ,(a,al,nx,nz)=>{const th=Math.atan2(a.z-s.c.z,a.x-s.c.x);let best=null,bd=1e9;for(const o of js){let dd=th-o.th;dd=Math.atan2(Math.sin(dd),Math.cos(dd));const m=dd*s.r;if(Math.abs(m)<Math.abs(bd)){bd=m;best=o}}
     if(!best||Math.abs(bd)>40)return[99,0,1,0];const side=Math.sign(best.j.dx*nx+best.j.dz*nz)||1;return[bd,side,1,0]})}});
  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(UV,2));g.setAttribute('aj',new THREE.Float32BufferAttribute(AJ,4));g.setIndex(IX);
- const mk=off=>new THREE.ShaderMaterial({side:THREE.DoubleSide,fog:true,polygonOffset:true,polygonOffsetFactor:off,polygonOffsetUnits:off,uniforms:{...fogU(),t:U.t,day:U.day,wet:U.wet},
-  vertexShader:`attribute vec4 aj;varying vec2 vS;varying vec4 vJ;\n${FOGV}\nvoid main(){vS=uv;vJ=aj;vec4 mvPosition=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mvPosition;\n#include <fog_vertex>\n}`,
-  fragmentShader:`uniform float t,day,wet;varying vec2 vS;varying vec4 vJ;\n#include <fog_pars_fragment>\n${NOISE}
+ const mk=off=>new THREE.ShaderMaterial({side:THREE.DoubleSide,fog:true,polygonOffset:true,polygonOffsetFactor:off,polygonOffsetUnits:off,uniforms:{...fogU(),t:U.t,day:U.day,wet:U.wet,storm:U.storm,flash:U.flash,sunD:U.sunD},
+  vertexShader:`attribute vec4 aj;varying vec2 vS;varying vec4 vJ;${SFX.road.vpars}\n${FOGV}\nvoid main(){vS=uv;vJ=aj;${SFX.road.vmain}vec4 mvPosition=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mvPosition;\n#include <fog_vertex>\n}`,
+  fragmentShader:`uniform float t,day,wet;varying vec2 vS;varying vec4 vJ;\n#include <fog_pars_fragment>\n${NOISE}\n${SFX.road.fpars}
   void main(){float sx=vS.x,a=abs(sx),v=vS.y,e=a-2.5,lit=mix(1.,2.5,day),kind=vJ.z,jl=99.,ap=0.,cw=0.,sb=0.,mouth=0.,nocl=0.,noed=0.;const float RF=${RF.toFixed(1)};
    if(kind>.5&&kind<1.5){jl=abs(vJ.x);ap=sx*vJ.y;
     if(vJ.y!=0.&&ap>0.&&jl<2.5+RF+.01){vec2 q=vec2(ap-2.5-RF,jl-2.5-RF);e=(q.x<0.&&q.y<0.)?RF-length(q):RF+min(q.x,q.y);mouth=1.;
@@ -1387,7 +1388,7 @@ const P=[],UV=[],IX=[],AJ=[],SW=9.6,HW=SW/2,RF=2.0;
     c+=vec3(1.,.36,.07)*exp(-(e-.07)*(e-.07)/.0009)*(1.-day*.85)*1.6*(.85+.15*sin(v*.21-t*1.3));}
    else{float u=(e-.28),tl=max(step(.94,fract(v/1.6)),step(.94,fract(u/1.15)));float n=vn(vec2(floor(v/1.6),floor(u/1.15))*3.7);c=vec3(.085,.087,.094)*lit*(.9+.18*n)*(1.-.28*tl);
     c+=vec3(1.,.5,.18)*exp(-(a-4.58)*(a-4.58)/.0016)*.35*(1.-day);c*=1.-.35*smoothstep(4.62,4.8,a);}
-   c=mix(c,c*.65+vec3(.02,.03,.05),wet*.5*step(e,0.));
+   c=mix(c,c*.65+vec3(.02,.03,.05),wet*.5*step(e,0.));${SFX.road.fmain}
    gl_FragColor=vec4(c,1.);\n${TAIL}\n}`});
  STREETM=mk(-3);STREETML=mk(-4);const sm=new THREE.Mesh(g,STREETM);sm.renderOrder=0;sm.frustumCulled=false;S.add(sm);window.__streets=sm;window.__roadJ=ROADJ}
 // Physical travel entrances are registered through experience-registry.mjs when their destination is genuinely wired.
@@ -1643,6 +1644,7 @@ const comp=RT_BYTE?new EffectComposer(R,new THREE.WebGLRenderTarget(innerWidth*P
 const sanitize=new ShaderPass({uniforms:{tDiffuse:{value:null}},vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
  fragmentShader:`uniform sampler2D tDiffuse;varying vec2 vUv;float ok(float v){return (v>=0.&&v<=64.)?v:(v>64.?64.:0.);}
  void main(){vec4 c=texture2D(tDiffuse,vUv);gl_FragColor=vec4(ok(c.r),ok(c.g),ok(c.b),(c.a>=0.&&c.a<=1.)?c.a:1.);}`});comp.addPass(sanitize);
+window.__streetFx={cfg:SFX.cfg,shafts:installStreetShafts(THREE,ShaderPass,{comp,sanitize,R,C,U,S},SFX.cfg)};   // light shafts: one pass after sanitize, desktop high tier only, warmed now
 
 const bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth*LV.bloomScale,innerHeight*LV.bloomScale),.7,.4,.5);comp.addPass(bloom);
 let bloomPresetName='balanced',bloomStrengthScale=1;

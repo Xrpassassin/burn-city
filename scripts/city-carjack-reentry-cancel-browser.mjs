@@ -4,6 +4,9 @@ import {once} from 'node:events';
 import {resolve,join} from 'node:path';
 import {writeFile,mkdir} from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { buildFightLayout } from '../client/js/city-layout-core.mjs';
+const require=createRequire(import.meta.url),{roadTest}=require('../server/city-carjack.js');
 // Actual isolated city, ordinary native Jack/USE input, a real guest socket
 // observing server authority, and a real owner disconnect/rejoin mid-door.
 // The existing debug-only slow/freeze is used solely to capture visual beats.
@@ -11,6 +14,15 @@ import assert from 'node:assert/strict';
 const origin=process.env.BURN_CITY_TEST_ORIGIN || 'http://127.0.0.1:8382', label=process.argv[2]||'candidate', view=process.argv[3]||'landscape';
 if (!['desktop','portrait','landscape'].includes(view)||!/^[a-z0-9-]{1,40}$/i.test(label)) throw Error('Expected simple label and desktop/portrait/landscape');
 if (new URL(origin).hostname !== '127.0.0.1') throw new Error('Loopback fixture only');
+// The local preview's committed map is the same authoritative source used by
+// the room's road guard. Some client-only road extensions are not in it.
+const status=await fetch(origin+'/api/eco').then(r=>r.json());
+assert.equal(status.fixture,'committed-city-snapshot');
+assert.equal(status.ok,true);
+const served=await fetch(origin+'/data.js').then(r=>{assert.ok(r.ok);return r.text();});
+const layout=buildFightLayout(JSON.parse(served.slice(served.indexOf('{'),served.lastIndexOf('}')+1)));
+assert.ok(layout.streets.length>0,'committed authority streets');
+const mappedRoad=roadTest(layout);
 const mobile=view!=='desktop', viewport=mobile?(view==='portrait'?{width:390,height:844}:{width:568,height:320}):{width:960,height:640};
 const browser=await chromium.launch({...(process.env.CITY_CHROME ? {executablePath:process.env.CITY_CHROME} : {}),args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
 const dir=join(resolve(process.env.CARJACK_SHOTS||'carjack-native-proof'),label+'-'+view); await mkdir(dir,{recursive:true});
@@ -40,31 +52,109 @@ const controls=()=>p.evaluate(()=>{
 const capture=async(name)=>{report[name]=await scan();report[name].hud=await controls();await p.screenshot({path:dir+'/'+name+'.png',timeout:90000});console.log(name,JSON.stringify(report[name]));};
 const tap=async(selector)=>{const b=p.locator(selector);if(mobile)await b.tap({timeout:20000});else await b.click({timeout:20000});};
 const touchNow=async selector=>{const pt=await p.locator(selector).boundingBox();if(!pt)throw Error('no control '+selector);const wt=await ctx.newCDPSession(p);try{await wt.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:pt.x+pt.width/2,y:pt.y+pt.height/2,id:11}]});await wt.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}finally{await wt.detach();}};
-async function placeNear(){
- // Test-fixture relocation only: choose an actual native idle-ish public ambient car in the real simulation,
- // from its current rendered position, with legal road and walkable ground. No synthetic car/server action.
- const out=await p.evaluate(async()=>{const K=await import('/js/carjack-core.mjs'),c=window.__city,S=window.__traffic.sim(),p=c.P.pos;
-    const valid=S.cars.filter(a=>a.on&&a.v<=6.8&&S.holdPlan(a)&&a.lane?.kind==='road'&&!a.commit&&!a.lc&&!a.jackHeld).map(a=>({a,d:K.doorPoint(a)})).filter(({d})=>c.groundAt(d.x,d.z,.45)<.3&&Math.hypot(d.x,d.z)<300&&!c.colliders.some(o=>o.h>.05&&Math.hypot(d.x-o.x,d.z-o.z)<o.r+.45)).sort((x,y)=>x.a.v-y.a.v);
-    if(!valid.length)return {count:0,available:S.cars.filter(a=>a.on).map(a=>({v:a.v,x:a.x,z:a.z,l:a.lane?.kind})).slice(0,10)};
-    const {a,d}=valid[0];const lead=Math.min(1.8,a.v*.30);p.set(d.x+Math.sin(d.yaw)*lead,0,d.z+Math.cos(d.yaw)*lead);c.P.vel.set(0,0,0);c.avatar.position.copy(p);c.input.yp.yaw=Math.atan2(d.x-a.x,d.z-a.z);c.input.yp.pitch=.05;c.C.position.set(d.x,3,d.z);
-    return {count:valid.length,car:{x:a.x,z:a.z,v:a.v,yaw:a.yaw,i:a.i,type:a.type},door:d};});
- if(!out.count)throw Error('no native car '+JSON.stringify(out));
- await p.waitForFunction(()=>window.__carjack?.nearest()&&document.querySelector('#carjackBtn')&&!document.querySelector('#carjackBtn').hidden,null,{timeout:30000,polling:50});
- console.log('Placed near native car',JSON.stringify(out));return out;
+// A genuinely stopped traffic car must stay eligible across a normal native
+// input round trip. A single v=0 sample may occur as a signal changes or a
+// queue advances. Read the existing signal planner and actual traffic state;
+// never hold, freeze, retime, spawn, or move an ambient car in the fixture.
+async function installNaturalStopProbe(){
+ await p.waitForFunction(v=>window.__cityWanted?.layoutV===v,layout.v,{timeout:15000});
+ await p.evaluate(async streets=>{
+   const K=await import('/js/carjack-core.mjs'),TC=await import('/js/traffic-core.mjs');
+   const c=window.__city;
+   window.__hudNaturalStop=(id,minRed=4)=>{
+     const S=window.__traffic.sim(),a=S.cars.find(a=>a.i===id),l=a?.lane,n=a?.next,J=n?.J>=0?S.G.juncs[n.J]:null;
+     if(!a?.on||a.v>.2||a.wait<.1||l?.kind!=='road'||a.commit||a.lc||a.jackHeld||n?.kind!=='conn'||n.in!==l||n.move==='R'||!J?.signal)return null;
+     const plan=S.holdPlan(a);if(!plan)return null;
+     const mappedDistance=Math.min(...streets.map(s=>TC.distToStreet(s,+plan.x.toFixed(2),+plan.z.toFixed(2))));
+     // Keep a small margin within the unchanged server's <6m road predicate.
+     if(!(mappedDistance<5.75))return null;
+     const now=performance.now()/1000;
+     const red=t=>{const state=TC.signalState(J.off,t,n.grp);return n.move==='L'?state.left==='r':state.thru==='r';};
+     let remaining=0;while(remaining<=24&&red(now+remaining))remaining+=.1;
+     if(remaining-.1<minRed)return null;
+     const d=K.doorPoint(a);
+     if(c.groundAt(d.x,d.z,.45)>=.3||Math.hypot(d.x,d.z)>=300||c.colliders.some(o=>o.h>.05&&Math.hypot(d.x-o.x,d.z-o.z)<o.r+.45))return null;
+     return {id:a.i,x:a.x,z:a.z,v:a.v,wait:a.wait,door:d,type:a.type,lane:l.id,junction:J.id,move:n.move,remaining:remaining-.1,mappedDistance,plan:{x:+plan.x.toFixed(2),z:+plan.z.toFixed(2)}};
+   };
+   window.__hudPlaceStopped=()=>{
+     if(window.__cityWanted.active||window.__traffic.loaners.active)throw Error('passive fixture only');
+     const S=window.__traffic.sim(),valid=S.cars.map(a=>window.__hudNaturalStop(a.i,9)).filter(Boolean).sort((a,b)=>b.remaining-a.remaining||b.wait-a.wait);
+     if(!valid.length)return null;
+     const car=valid[0],d=car.door,p=c.P.pos;
+     // Existing passive fixture relocation only; no simulated car or server
+     // state edits. The actual ordinary presence update is still required.
+     p.set(d.x,0,d.z);c.P.vel.set(0,0,0);c.avatar.position.copy(p);c.input.yp.yaw=Math.atan2(d.x-car.x,d.z-car.z);c.input.yp.pitch=.05;c.C.position.set(d.x,3,d.z);
+     return {count:valid.length,car,door:d};
+   };
+ },layout.streets);
+}
+async function initialJack(){
+ report.approaches=[];
+ await installNaturalStopProbe();
+ const deadline=Date.now()+120000;
+ // Only before any Jack input: select another natural stop if the current
+ // target departs. Require advancing genuine stop time across observations,
+ // fresh ordinary presence and unobstructed hit target before trusted input.
+ for(let i=0;i<4&&Date.now()<deadline;i++){
+   const h=await p.waitForFunction(()=>window.__hudPlaceStopped(),null,{timeout:Math.max(1000,deadline-Date.now()),polling:200});
+   const fixture=await h.jsonValue();await h.dispose();
+   report.approaches.push(fixture);
+   const until=Math.min(deadline,Date.now()+6000);
+   let previous=null;
+   while(Date.now()<until){
+     const pt=await p.evaluate(id=>{
+       const b=document.querySelector('#carjackBtn'),r=b?.getBoundingClientRect(),near=window.__carjack?.nearest(),stop=window.__hudNaturalStop(id,5);
+       if(!stop||near?.kind!=='traffic'||near.id!==id||!b||b.hidden||b.disabled||!r||getComputedStyle(b).display==='none'||getComputedStyle(b).visibility!=='visible')return null;
+       const x=r.x+r.width/2,y=r.y+r.height/2;
+       return {x,y,w:r.width,h:r.height,hit:b.contains(document.elementFromPoint(x,y)),near,stop,pos:window.__city.P.pos.toArray()};
+     },fixture.car.id),a=report.latestPose;
+     if(pt&&pt.near.d<=.5&&pt.hit&&pt.w>=44&&pt.h>=44){
+       if(previous&&pt.stop.lane===previous.stop.lane&&pt.stop.junction===previous.stop.junction&&pt.stop.wait>=previous.stop.wait+.049&&Math.hypot(pt.stop.x-previous.stop.x,pt.stop.z-previous.stop.z)<.10&&a?.md==='w'&&Math.hypot(a.x-pt.pos[0],a.z-pt.pos[2])<.35&&Date.now()-a.at<2000){
+         report.fixture=fixture;report.near={prior:previous,native:pt,pose:a};
+         if(mobile)await p.touchscreen.tap(pt.x,pt.y);else await p.keyboard.press('KeyJ');
+         console.log('sustained natural red stop and immediate native input',JSON.stringify(report.near));
+         return;
+       }
+       if(!previous||previous.stop.lane!==pt.stop.lane||previous.stop.junction!==pt.stop.junction||Math.hypot(pt.stop.x-previous.stop.x,pt.stop.z-previous.stop.z)>=.10)previous=pt;
+     }else previous=null;
+     await p.waitForTimeout(80);
+   }
+ }
+ assert.fail('fresh ordinary presence and sustained natural red-light stop never overlapped before input');
 }
 try{
  await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:'0,42,0',q:'low',noguide:'1',traffictest:'1',carjacktest:'1',cjslow:'3',traffichour:'17.5',noenv:'1',synccompile:'1',live:'0',noaegis:'1',citysrv:origin}),{waitUntil:'domcontentloaded'});
  await p.waitForFunction(()=>window.__ready&&window.__traffic?.ready&&window.__carjack?.state()?.enabled&&window.__traffic.stats().streetFleet==='ready'&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:120000,polling:100});
- await p.waitForTimeout(11000); await passivePeer(); report.fixture=await placeNear();
- await capture('near');
- // Start street crime with normal action on an actual NPC traffic car.
- await p.waitForTimeout(300);
- if(!(await scan()).near) await placeNear();
- if(mobile)await touchNow('#carjackBtn');else await p.keyboard.press('KeyJ');
+ await p.waitForTimeout(11000); await passivePeer();
+ // A one-frame v=0 sample or slow car can move away during a screenshot and
+ // a 300ms sleep. Record the real approach and input instead; do not pause
+ // traffic and do not retry a missed input.
+ await p.evaluate(mobile=>{
+   window.__hudJackInputs=[];
+   addEventListener(mobile?'pointerdown':'keydown',e=>{
+     if(mobile?!e.target.closest?.('#carjackBtn'):e.code!=='KeyJ')return;
+     window.__hudJackInputs.push({trusted:e.isTrusted,kind:mobile?e.pointerType:e.code,near:window.__carjack.nearest(),stop:window.__hudNaturalStop?.(window.__carjack.nearest()?.id,1),target:e.target?.tagName});
+   },{capture:true});
+ },mobile);
+ // Start street crime on an actual NPC traffic car. No expensive screenshot
+ // or stable-frame locator wait can stall the narrow live approach window.
+ await initialJack();
  await p.waitForFunction(()=>window.__carjack.state().stats.jacks>=1,null,{timeout:20000,polling:100});
  await p.waitForFunction(()=>window.__traffic.loaners?.activeCar?.jack,null,{timeout:20000,polling:100});
  await capture('firstDrive');
  assert.ok(report.firstDrive.car && report.firstDrive.wanted);
+ report.firstInput=await p.evaluate(()=>window.__hudJackInputs[0]);
+ report.firstReceipt=ev.find(([d,m])=>d==='recv'&&m.t==='cj'&&m.op==='granted')?.[1];
+ report.firstGrant=ev.find(([d,m])=>d==='recv'&&m.t==='cj'&&m.op==='jack'&&m.id===report.firstReceipt?.id)?.[1];
+ const firstRequest=ev.filter(([d,m])=>d==='send'&&m.op==='jack');
+ assert.ok(report.firstInput?.trusted&&report.firstInput.kind===(mobile?'touch':'KeyJ')&&report.firstInput.near?.kind==='traffic');
+ assert.equal(report.firstInput.near.id,report.fixture.car.id,'initial native action reaches the real chosen traffic car');
+ assert.ok(report.firstInput.stop?.id===report.fixture.car.id&&report.firstInput.stop.remaining>=1&&report.firstInput.stop.v<=.2,'same naturally stopped target remains red at genuine native input');
+ assert.equal(firstRequest.length,1,'one real initial request, no input retry');
+ assert.ok(mappedRoad(firstRequest[0][1]),'actual reported stop is accepted by the unchanged committed road predicate');
+ assert.ok(report.firstInput.stop.mappedDistance<5.75,'genuine input is still on a supported mapped street');
+ assert.equal(report.firstReceipt?.rq,firstRequest[0][1].rq,'matched authoritative grant for the real request');
+ assert.ok(report.firstGrant?.id&&report.firstGrant.mode!=='empty','actual first theft of NPC traffic');
  const firstId=report.firstDrive.car;const firstRow=await poll(()=>observation.snapshots.at(-1)?.cj?.find(r=>r[0]===firstId&&r[1]!==0),'peer first occupancy');assert.equal(firstRow[7],0);report.peerFirst=firstRow;
  // Exit with ordinary controls then wait for the original server cooldown.
  if(mobile)await touchNow('#tUse');else await p.keyboard.press('KeyE');

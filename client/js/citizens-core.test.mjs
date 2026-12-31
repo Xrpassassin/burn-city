@@ -226,3 +226,20 @@ console.log('citizens-core ok:', ids.length, 'models,', idx.citizens.length, 'li
  const c={...valid,key:'near',distance:4.999},d={...valid,key:'far',distance:5.001};
  assert.deepEqual([...layoutAmbientCitizenTags([c,d],320,568)],[...layoutAmbientCitizenTags([d,c],320,568)],'non-tied priority independent of input order');
 }
+
+// Walk-up prompts use existing foot reach on the same floor only.
+{
+ const {citizenWalkupDistance}=await import('./citizens-core.mjs');
+ const actor={x:1.5,y:0,z:0},at={x:0,y:0,z:0};
+ assert.equal(citizenWalkupDistance(actor,at,true),1.5);
+ assert.equal(citizenWalkupDistance(actor,{...at,y:.7},true),1.5);
+ assert.equal(citizenWalkupDistance(actor,{...at,y:.701},true),Infinity);
+ assert.equal(citizenWalkupDistance(actor,{...at,y:-1.5},true),Infinity);
+ assert.equal(citizenWalkupDistance(actor,{...at,y:3},true),Infinity);
+ assert.equal(citizenWalkupDistance(actor,at,false),Infinity);
+ assert.equal(citizenWalkupDistance(actor,at,undefined),Infinity);
+ assert.equal(citizenWalkupDistance({...actor,y:NaN},at,true),Infinity);
+ assert.equal(citizenWalkupDistance(actor,{...at,z:Infinity},true),Infinity);
+ assert.equal(citizenWalkupDistance(null,at,true),Infinity);
+ assert.equal(citizenWalkupDistance(actor,null,true),Infinity);
+}

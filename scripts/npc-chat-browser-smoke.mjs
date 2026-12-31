@@ -82,6 +82,32 @@ try {
     try {
       await page.goto(ORIGIN + '/__npcchat.html'); await page.waitForFunction(() => window.__ready, null, { timeout: 15000 });
       const touch = !!v.ctx.hasTouch, [x, y] = await page.evaluate(() => window.__npcAt());
+      // Real production proximity hook: deterministic player/actor poses
+      // exercise an exact cached USE callback without a game-frame race.
+      const walkup=await page.evaluate(()=>{
+        const city=window.__city,agents=window.__cityCitizens.agents,actor=agents[0];
+        city.P={pos:{x:0,y:0,z:1},onGround:true};
+        const hook=()=>window.__nearHooks.map(f=>f(city.P.pos,10)).find(Boolean);
+        const first=hook();
+        if(!first)return {missingGround:true};
+        const result={ground:first.label};
+        city.P.pos.y=3;
+        result.otherFloor=!hook();result.staleOtherFloor=first.act()===false&&!window.__npcChatOpen;
+        city.P.pos.y=0;city.P.onGround=false;
+        result.airborne=!hook();result.staleAirborne=first.act()===false&&!window.__npcChatOpen;
+        city.P.onGround=true;city.P.pos.z=5;
+        result.staleDistance=first.act()===false&&!window.__npcChatOpen;
+        city.P.pos.z=1;actor.hidden=true;
+        result.staleHidden=first.act()===false&&!window.__npcChatOpen;
+        actor.hidden=false;agents[0]={...actor};
+        result.staleReplacement=first.act()===false&&!window.__npcChatOpen;
+        agents[0]=actor;
+        result.restored=hook()?.label;
+        return result;
+      });
+      assert.deepEqual(walkup,{ground:'Talk to Maya Brooks',otherFloor:true,staleOtherFloor:true,
+        airborne:true,staleAirborne:true,staleDistance:true,staleHidden:true,staleReplacement:true,
+        restored:'Talk to Maya Brooks'});
       // empty space: nothing opens
       if (touch) await page.touchscreen.tap(8, 8); else await page.mouse.click(8, 8);
       assert.equal(await page.locator('#npcChat').isVisible(), false, 'tap on empty ground opens nothing');

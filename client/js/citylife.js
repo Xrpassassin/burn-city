@@ -15,6 +15,7 @@ import { mountCivicChronicle } from './civic-precinct-chronicle.mjs';
 import { CIVIC_SIGN_DEFAULT, CIVIC_SIGN_ORIGIN, paintCivicPrecinctSubline } from './civic-precinct-brief.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {buildStreetManhole,manholeArtEnabled} from './street-manhole-art.mjs';
 
 const L = window.__cityLife = { ready: false, taken: [], signals: [], shops: [], police: null, fire: null, power: null, wind: null, update: null };
 const hsh = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -228,7 +229,8 @@ function build() {
     }
   }
   inst(merge([box(.9, .03, .45, 0, 0, 0, 0x1b1d20), ...[-.3, -.15, 0, .15, .3].map(xx => box(.06, .035, .38, xx, .002, 0, 0x55595e))]), mat, drains, 'drains');
-  inst(merge([cyl(.45, .45, .03, 0, 0, 0, 0x3a3c40, 16), cyl(.38, .38, .035, 0, 0, 0, 0x2a2c30, 16)]), mat, holes, 'manholes');
+  const coverArt = manholeArtEnabled(new URLSearchParams(location.search),window.__cityScene);
+  inst(coverArt ? buildStreetManhole(THREE) : merge([cyl(.45, .45, .03, 0, 0, 0, 0x3a3c40, 16), cyl(.38, .38, .035, 0, 0, 0, 0x2a2c30, 16)]), mat, holes, 'manholes');
   inst(cyl(.04, .04, 2.5, 0, 1.25, 0, 0x8a9098, 6), mat, spPoles, 'speedpoles');
   for (const k of [25, 35, 45]) inst(facePlane(.6, .75, 'speed' + k).translate(0, 0, .05), signMat, sp[k], 'speed' + k);
 

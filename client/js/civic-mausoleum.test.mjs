@@ -96,3 +96,24 @@ test('local bronze relief is bounded, deterministic, only paints inside paired l
  let occupied=0;for(let i=3;i<a.pixels.length;i+=4)if(a.pixels[i])occupied++;
  assert.ok(occupied>a.width*a.height*.1&&occupied<a.width*a.height*.6);
 });
+
+test('upper Gothic registers are exact-BURN-only, independently reversible and bounded',async()=>{
+ const {burnLancetsEnabled,burnLancetWidth,mausoleumBodyMaterial}=await import('./civic-mausoleum.mjs');
+ const burn={name:'BURN',key:MAUSOLEUM_KEYS.BURN,w:10,h:70,pos:new THREE.Vector3()};
+ const q=s=>new URLSearchParams(s);
+ for(const f of ['','burnlancets=1','burnashlar=0','burndoor=0','burnpediment=0'])assert.equal(burnLancetsEnabled(burn,q(f),null),true);
+ for(const f of ['burnlancets=0','burnlancets=bad','mausoleum=0'])assert.equal(burnLancetsEnabled(burn,q(f),null),false);
+ assert.equal(burnLancetsEnabled({...burn,key:'rFake-BURN'},q(''),null),false);
+ assert.equal(burnLancetsEnabled({name:'IMM',key:MAUSOLEUM_KEYS.IMM},q('immmausoleum=1'),null),false);
+ assert.equal(burnLancetsEnabled(burn,q(''),{id:'solana'}),false);
+ assert.equal(burnLancetWidth(.60),.29);assert.ok(burnLancetWidth(.90)<1e-10);
+ assert.equal(burnLancetWidth(.59,true),.235);assert.ok(burnLancetWidth(.86,true)<1e-10);
+ for(let i=0;i<=100;i++){
+  const y=i/100,o=burnLancetWidth(y),inside=burnLancetWidth(y,true);
+  assert.ok(o>=-1e-10&&o<=.29);assert.ok(inside>=-1e-10&&inside<=.235&&inside<=o+1e-10);
+ }
+ const material=mausoleumBodyMaterial(THREE,{art:{},node:burn,profile:mausoleumProfile(burn,q(''),null),sides:8,silhouette:0,U:{day:{value:.85},flash:{value:0}},fogU:()=>({}),FOGV:'',TAIL:''});
+ assert.equal(material.uniforms.upperLancets.value,1);
+ assert.match(material.fragmentShader,/if\(upperLancets>.5\)/);assert.match(material.fragmentShader,/\(1.-vCap\)\*\(1.-lower\)/);assert.match(material.fragmentShader,/accent\*amber\*inner\*\(\.12\+\.15\*\(1.-day\)\)/);
+ material.dispose();
+});

@@ -521,3 +521,207 @@ console.log('HOMEFRONT: ZOMBIE WAR SERVER & PERSISTENCE TESTS PASSED');
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('Homefront tycoon pads + workshop free placement tests passed.');
 }
+
+
+// ── Playtest fixes (t744u): calm spawn-in pacing, settlement-development threat, visible survivor role tasks ──
+{
+  class PaceSock extends EventEmitter {
+    readyState = 1;
+    messages = [];
+    send(raw) { this.messages.push(JSON.parse(raw)); }
+    get init() { return this.messages.find(m => m.t === 'init'); }
+    get snap() { return this.messages.filter(m => m.t === 'snap').pop(); }
+    mv(o) { this.emit('message', JSON.stringify({ t: 'mv', ...o })); }
+  }
+  const joinAs = (w, owner) => {
+    const ws = new PaceSock();
+    const url = new URL('http://local.test/?mode=homefront-war');
+    url.searchParams.set('owner', owner);
+    w.attachWs(ws, url);
+    return ws;
+  };
+  const d2d = (ax, az, bx, bz) => Math.hypot(ax - bx, az - bz);
+
+  // 1. Fresh spawn calm pacing + safe perimeter
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-pace-'));
+    const w = createHomefrontWar({ dataDir: dir });
+    const owner = 'cmdr-fresh-pace';
+    const ws = joinAs(w, owner);
+    const war = ws.init.war;
+    const st = war.settlement;
+    const pl = war.plots.find(p => p.id === st.activePlotId);
+    assert.equal(st.devLevel, 0, 'fresh camp is development level 0');
+    assert.equal(st.threatLabel, 'CALM', 'fresh camp threat label is CALM');
+    assert.ok(war.threat.speedMult <= 0.7 && war.threat.speedMult >= 0.6, 'fresh zombie speed cut ~30-40%');
+    assert.ok(war.threat.graceActive, 'spawn grace active on join');
+    assert.ok(war.threat.graceRemainingMs > 34000 && war.threat.graceRemainingMs <= 45000, 'grace window ~35-45s');
+    const safeR = pl.radius + 32;
+    assert.equal(war.zombies.filter(z => d2d(z.x, z.z, pl.x, pl.z) < safeR - 0.01).length, 0, 'no zombies inside safe perimeter on spawn');
+    let now = Date.now();
+    for (let i = 0; i < 60; i++) { now += 500; w.tick(now); }
+    const inside = ws.snap.z.filter(z => d2d(z[2], z[3], pl.x, pl.z) < safeR - 0.5);
+    assert.equal(inside.length, 0, 'zombies stay outside the safe perimeter through the calm window');
+    // Respawn re-arms the calm window
+    now += 60000;
+    w.tick(now);
+    assert.equal(w.threatFor(owner, now).graceActive, false, 'grace expires');
+    const g = w.applyAction({ type: 'spawn_grace', owner }, owner, now);
+    assert.equal(g.ok, true);
+    assert.equal(w.threatFor(owner, now).graceActive, true, 'respawn restarts spawn grace');
+    w.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // 2. Settlement development scales infected pressure
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-dev-'));
+    const w = createHomefrontWar({ dataDir: dir });
+    const owner = 'cmdr-dev-scale';
+    joinAs(w, owner);
+    const seq = [w.threatFor(owner)];
+    for (const pad of ['extractor', 'generator', 'armory', 'medbay', 'watchtower', 'vehicle']) {
+      for (let i = 0; i < 3; i++) {
+        w.getState().stockpiles.frontMaterials = 999;
+        assert.equal(w.applyAction({ type: 'tycoon_buy', pad, owner }, owner).ok, true);
+      }
+      seq.push(w.threatFor(owner));
+    }
+    for (let i = 1; i < seq.length; i++) {
+      assert.ok(seq[i].devLevel >= seq[i - 1].devLevel, 'dev level never drops as pads are built');
+      assert.ok(seq[i].speedMult >= seq[i - 1].speedMult, 'zombie speed multiplier rises with development');
+      assert.ok(seq[i].spawnIntervalMs <= seq[i - 1].spawnIntervalMs, 'spawn interval shortens with development');
+      assert.ok(seq[i].nearbyCap >= seq[i - 1].nearbyCap, 'nearby cap grows with development');
+    }
+    assert.ok(seq[1].devLevel >= 1, 'first tycoon upgrades raise development');
+    const top = seq[seq.length - 1];
+    assert.equal(top.devLevel, 5, 'fully upgraded Tycoon base reaches development level 5');
+    assert.equal(top.threatLabel, 'SIEGE');
+    assert.ok(top.speedMult > 1.1);
+    const pub = w.publicState(owner).settlement;
+    assert.equal(pub.devLevel, 5);
+    assert.equal(pub.threatLabel, 'SIEGE');
+    w.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // 3. Survivors stay on the claimed plot and execute role tasks
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-surv-'));
+    const w = createHomefrontWar({ dataDir: dir });
+    const owner = 'cmdr-surv-tasks';
+    const ws = joinAs(w, owner);
+    const state = w.getState();
+    const st = state.settlements[owner];
+    const pl = ws.init.war.plots.find(p => p.id === st.activePlotId);
+    assert.ok(st.survivors.length >= 3, 'starts with 3 survivors');
+    for (const sv of st.survivors) assert.ok(d2d(sv.x, sv.z, pl.x, pl.z) <= pl.radius, 'starter survivor on claimed plot');
+    st.survivors[0].role = 'guard';
+    st.survivors[1].role = 'medic';
+    st.survivors[2].role = 'crafter';
+    st.survivors.push({ id: 'sx-gun', name: 'Scout Vance', role: 'artillery', hp: 100, x: pl.x, z: pl.z });
+    st.survivors.push({ id: 'sx-scav', name: 'Jax', role: 'scavenger', hp: 100, x: pl.x, z: pl.z });
+    // Damaged fortification on the plot for the crafter
+    const placed = w.applyAction({ type: 'workshop_place', item: 'scrapwall', owner, x: pl.x + 4, z: pl.z - 3, rotY: 0 }, owner);
+    assert.equal(placed.ok, true, 'workshop wall placed: ' + (placed.error || ''));
+    const wall = state.fortifications.find(f => f.id === placed.fort.id);
+    wall.hp = Math.floor(wall.maxHp * 0.4);
+    const wallBefore = wall.hp;
+    ws.mv({ x: pl.x, y: 2, z: pl.z + 4, yaw: 0, hp: 50, bleeding: false });
+    const matsBefore = st.stash.materials;
+    let now = Date.now() + 45000;
+    const fxCount = { guard_fire: 0, medic_heal: 0, scav_deposit: 0, crafter_repair: 0, gunner_fire: 0 };
+    const acts = {};
+    let worstOutside = -Infinity;
+    for (let i = 0; i < 240; i++) {
+      now += 500;
+      w.tick(now);
+      const snap = ws.snap;
+      for (const fx of snap.fx || []) if (fx.owner === owner && fx.kind in fxCount) fxCount[fx.kind]++;
+      for (const sv of snap.sv.find(r => r[0] === owner)[1]) {
+        (acts[sv.id] ||= new Set()).add(sv.activity);
+        worstOutside = Math.max(worstOutside, d2d(sv.x, sv.z, pl.x, pl.z) - pl.radius);
+      }
+    }
+    assert.ok(worstOutside <= 0, 'survivors stay inside the claimed plot (worst ' + worstOutside.toFixed(2) + ')');
+    assert.ok(fxCount.guard_fire > 0, 'guard fires on and damages zombies');
+    assert.ok(fxCount.medic_heal > 0, 'medic heals injured player');
+    assert.ok(fxCount.scav_deposit > 0, 'scavenger deposits scrap');
+    assert.ok(st.stash.materials > matsBefore, 'scavenger generates materials');
+    assert.ok(fxCount.crafter_repair > 0, 'crafter repairs damaged wall');
+    assert.ok(wall.hp > wallBefore, 'damaged wall hp restored by crafter');
+    assert.ok(fxCount.gunner_fire > 0, 'gunner fires support rounds');
+    assert.ok([...acts['sx-scav']].some(a => /Scrap/.test(a)), 'scavenger activity labels');
+    // Role reassignment immediately changes activity
+    const re = w.applyAction({ type: 'assign_survivor', owner, survivorId: 'sx-scav', role: 'guard' }, owner);
+    assert.equal(re.survivor.activity, 'Patrolling', 'reassigned survivor activity updates immediately');
+    w.tick(now + 500);
+    const after = ws.snap.sv.find(r => r[0] === owner)[1].find(s => s.id === 'sx-scav');
+    assert.equal(after.role, 'guard');
+    assert.ok(/Patrolling|Engaging/.test(after.activity), 'reassigned survivor behaves as guard');
+    w.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  console.log('Homefront calm spawn pacing + development threat + survivor role task tests passed.');
+}
+
+{
+  const vm = await import('node:vm');
+  const THREE = await import('../client/arena/vendor/three.module.min.js');
+  const src = fs.readFileSync(new URL('../client/arena/homefront-war-main.mjs', import.meta.url), 'utf8');
+  const start = src.indexOf('  _autoFireBlocked() {');
+  const end = src.indexOf('  setAutoFire(on) {');
+  assert.ok(start >= 0 && end > start, 'auto-fire methods exist');
+  const classes = new Set();
+  const crosshair = { classList: { toggle(name, on) { if (on) classes.add(name); else classes.delete(name); } } };
+  const App = vm.runInNewContext('class AutoFireApp {\n' + src.slice(start, end) + '\n}; AutoFireApp', {
+    THREE, CLASS_CONFIG: { rifleman: { auto: false } }, getTerrainHeight: () => 0,
+    document: { getElementById: id => id === 'crosshair' ? crosshair : null },
+  });
+  const app = new App();
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(0, 1.1, 0);
+  camera.updateMatrixWorld(true);
+  let shots = 0;
+  Object.assign(app, {
+    autoFireEnabled: true, deployed: true, ammo: 10, cls: 'rifleman', camera,
+    zombies: new Map(), war: { fortifications: [] },
+    primaryFire() { shots++; this.ammo--; },
+  });
+  app._updateAutoFire();
+  assert.equal(shots, 0, 'no auto-fire without a target');
+  const zombie = { hp: 100, type: 'shambler', group: { position: new THREE.Vector3(0.8, 0, -12) } };
+  app.zombies.set('z1', zombie);
+  app._updateAutoFire();
+  assert.equal(shots, 1, 'auto-fire shoots a zombie near the center aim');
+  assert.ok(classes.has('auto-lock'), 'crosshair shows target lock');
+  for (const key of ['reloading', 'toolActive', 'droneActive', 'campOpen', 'inTruck']) {
+    app[key] = true; app._updateAutoFire(); app[key] = false;
+    assert.equal(shots, 1, 'auto-fire blocked by ' + key);
+    assert.ok(!classes.has('auto-lock'));
+  }
+  app.tycoon = { active: true }; app._updateAutoFire(); app.tycoon.active = false;
+  app.activeVehicleId = 'car'; app._updateAutoFire(); app.activeVehicleId = null;
+  app.ammo = 0; app._updateAutoFire(); app.ammo = 9;
+  app.autoFireEnabled = false; app._updateAutoFire(); app.autoFireEnabled = true;
+  assert.equal(shots, 1, 'workshop, vehicle, empty ammo and disabled setting block auto-fire');
+  app.war.fortifications.push({ type: 'scrapwall', x: 0, z: -5 });
+  app._updateAutoFire();
+  assert.equal(shots, 1, 'solid wall blocks auto-fire');
+  app.war.fortifications.length = 0;
+  zombie.group.position.z = -80;
+  app._updateAutoFire();
+  assert.equal(shots, 1, 'rifle does not auto-fire beyond range');
+  app.cls = 'scout'; app._updateAutoFire();
+  assert.equal(shots, 2, 'sniper auto-fires at longer range');
+  zombie.hp = 0; app._updateAutoFire();
+  assert.equal(shots, 2, 'dead zombies are ignored');
+  assert.ok(!classes.has('auto-lock'));
+  zombie.group.position.z = -12;
+  app.boss = { active: true }; app.bossMesh = { position: new THREE.Vector3(0, 0, -20) };
+  app._updateAutoFire();
+  assert.equal(shots, 3, 'auto-fire targets the active boss');
+  const touch = fs.readFileSync(new URL('../client/arena/homefront-war-touch.mjs', import.meta.url), 'utf8');
+  assert.ok(touch.includes("btn('hf-t-autofire', 'AUTO ON')"), 'auto-fire toggle exists in touch controls');
+  console.log('Homefront mobile auto-fire tests passed.');
+}

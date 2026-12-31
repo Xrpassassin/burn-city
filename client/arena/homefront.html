@@ -64,6 +64,7 @@
     transition: opacity .12s ease, transform .09s ease, background .09s ease;
   }
   #crosshair.ads { opacity: 0; transform: translate(-50%, -50%) scale(0.55); }
+  #crosshair.auto-lock { background: #ff9a2e; box-shadow: 0 0 6px rgba(255,120,40,0.95), 0 0 2px rgba(0,0,0,0.9); transform: translate(-50%, -50%) scale(1.45); }
   #crosshair.hit { background: #ff483b; transform: translate(-50%, -50%) scale(1.75); }
   #ads-vignette {
     position: fixed; inset: 0; pointer-events: none; z-index: 8; opacity: 0;
@@ -801,6 +802,9 @@
     html.hf-touch-on body.hf-workshop-on #hf-touch-left-actions { display: none; }
   }
   html.hf-touch-on #hf-build-pill { bottom: auto; top: calc(112px + env(safe-area-inset-top)); }
+  @media (orientation: landscape) {
+    html.hf-touch-on #hf-build-pill { top: calc(62px + env(safe-area-inset-top)); left: auto; right: calc(58px + env(safe-area-inset-right)); transform: none; min-height: 36px; padding: 5px 14px; }
+  }
 </style>
 </head>
 <body>

@@ -92,7 +92,66 @@ function getOwnerKey() {
   }
 }
 
+const SURVIVOR_ROLE_COLORS = { guard: 0x3b78d6, scavenger: 0xd6a03b, medic: 0x56d984, crafter: 0xc57bff, artillery: 0xe05844 };
+const SURVIVOR_ROLE_LABELS = { guard: 'GUARD', scavenger: 'SCAVENGER', medic: 'MEDIC', crafter: 'CRAFTER', artillery: 'GUNNER' };
+
+function survivorShortName(name) {
+  const parts = String(name || 'Survivor').trim().split(/\s+/);
+  return parts.length > 1 && /\.$/.test(parts[0]) ? parts.slice(1).join(' ') : parts.join(' ');
+}
+
+function makeSurvivorNameplate() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512; canvas.height = 112;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(1, 1, 1);
+  sprite.visible = false; // replaced by crisp screen-space DOM nameplates
+  sprite.position.y = 2.5;
+  sprite.renderOrder = 20;
+  sprite.frustumCulled = false;
+  sprite.userData.canvas = canvas;
+  sprite.userData.text = '';
+  return sprite;
+}
+
+function paintSurvivorNameplate(sprite, text, colorHex) {
+  if (!sprite || sprite.userData.text === text) return;
+  sprite.userData.text = text;
+  const canvas = sprite.userData.canvas;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.font = 'bold 34px system-ui, -apple-system, Segoe UI, sans-serif';
+  const w = Math.min(500, ctx.measureText(text).width + 44);
+  const x = (canvas.width - w) / 2;
+  ctx.fillStyle = 'rgba(8, 11, 14, 0.72)';
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, 18, w, 74, 18); else ctx.rect(x, 18, w, 74);
+  ctx.fill();
+  const col = '#' + colorHex.toString(16).padStart(6, '0');
+  ctx.strokeStyle = col;
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.fillStyle = '#f4f7fa';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, canvas.width / 2, 56, 480);
+  sprite.material.map.needsUpdate = true;
+}
+
 export class HomefrontWarApp {
+  static _loadAutoFirePref() {
+    const touch = !!(typeof window !== 'undefined' && window.matchMedia && (window.matchMedia('(pointer: coarse)').matches || ((window.matchMedia('(hover: none)').matches) && (navigator.maxTouchPoints || 0) > 0)));
+    try {
+      const saved = localStorage.getItem('hf_war_autofire');
+      if (saved === '1') return true;
+      if (saved === '0') return false;
+    } catch {}
+    return touch;
+  }
+
   constructor() {
     this.ownerKey = getOwnerKey();
     this.audio = new WarAudio();
@@ -119,6 +178,11 @@ export class HomefrontWarApp {
     this.downed = false;
     this.bleeding = false;
     this.campOpen = false;
+    this.autoFireEnabled = HomefrontWarApp._loadAutoFirePref();
+    this.autoFireLocked = false;
+    this._spawnPlaced = false;
+    this.threatInfo = null;
+    this._seenSurvivorFx = 0;
     this.campTab = 'stash';
     this.shake = 0;
     this.damageFlash = 0;
@@ -909,6 +973,7 @@ export class HomefrontWarApp {
         <span class="camp-pill">SCRAP T2: ${t2}</span>
         <span class="camp-pill gold">CONCRETE T3: ${t3}</span>
         <span class="camp-pill">SIEGE WAVE: ${st.siegeWave || 1}</span>
+        <span class="camp-pill gold" id="camp-threat-pill">THREAT: ${st.threatLabel || this.threatInfo?.threatLabel || 'CALM'} · BASE DEV ${st.devLevel ?? this.threatInfo?.devLevel ?? 0}/5</span>
       `;
     }
     const vehGrid = $('camp-veh-grid');
@@ -1423,6 +1488,13 @@ export class HomefrontWarApp {
     if (m.t === 'init') {
       this.myId = m.id;
       this._applyWarSnapshot(m.war);
+      if (!this._spawnPlaced) {
+        this._spawnPlaced = true;
+        this._placeAtHomefrontPlot();
+        if (m.war?.threat) this._applyThreat(m.war.threat);
+        const grace = m.war?.threat?.graceRemainingMs;
+        if (grace > 0) this.toast('SPAWN-IN CALM · INFECTED HELD BACK ' + Math.ceil(grace / 1000) + 's', 3200);
+      }
     } else if (m.t === 'snap' && this.war) {
       if (m.s) {
         for (const [id, cap, ow] of m.s) {
@@ -1449,6 +1521,12 @@ export class HomefrontWarApp {
         this._syncWorldBoss(this.boss);
       }
       if (m.p) this._syncRemotePlayers(m.p);
+      if (m.sv) this._applySurvivorSnap(m.sv);
+      if (m.th) {
+        const mine = m.th.find(t => t[0] === this.ownerKey);
+        if (mine) this._applyThreat({ devLevel: mine[1], threatLabel: mine[2], speedMult: mine[3], attackMult: mine[4], graceRemainingMs: mine[5] * 1000, graceActive: mine[5] > 0 });
+      }
+      if (m.fx && m.fx.length) this._applySurvivorFx(m.fx);
     } else if (m.t === 'tycoon_update' && this.war) {
       if (m.stockpiles) this.war.stockpiles = m.stockpiles;
       if (m.ownerKey === this.ownerKey && this.war.settlement) {
@@ -1636,6 +1714,249 @@ export class HomefrontWarApp {
     return g;
   }
 
+
+  _myPlot() {
+    const plots = this.war?.plots || [];
+    const owned = plots.find(p => p.ownerKey && p.ownerKey === this.ownerKey);
+    if (owned) return owned;
+    const id = this.war?.settlement?.activePlotId || this.war?.settlement?.plotId;
+    return (id && plots.find(p => p.id === id)) || null;
+  }
+
+  _placeAtHomefrontPlot() {
+    const pl = this._myPlot();
+    if (!pl) return;
+    const yaw = pl.yaw || 0;
+    const x = pl.x - 4 * Math.sin(yaw);
+    const z = pl.z + 4 * Math.cos(yaw);
+    this.pos.set(x, getTerrainHeight(x, z) + 1.7, z);
+    this.yaw = yaw + Math.PI;
+  }
+
+  _applyThreat(t) {
+    if (!t) return;
+    this.threatInfo = t;
+    if (this.war?.settlement) {
+      this.war.settlement.devLevel = t.devLevel;
+      this.war.settlement.threatLabel = t.threatLabel;
+      this.war.settlement.threat = { ...(this.war.settlement.threat || {}), ...t };
+    }
+  }
+
+  _applySurvivorSnap(rows) {
+    const mine = rows.find(r => r[0] === this.ownerKey);
+    if (!mine) return;
+    const list = mine[1] || [];
+    const byId = new Map(list.map(sv => [sv.id, sv]));
+    const base = (this.war?.settlement?.survivors || []).map(sv => ({ ...sv, ...(byId.get(sv.id) || {}) }));
+    for (const sv of list) if (!base.some(b => b.id === sv.id)) base.push(sv);
+    if (base.length) this._syncSurvivors(base);
+    for (const sv of list) {
+      const a = this.survivorActors.get(sv.id);
+      if (!a) continue;
+      a.tx = sv.x; a.tz = sv.z;
+      a.serverYaw = sv.yaw;
+      a.activity = sv.activity || a.activity;
+      a.carrying = !!sv.carrying;
+      a.serverMoving = !!sv.moving;
+      if (sv.role && sv.role !== a.role) a.role = sv.role;
+    }
+  }
+
+  _floatText(x, y, z, text, color = '#9dffb0') {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256; canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    ctx.font = 'bold 40px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+    ctx.strokeText(text, 128, 32);
+    ctx.fillStyle = color;
+    ctx.fillText(text, 128, 32);
+    const tex = new THREE.CanvasTexture(canvas);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+    sp.scale.set(2.2, 0.55, 1);
+    sp.position.set(x, y, z);
+    sp.renderOrder = 21;
+    this.scene.add(sp);
+    (this._floaters ||= []).push({ sp, life: 1.6 });
+  }
+
+  _pulseRing(x, z, color, radius = 1.6) {
+    const ring = new THREE.Mesh(new THREE.RingGeometry(radius * 0.7, radius, 28), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, getTerrainHeight(x, z) + 0.08, z);
+    this.scene.add(ring);
+    (this._pulses ||= []).push({ ring, life: 0.9 });
+  }
+
+  _applySurvivorFx(list) {
+    for (const fx of list) {
+      if (fx.seq <= this._seenSurvivorFx) continue;
+      this._seenSurvivorFx = fx.seq;
+      if (fx.kind === 'guard_fire' || fx.kind === 'gunner_fire') {
+        const heavy = fx.kind === 'gunner_fire';
+        this._spawnTracer(
+          new THREE.Vector3(fx.x, getTerrainHeight(fx.x, fx.z) + (heavy ? 1.7 : 1.4), fx.z),
+          new THREE.Vector3(fx.tx, getTerrainHeight(fx.tx, fx.tz) + 1.1, fx.tz),
+          heavy ? 0xffa040 : 0x78c8ff
+        );
+        this._spawnParticles(new THREE.Vector3(fx.x, getTerrainHeight(fx.x, fx.z) + 1.45, fx.z), 0xffd27a, heavy ? 6 : 3, 2.2, 0.07);
+        const z = this.zombies.get(fx.zid);
+        if (z && typeof fx.hp === 'number') z.hp = fx.hp;
+      } else if (fx.kind === 'medic_heal') {
+        this._pulseRing(fx.x, fx.z, 0x56ff8a, 1.8);
+        if (fx.owner === this.ownerKey) {
+          this.hp = Math.min(this.maxHp || 100, this.hp + (fx.heal || 6));
+          if (this.bleeding) { this.bleeding = false; this.toast('MEDIC TREATED YOUR BLEEDING!', 2200); }
+          this._floatText(this.pos.x, this.pos.y + 0.6, this.pos.z, '+' + (fx.heal || 6) + ' HP', '#7dff9f');
+        }
+      } else if (fx.kind === 'scav_deposit') {
+        this._floatText(fx.x, getTerrainHeight(fx.x, fx.z) + 2.3, fx.z, '+' + fx.mat + ' MAT', '#ffd36a');
+        if (fx.owner === this.ownerKey && this.war?.settlement?.stash) {
+          this.war.settlement.stash.materials = Math.min(999, (this.war.settlement.stash.materials || 0) + (fx.mat || 0));
+        }
+      } else if (fx.kind === 'crafter_repair') {
+        this._spawnParticles(new THREE.Vector3(fx.fx, getTerrainHeight(fx.fx, fx.fz) + 1.0, fx.fz), 0xff9a3c, 10, 3.2, 0.08);
+        const f = this.war?.fortifications?.find(ff => ff.id === fx.fortId);
+        if (f && typeof fx.hp === 'number') { f.hp = fx.hp; this.world.syncFortifications(this.war.fortifications); }
+      }
+    }
+  }
+
+  _placeSurvivorDomPlate(a) {
+    if (typeof document === 'undefined') return;
+    if (!this._plateLayer) {
+      const layer = document.createElement('div');
+      layer.id = 'hf-survivor-plates';
+      layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:9;overflow:hidden;';
+      document.body.appendChild(layer);
+      this._plateLayer = layer;
+    }
+    if (!a.domPlate) {
+      const el = document.createElement('div');
+      el.className = 'hf-surv-plate';
+      el.style.cssText = 'position:absolute;left:0;top:0;transform:translate(-50%,-100%);white-space:nowrap;font:700 12px system-ui,-apple-system,Segoe UI,sans-serif;letter-spacing:.02em;color:#f4f7fa;background:rgba(8,11,14,.74);border:1.5px solid #8fb4ff;border-radius:9px;padding:2px 7px;text-shadow:0 1px 2px #000;box-shadow:0 1px 4px rgba(0,0,0,.6);';
+      this._plateLayer.appendChild(el);
+      a.domPlate = el;
+    }
+    const el = a.domPlate;
+    const roleLabel = SURVIVOR_ROLE_LABELS[a.role] || String(a.role || '').toUpperCase();
+    const text = survivorShortName(a.name) + ' · ' + roleLabel + ' · ' + (a.activity || 'On Duty');
+    if (el.textContent !== text) el.textContent = text;
+    const col = '#' + (SURVIVOR_ROLE_COLORS[a.role] || 0x3b78d6).toString(16).padStart(6, '0');
+    if (el.style.borderColor !== col) el.style.borderColor = col;
+    const dist = Math.hypot(this.pos.x - a.x, this.pos.z - a.z);
+    const v = (this._plateVec ||= new THREE.Vector3());
+    v.set(a.x, a.group.position.y + 2.15, a.z).project(this.camera);
+    const hide = !this.deployed || dist > 42 || v.z > 1 || v.z < -1 || this.droneActive;
+    if (hide) { el.style.display = 'none'; return; }
+    const w = this.renderer.domElement.clientWidth || window.innerWidth;
+    const h = this.renderer.domElement.clientHeight || window.innerHeight;
+    const sx = (v.x * 0.5 + 0.5) * w, sy = (-v.y * 0.5 + 0.5) * h;
+    if (sx < -80 || sx > w + 80 || sy < -40 || sy > h + 40) { el.style.display = 'none'; return; }
+    el.style.display = 'block';
+    el.style.transform = 'translate(' + sx.toFixed(1) + 'px,' + sy.toFixed(1) + 'px) translate(-50%,-100%)';
+    el.style.opacity = dist > 32 ? '0.7' : '1';
+  }
+
+  _separateSurvivorPlates() {
+    if (!this._plateLayer || !this.deployed) return;
+    const w = this.renderer.domElement.clientWidth || window.innerWidth;
+    const h = this.renderer.domElement.clientHeight || window.innerHeight;
+    const mobile = w < 1000 || h < 500;
+    const obstacles = [];
+    const toRect = (r) => ({ l: r.left, t: r.top, r: r.right, b: r.bottom });
+    const addDom = (e) => {
+      if (!e || e.hidden) return;
+      const r = e.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2 || r.width > w * 0.9 && r.height > h * 0.9) return;
+      const cs = getComputedStyle(e);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity < 0.1) return;
+      obstacles.push(toRect(r));
+    };
+    this.camera.updateMatrixWorld();
+    const signs = [];
+    const root = this.world?.tycoonRoot;
+    if (root?.visible) {
+      const tanV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
+      for (const pad of Object.values(root.userData.pads || {})) {
+        const label = pad.label;
+        if (!label?.visible) continue;
+        const wp = label.getWorldPosition(new THREE.Vector3());
+        const depth = -wp.clone().applyMatrix4(this.camera.matrixWorldInverse).z;
+        if (depth <= 0.1) continue;
+        const v = wp.clone().project(this.camera);
+        if (v.z < -1 || v.z > 1) continue;
+        const cx = (v.x * 0.5 + 0.5) * w, cy = (-v.y * 0.5 + 0.5) * h;
+        const hh = label.scale.y / (2 * depth * tanV) * h * 0.8;
+        const hw = label.scale.x / (2 * depth * tanV) * h;
+        signs.push({ label, depth, cx, cy, hw, hh });
+      }
+    }
+    // Avoid piling up overlapping building signs when a small landscape screen shows the whole camp.
+    signs.sort((a, b) => a.depth - b.depth);
+    for (const sg of signs) {
+      const o = { l: sg.cx - sg.hw / 2, r: sg.cx + sg.hw / 2, t: sg.cy - sg.hh / 2, b: sg.cy + sg.hh / 2 };
+      obstacles.push(o);
+    }
+    addDom(document.getElementById('hf-build-pill'));
+    addDom(document.getElementById('compass-wrap'));
+    for (const e of document.querySelectorAll('#hf-touch button, #hf-touch-left-actions > *, #hud-bl, #objective-markers .obj-marker, #toast-banner.show')) {
+      const r = e.getBoundingClientRect();
+      if (r.width * r.height < w * h * 0.22) addDom(e);
+    }
+    // Keep survivor nameplates from covering any survivor's body.
+    for (const a of this.survivorActors.values()) {
+      if (!a.group.visible || Math.hypot(this.pos.x - a.x, this.pos.z - a.z) > 42) continue;
+      const head = new THREE.Vector3(a.x, a.group.position.y + 1.9, a.z).project(this.camera);
+      const foot = new THREE.Vector3(a.x, a.group.position.y, a.z).project(this.camera);
+      if (head.z < -1 || head.z > 1 || foot.z < -1 || foot.z > 1) continue;
+      const x = (head.x * 0.5 + 0.5) * w;
+      const top = (-head.y * 0.5 + 0.5) * h, bottom = (-foot.y * 0.5 + 0.5) * h;
+      const half = Math.max(8, Math.abs(bottom - top) * 0.23);
+      obstacles.push({ l: x - half, r: x + half, t: top, b: bottom });
+    }
+    const pack = (anchor, pw, ph, opts) => {
+      const occupied = obstacles;
+      const hit = (x, y) => {
+        const l = x - pw / 2, r = x + pw / 2, t = y - ph, b = y;
+        if (l < 4 || r > w - 4 || t < 4 || b > h - 4) return true;
+        return occupied.some(o => l < o.r + 3 && r + 3 > o.l && t < o.b + 3 && b + 3 > o.t);
+      };
+      let best = null;
+      for (const [dx, dy, cost] of opts) {
+        const x = Math.max(pw / 2 + 4, Math.min(w - pw / 2 - 4, anchor.x + dx));
+        const y = anchor.y + dy;
+        if (!hit(x, y)) { best = { x, y }; break; }
+      }
+      if (!best) best = { x: Math.max(pw / 2 + 4, Math.min(w - pw / 2 - 4, anchor.x)), y: Math.max(ph + 4, Math.min(h - 4, anchor.y)) };
+      obstacles.push({ l: best.x - pw / 2, r: best.x + pw / 2, t: best.y - ph, b: best.y });
+      return best;
+    };
+    const actors = [...this.survivorActors.values()].filter(a => a.domPlate && a.domPlate.style.display !== 'none');
+    actors.sort((a, b) => Math.hypot(this.pos.x - a.x, this.pos.z - a.z) - Math.hypot(this.pos.x - b.x, this.pos.z - b.z));
+    for (const a of actors) {
+      const el = a.domPlate;
+      const fs = mobile ? '10px' : '12px';
+      if (el.style.fontSize !== fs) el.style.fontSize = fs;
+      const v = new THREE.Vector3(a.x, a.group.position.y + 2.05, a.z).project(this.camera);
+      const anchor = { x: (v.x * 0.5 + 0.5) * w, y: (-v.y * 0.5 + 0.5) * h };
+      const pw = el.offsetWidth, ph = el.offsetHeight;
+      const opts = [];
+      for (let iy = -16; iy <= 8; iy++) {
+        for (let ix = -6; ix <= 6; ix++) {
+          const dx = ix * Math.max(45, pw * 0.3);
+          const dy = iy * (ph + 4) * 0.5;
+          opts.push([dx, dy, Math.abs(dx) * 0.8 + Math.abs(dy) * (dy > 0 ? 3.5 : 1)]);
+        }
+      }
+      opts.sort((a, b) => a[2] - b[2]);
+      const pos = pack(anchor, pw, ph, opts);
+      el.style.transform = 'translate(' + pos.x.toFixed(1) + 'px,' + pos.y.toFixed(1) + 'px) translate(-50%,-100%)';
+    }
+  }
+
   _syncSurvivors(list) {
     const roleColors = { guard: 0x3b78d6, scavenger: 0xd6a03b, medic: 0x56d984, crafter: 0xc57bff, artillery: 0xe05844 };
     const seen = new Set();
@@ -1648,9 +1969,13 @@ export class HomefrontWarApp {
         const y = getTerrainHeight(sv.x, sv.z);
         g.position.set(sv.x, y, sv.z);
         this.scene.add(g);
+        const plate = makeSurvivorNameplate();
+        g.add(plate);
+        g.visible = true;
         a = {
           id: sv.id, name: sv.name, trait: sv.trait || 'Survivor', role: sv.role, roleColor: rc,
-          group: g, x: sv.x, z: sv.z, homeX: sv.x, homeZ: sv.z,
+          group: g, x: sv.x, z: sv.z, tx: sv.x, tz: sv.z, homeX: sv.x, homeZ: sv.z,
+          nameplate: plate, activity: sv.activity || '', carrying: !!sv.carrying,
           yaw: Math.PI / 2, hp: sv.hp || 100, downed: false,
           shootCd: Math.random(), patrolPhase: Math.random() * Math.PI * 2,
           riggedLoaded: false,
@@ -1659,14 +1984,18 @@ export class HomefrontWarApp {
         this._upgradeSurvivorVisual(a, rc);
       } else {
         a.role = sv.role;
+        a.name = sv.name || a.name;
         a.trait = sv.trait || a.trait;
         a.roleColor = rc;
+        if (sv.activity) a.activity = sv.activity;
+        if (Number.isFinite(sv.x) && Number.isFinite(sv.z) && a.tx === undefined) { a.tx = sv.x; a.tz = sv.z; }
+        a.group.visible = true;
         if (a.roleRing?.material) a.roleRing.material.color.setHex(rc);
         if (!a.riggedLoaded) this._upgradeSurvivorVisual(a, rc);
       }
     }
     for (const [id, a] of this.survivorActors) {
-      if (!seen.has(id)) { this.scene.remove(a.group); this.survivorActors.delete(id); }
+      if (!seen.has(id)) { this.scene.remove(a.group); a.domPlate?.remove(); this.survivorActors.delete(id); }
     }
   }
 
@@ -1887,6 +2216,12 @@ export class HomefrontWarApp {
       -1
     ).applyQuaternion(this.camera.quaternion).normalize();
     const origin = this.camera.position.clone();
+    const assist = this._autoFireShotTarget;
+    if (assist) {
+      const isZombie = !!assist.group;
+      const tp = isZombie ? assist.group.position : this.bossMesh?.position;
+      if (tp) dir.copy(tp).add(new THREE.Vector3(0, isZombie ? 1.1 : 2.1, 0)).sub(origin).normalize();
+    }
     const muzzle = origin.clone().add(new THREE.Vector3(0.18, -0.14, -0.55).applyQuaternion(this.camera.quaternion));
     let endPt = origin.clone().addScaledVector(dir, 140);
 
@@ -2387,6 +2722,8 @@ export class HomefrontWarApp {
     this.onArtillery = false;
     this.carryingCrate = null;
     this.pos.set(-116, getTerrainHeight(-116, 0) + 1.7, 0);
+    this._placeAtHomefrontPlot();
+    this.sendAction({ type: 'spawn_grace', owner: this.ownerKey });
     this.rig.setMode(this.cls);
     this.toast(reason || 'RESPAWNED AT HOMEFRONT DEPOT');
   }
@@ -2582,7 +2919,8 @@ export class HomefrontWarApp {
       }
 
       if (this.deployed && !this.inTruck && !this.activeVehicleId && Math.hypot(this.pos.x - z.x, this.pos.z - z.z) < 2.1) {
-        this.hp = Math.max(0, this.hp - 14 * dt); if (this.damageFlash < 0.35) this._triggerDamageFeedback(14);
+        const atk = (this.threatInfo?.attackMult ?? 0.55) * (this.threatInfo?.graceActive ? 0.45 : 1);
+        this.hp = Math.max(0, this.hp - 14 * atk * dt); if (this.damageFlash < 0.35) this._triggerDamageFeedback(14 * atk);
         this.shake = Math.max(this.shake, 0.16);
         if (!this.bleeding && Math.random() < 0.35 * dt) {
           this.bleeding = true;
@@ -2607,50 +2945,57 @@ export class HomefrontWarApp {
     }
 
     for (const a of this.survivorActors.values()) {
-      a.shootCd = Math.max(0, a.shootCd - dt);
-      let moving = false;
-      if (a.role === 'guard' || a.role === 'scavenger') {
-        a.patrolPhase = (a.patrolPhase || 0) + dt * (a.role === 'guard' ? 0.55 : 0.42);
-        const rad = a.role === 'guard' ? 2.6 : 1.8;
-        const nx = (a.homeX ?? a.x) + Math.cos(a.patrolPhase) * rad;
-        const nz = (a.homeZ ?? a.z) + Math.sin(a.patrolPhase) * rad;
-        const dx = nx - a.x, dz = nz - a.z;
-        if (Math.hypot(dx, dz) > 0.005) {
-          a.x = nx; a.z = nz;
-          a.group.position.set(a.x, getTerrainHeight(a.x, a.z), a.z);
-          if (a.shootCd <= 0.3) a.group.rotation.y = Math.atan2(dx, dz);
-          moving = true;
-        }
+      // Server-authoritative role tasks: glide toward the synced plot position.
+      const tx = Number.isFinite(a.tx) ? a.tx : a.x;
+      const tz = Number.isFinite(a.tz) ? a.tz : a.z;
+      const dx = tx - a.x, dz = tz - a.z;
+      const dist = Math.hypot(dx, dz);
+      a.x += dx * Math.min(1, dt * 6);
+      a.z += dz * Math.min(1, dt * 6);
+      a.group.visible = true;
+      a.group.position.set(a.x, getTerrainHeight(a.x, a.z), a.z);
+      const moving = dist > 0.08 || !!a.serverMoving;
+      if (dist > 0.08) a.group.rotation.y = ZG.easeYaw(a.group.rotation.y, Math.atan2(dx, dz), dt * 1.6);
+      else if (Number.isFinite(a.serverYaw)) a.group.rotation.y = ZG.easeYaw(a.group.rotation.y, a.serverYaw, dt * 1.4);
+      if (a.roleRing?.material) a.roleRing.material.color.setHex(SURVIVOR_ROLE_COLORS[a.role] || 0x3b78d6);
+      if (a.nameplate) {
+        a.nameplate.visible = false;
+        const roleLabel = SURVIVOR_ROLE_LABELS[a.role] || String(a.role || '').toUpperCase();
+        paintSurvivorNameplate(a.nameplate, survivorShortName(a.name) + ' · ' + roleLabel + ' · ' + (a.activity || 'On Duty'), SURVIVOR_ROLE_COLORS[a.role] || 0x3b78d6);
+        const far = Math.hypot(this.pos.x - a.x, this.pos.z - a.z);
       }
-      if (a.role === 'medic' && Math.hypot(this.pos.x - a.x, this.pos.z - a.z) < 12) {
-        if (this.hp < 98) this.hp = Math.min(100, this.hp + dt * 6);
-        if (this.bleeding) {
-          this.bleeding = false;
-          this.toast(`${a.name.toUpperCase()} TREATED YOUR BLEEDING!`, 2400);
-        }
+      this._placeSurvivorDomPlate(a);
+      if (a.carrying && !a.crate) {
+        a.crate = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, 0.36), new THREE.MeshStandardMaterial({ color: 0x7a5a32, roughness: 0.85 }));
+        a.crate.position.set(0, 1.02, 0.42);
+        a.crate.castShadow = true;
+        a.group.add(a.crate);
       }
-      if (a.role === 'guard' && a.shootCd <= 0) {
-        let nearZ = null, bestD = 52;
-        for (const z of this.zombies.values()) {
-          const d = Math.hypot(z.x - a.x, z.z - a.z);
-          if (d < bestD) { bestD = d; nearZ = z; }
-        }
-        if (nearZ) {
-          a.shootCd = 0.85 + Math.random() * 0.5;
-          a.group.rotation.y = Math.atan2(nearZ.x - a.x, nearZ.z - a.z);
-          this._spawnTracer(
-            new THREE.Vector3(a.x, getTerrainHeight(a.x, a.z) + 1.35, a.z),
-            new THREE.Vector3(nearZ.x, getTerrainHeight(nearZ.x, nearZ.z) + 1.1, nearZ.z),
-            0x78c8ff
-          );
-          this.sendAction({ type: 'zombie_hit', id: nearZ.id, dmg: 24 });
-        }
+      if (a.crate) a.crate.visible = !!a.carrying;
+      if (!a.riggedLoaded) this._upgradeSurvivorVisual(a, a.roleColor);
+      if (a.model) {
+        a.model.traverse(ch => { if (ch.isSkinnedMesh) ch.frustumCulled = false; });
       }
       if (a.mixer) {
         this._setSurvivorAnim(a, moving ? 'walk' : 'idle');
         a.mixer.update(dt);
       }
     }
+    for (const f of (this._floaters || [])) {
+      f.life -= dt;
+      f.sp.position.y += dt * 0.7;
+      f.sp.material.opacity = Math.max(0, f.life / 1.6);
+      if (f.life <= 0) { this.scene.remove(f.sp); f.sp.material.map?.dispose(); f.sp.material.dispose(); }
+    }
+    if (this._floaters) this._floaters = this._floaters.filter(f => f.life > 0);
+    for (const p of (this._pulses || [])) {
+      p.life -= dt;
+      const k = 1 + (0.9 - p.life) * 1.4;
+      p.ring.scale.setScalar(k);
+      p.ring.material.opacity = Math.max(0, p.life);
+      if (p.life <= 0) { this.scene.remove(p.ring); p.ring.geometry.dispose(); p.ring.material.dispose(); }
+    }
+    if (this._pulses) this._pulses = this._pulses.filter(p => p.life > 0);
     for (const sm of this.strandedMeshes.values()) {
       if (sm.mixer) sm.mixer.update(dt);
     }
@@ -3168,6 +3513,88 @@ export class HomefrontWarApp {
     this._syncScopeControls();
   }
 
+  _autoFireBlocked() {
+    if (!this.autoFireEnabled || !this.deployed) return true;
+    if (this.reloading || this.toolActive || this.droneActive || this.campOpen) return true;
+    if (this.inTruck || this.activeVehicleId || this.onArtillery || this.carryingCrate) return true;
+    if (this.tycoon?.active) return true;
+    if (this.ammo <= 0) return true;
+    const overlay = document.getElementById('deploy-overlay');
+    if (overlay && !overlay.classList.contains('hidden')) return true;
+    return false;
+  }
+
+  _autoFireTarget() {
+    const range = this.cls === 'scout' ? 110 : 55;
+    const origin = this.camera.getWorldPosition(new THREE.Vector3());
+    const dir = this.camera.getWorldDirection(new THREE.Vector3());
+    let best = null, bestProj = Infinity;
+    const consider = (x, y, z, radius, ref) => {
+      const to = new THREE.Vector3(x - origin.x, y - origin.y, z - origin.z);
+      const proj = to.dot(dir);
+      if (proj < 1.0 || proj > range || proj >= bestProj) return;
+      const closest = origin.clone().addScaledVector(dir, proj);
+      const lateral = closest.distanceTo(new THREE.Vector3(x, y, z));
+      const cone = radius + Math.min(2.2, proj * 0.045);
+      if (lateral > cone) return;
+      if (this._autoFireWallBetween(origin, dir, proj)) return;
+      bestProj = proj;
+      best = ref;
+    };
+    for (const z of this.zombies.values()) {
+      if ((z.hp ?? 1) <= 0) continue;
+      const zp = z.group.position;
+      consider(zp.x, zp.y + 1.1, zp.z, z.type === 'brute' || z.type === 'breaker' ? 1.25 : 0.95, z);
+    }
+    if (this.boss && this.boss.active && this.bossMesh) {
+      const bp = this.bossMesh.position;
+      consider(bp.x, bp.y + 2.0, bp.z, 2.0, this.boss);
+    }
+    return best;
+  }
+
+  _autoFireWallBetween(origin, dir, dist) {
+    const forts = this.war?.fortifications || [];
+    for (const f of forts) {
+      if (f.type === 'floor' || f.type === 'floodlight' || (f.type === 'gate' && f.open)) continue;
+      const fx = f.x - origin.x, fz = f.z - origin.z;
+      const proj = fx * dir.x + fz * dir.z;
+      if (proj < 0.6 || proj > dist - 0.8) continue;
+      const cx = origin.x + dir.x * proj, cz = origin.z + dir.z * proj;
+      const cy = origin.y + dir.y * proj;
+      const lateral = Math.hypot(cx - f.x, cz - f.z);
+      const gy = getTerrainHeight(f.x, f.z);
+      if (lateral < 1.6 && cy < gy + 2.6 && cy > gy - 0.5) return true;
+    }
+    return false;
+  }
+
+  _updateAutoFire() {
+    const ch = document.getElementById('crosshair');
+    let locked = false;
+    if (!this._autoFireBlocked()) {
+      const target = this._autoFireTarget();
+      if (target) {
+        locked = true;
+        // Avoid stacking a second shot while the player is manually holding fire on an automatic weapon.
+        this._autoFireShotTarget = target;
+        try {
+          if (!(this.mouseDown && CLASS_CONFIG[this.cls]?.auto)) this.primaryFire();
+        } finally {
+          this._autoFireShotTarget = null;
+        }
+      }
+    }
+    this.autoFireLocked = locked;
+    if (ch) ch.classList.toggle('auto-lock', locked);
+  }
+
+  setAutoFire(on) {
+    this.autoFireEnabled = !!on;
+    try { localStorage.setItem('hf_war_autofire', this.autoFireEnabled ? '1' : '0'); } catch {}
+    this.toast('AUTO-FIRE ' + (this.autoFireEnabled ? 'ON' : 'OFF'), 1400);
+  }
+
   _loop() {
     requestAnimationFrame(() => this._loop());
     const dt = Math.min(0.05, this.clock.getDelta());
@@ -3374,6 +3801,7 @@ export class HomefrontWarApp {
         x: +this.pos.x.toFixed(1), y: +this.pos.y.toFixed(1), z: +this.pos.z.toFixed(1),
         yaw: +this.yaw.toFixed(2), pitch: +this.pitch.toFixed(2),
         cls: this.cls, carrying: this.carryingCrate,
+        hp: Math.round(this.hp), bleeding: !!this.bleeding,
       }));
       if (this.inTruck) {
         this.ws.send(JSON.stringify({
@@ -3392,6 +3820,8 @@ export class HomefrontWarApp {
       }
     }
 
+    this._updateAutoFire();
+    this._separateSurvivorPlates();
     this.renderer.render(this.scene, this.camera);
   }
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { MOTION } from '../client/js/player-motion.mjs';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8080').origin;
 const out=process.env.BEACH_LAYOUT_OUTPUT;if(out)mkdirSync(out,{recursive:true});
 const files=new Map(['/data.js','/launchpad.js','/burned.js'].map(p=>[p,readFileSync(new URL('../client'+p,import.meta.url))]));
@@ -43,7 +44,43 @@ try{for(const [q,w,h,mobile,rollback=false] of [['low',390,844,true],['medium',9
  await page.evaluate(()=>{const c=window.__city,park=c.S.getObjectByName('city-beach-parking'),p=park.localToWorld(c.P.pos.clone().set(0,0,6)),f=park.localToWorld(c.P.pos.clone().set(0,0,18));if(!window.__walkTo(p.x,p.z,f))throw Error('native walk entry');c.input.yp.yaw=Math.atan2(p.x-f.x,p.z-f.z);});
  const reach=()=>{const c=window.__city,park=c.S.getObjectByName('city-beach-parking'),p=park.worldToLocal(c.P.pos.clone());return p.z>14&&Math.abs(p.x)<1&&c.P.onGround;};
  if(mobile){const b=await page.locator('#joy').boundingBox();assert.ok(b);const x=b.x+b.width/2,y=b.y+b.height/2,cdp=await ctx.newCDPSession(page);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});try{await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-34}]});await page.waitForFunction(reach,null,{timeout:90000});}finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}}
- else{await page.keyboard.down('w');try{await page.waitForFunction(reach,null,{timeout:90000});}finally{await page.keyboard.up('w');}}
+ else if(q==='high'){
+  // Physics clamps dt to .05 each real rendered frame. SwiftShader high
+  // measured 33 genuine frames / 1.65 simulated seconds / 82.9 wall seconds
+  // on this same scene, with no collision or missed input. A wall-only 90s
+  // deadline is a renderer-speed test, not a walk test. Retain the exact
+  // endpoint and input, enforce a tight simulated-time and path-progress
+  // budget, and use a separate finite wall watchdog for a dead renderer.
+  await page.evaluate(({speed,budget})=>{
+   const c=window.__city,park=c.S.getObjectByName('city-beach-parking');
+   const read=()=>park.worldToLocal(c.P.pos.clone());
+   const start=read(),s=window.__beachWalkProbe={trusted:false,frames:0,sim:0,lost:0,bad:null,done:false,start:start.toArray(),last:start.toArray(),wall0:performance.now(),wall:0,maxFrameMs:0,shaftFrames:0};
+   const down=e=>{if(e.code==='KeyW'&&e.isTrusted)s.trusted=true;};
+   addEventListener('keydown',down,true);
+   let lastWall=s.wall0;
+   const hook=(dt)=>{
+    if(!s.trusted||s.done||s.bad||s.sim>=budget)return;
+    const now=performance.now();s.wall=now-s.wall0;s.maxFrameMs=Math.max(s.maxFrameMs,now-lastWall);lastWall=now;
+    if(!c.input.keys.KeyW){if(++s.lost>4)s.bad='trusted walk key not held';return;}
+    const p=read(),delta=p.z-s.last[2];s.frames++;s.sim+=dt;
+    if(window.__streetFx?.shafts?.pass?.enabled)s.shaftFrames++;
+    if(Math.abs(p.x)>=1||!c.P.onGround||window.__burnMode()!=='explore'||Math.abs(delta-speed*dt)>.035)
+     s.bad={reason:'native walk drift or blocked movement',p:p.toArray(),delta,expected:speed*dt,ground:c.P.onGround,mode:window.__burnMode()};
+    s.last=p.toArray();s.done=p.z>14&&Math.abs(p.x)<1&&c.P.onGround;
+   };
+   const hooks=window.__preRender||(window.__preRender=[]);hooks.push(hook);
+   s.cleanup=()=>{removeEventListener('keydown',down,true);const i=hooks.indexOf(hook);if(i>=0)hooks.splice(i,1);};
+  },{speed:MOTION.walk,budget:8/MOTION.walk+1});
+  await page.keyboard.down('w');
+  let evidence;
+  try{
+   await page.waitForFunction(budget=>{const s=window.__beachWalkProbe;return s.done||s.bad||s.sim>=budget},8/MOTION.walk+1,{timeout:240000,polling:100});
+   evidence=await page.evaluate(()=>{const {cleanup,...s}=window.__beachWalkProbe;return s;});
+   console.log(q,'actual native walk timing',JSON.stringify(evidence));
+   assert.ok(evidence.trusted&&evidence.frames>0&&evidence.done&&!evidence.bad&&evidence.sim<=8/MOTION.walk+1,'same centered grounded native path within simulated walking budget');
+   assert.ok(await page.evaluate(reach),'original native path endpoint remains required');
+  }finally{await page.keyboard.up('w');await page.evaluate(()=>window.__beachWalkProbe.cleanup());}
+ }else{await page.keyboard.down('w');try{await page.waitForFunction(reach,null,{timeout:90000});}finally{await page.keyboard.up('w');}}
  await page.evaluate(()=>{const {tip,dir}=window.__fishWorld.dock;if(!window.__walkTo(tip.x,tip.z,{x:tip.x+dir.x*20,z:tip.z+dir.z*20}))throw Error('dock entry');});
  const fish=page.locator('#fCast');await fish.waitFor({timeout:15000});if(mobile)await fish.tap();else await fish.press('Enter');
  const aim=page.locator('#fGo');await aim.waitFor({state:'visible',timeout:12000});if(mobile)await aim.tap();else await aim.press('Enter');

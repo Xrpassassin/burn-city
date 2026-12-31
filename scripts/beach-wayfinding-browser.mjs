@@ -1,7 +1,7 @@
 // Native scene regression for realistic parking, unchanged road/vehicle routes.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
-import {mkdirSync,readFileSync} from 'node:fs';
+import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8080').origin;
 const out=process.env.BEACH_WAYFINDING_SHOTS;if(out)mkdirSync(out,{recursive:true});
 const snaps=new Map(['/data.js','/launchpad.js','/burned.js'].map(p=>[p,readFileSync(new URL('../client'+p,import.meta.url))]));
@@ -9,7 +9,7 @@ const browser=await chromium.launch({...(process.env.BEACH_CHROMIUM?{executableP
 const med=a=>[...a].sort((a,b)=>a-b)[Math.floor(a.length/2)];
 try{
 for(const [name,w,h,mobile,q] of [['desktop',960,640,false,'medium'],['phone',390,844,true,'low']]){
- let original;const basePixels={};
+ let original;
  for(const enabled of [false,true]){
  const ctx=await browser.newContext({viewport:{width:w,height:h},isMobile:mobile,hasTouch:mobile,deviceScaleFactor:1,serviceWorkers:'block'});
  try{
@@ -65,18 +65,60 @@ for(const [name,w,h,mobile,q] of [['desktop',960,640,false,'medium'],['phone',39
    c.orbit.autoRotate=false;c.orbit.target.copy(focus);c.C.position.copy(eye);c.orbit.update();c.C.updateMatrixWorld(true);
   },{mobile,view});
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
-  const png=await page.screenshot(out?{path:out+'/'+name+'-'+view+'-'+(enabled?'after':'before')+'.png'}:{});
-  const paintPixels=await page.evaluate(async data=>{
-   const bmp=await createImageBitmap(await (await fetch(data)).blob());
-   const c=document.createElement('canvas');c.width=bmp.width;c.height=bmp.height;
-   const ctx=c.getContext('2d');ctx.drawImage(bmp,0,0);
-   const p=ctx.getImageData(Math.floor(c.width*.26),Math.floor(c.height*.38),Math.floor(c.width*.48),Math.floor(c.height*.27)).data;
-   let n=0;for(let i=0;i<p.length;i+=4)if(p[i]>p[i+1]+1&&p[i+1]>p[i+2]+5&&p[i]>125)n++;
-   return n;
-  },'data:image/png;base64,'+png.toString('base64'));
-  if(enabled)assert.ok(paintPixels>basePixels[view]+45,`actual projected warm paint visible on ${name} ${view} (${paintPixels} vs ${basePixels[view]})`);
-  else basePixels[view]=paintPixels;
-  console.log(name,enabled,view,'visible paint pixels',paintPixels);
+  await page.screenshot(out?{path:out+'/'+name+'-'+view+'-'+(enabled?'after':'before')+'.png'}:{});
+  if(enabled){
+   // Compare the actual final-compositor pixels in the projected decal
+   // footprint with the *same* camera, time, scene and lighting. A second
+   // independently booted world has moving people, traffic and transient
+   // DOM notices (their warm borders used to be counted as floor paint).
+   // The flag-off context above still proves geometry/route rollback.
+   const paired=await page.evaluate(({view,save})=>{
+    const {C,S,comp,R,P}=window.__city,park=S.getObjectByName('city-beach-parking');
+    const sign=park.getObjectByName('beach-wayfinding-preview'),src=R.domElement;
+    const sample=document.createElement('canvas');sample.width=src.width;sample.height=src.height;
+    const ctx=sample.getContext('2d',{willReadFrequently:true});
+    const grab=()=>{ctx.drawImage(src,0,0);return {pixels:ctx.getImageData(0,0,sample.width,sample.height).data,png:save?sample.toDataURL('image/png'):null};};
+    if(!sign.visible)throw Error('wayfinding not visible by default');
+    // Synchronous renders in one native browser task: no game tick or DOM
+    // transition is allowed between the real visible / hidden / restored frames.
+    C.updateMatrixWorld(true);sign.updateWorldMatrix(true,false);
+    const vertices=sign.geometry.attributes.position,offset=view==='outbound'?0:4;
+    const projected=Array.from({length:4},(_,i)=>{
+     const v=P.pos.clone().fromBufferAttribute(vertices,offset+i);
+     sign.localToWorld(v);v.project(C);
+     return [(v.x*.5+.5)*sample.width,(.5-v.y*.5)*sample.height,v.z];
+    });
+    const render=()=>{comp.render(0);return grab();};
+    const visible=render();let hidden,restored;
+    try{sign.visible=false;hidden=render();}
+    finally{sign.visible=true;restored=render();}
+    const tri=(x,y,a,b,c)=>{
+     const edge=(p,q)=>(q[0]-p[0])*(y-p[1])-(q[1]-p[1])*(x-p[0]);
+     const e=[edge(a,b),edge(b,c),edge(c,a)];
+     return e.every(n=>n>=0)||e.every(n=>n<=0);
+    };
+    const [a,b,c,d]=projected;
+    const x0=Math.max(0,Math.floor(Math.min(...projected.map(p=>p[0])))),x1=Math.min(sample.width,Math.ceil(Math.max(...projected.map(p=>p[0]))));
+    const y0=Math.max(0,Math.floor(Math.min(...projected.map(p=>p[1])))),y1=Math.min(sample.height,Math.ceil(Math.max(...projected.map(p=>p[1]))));
+    const warm=(r,g,b)=>r>g+1&&g>b+5&&r>125;
+    let footprint=0,changed=0,warmChanged=0,stable=0;
+    for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+     if(!tri(x+.5,y+.5,a,b,c)&&!tri(x+.5,y+.5,b,c,d))continue;
+     footprint++;
+     const k=(y*sample.width+x)*4,v=visible.pixels,h=hidden.pixels,r=restored.pixels;
+     if(Math.max(Math.abs(v[k]-r[k]),Math.abs(v[k+1]-r[k+1]),Math.abs(v[k+2]-r[k+2]))<=2)stable++;
+     const delta=Math.max(Math.abs(v[k]-h[k]),Math.abs(v[k+1]-h[k+1]),Math.abs(v[k+2]-h[k+2]));
+     if(delta>=10){changed++;if(warm(v[k],v[k+1],v[k+2])&&v[k]+v[k+1]+v[k+2]>h[k]+h[k+1]+h[k+2]+15)warmChanged++;}
+    }
+    return {footprint,changed,warmChanged,stable,projected,visible:visible.png,hidden:hidden.png,restored:restored.png};
+   },{view,save:!!out});
+   const {visible,hidden,restored,...metrics}=paired;
+   if(out)for(const [kind,data] of Object.entries({visible,hidden,restored}))writeFileSync(out+'/'+name+'-'+view+'-paired-'+kind+'.png',Buffer.from(data.split(',')[1],'base64'));
+   console.log(name,view,'paired actual projected paint',JSON.stringify(metrics));
+   assert.ok(metrics.projected.every(p=>p[2]>-1&&p[2]<1)&&metrics.footprint>45,'actual decal is in view');
+   assert.ok(metrics.stable>=metrics.footprint*.98,'restored render matches visible render in actual decal footprint');
+   assert.ok(metrics.warmChanged>45,`actual projected warm paint visible on ${name} ${view} (${metrics.warmChanged} changed pixels)`);
+  }
  }
  const stat=out?await page.evaluate(()=>new Promise(resolve=>{const hooks=window.__preRender||(window.__preRender=[]),ms=[];let prev=performance.now();const sample=()=>{const n=performance.now();ms.push(n-prev);prev=n;if(ms.length===10){hooks.splice(hooks.indexOf(sample),1);resolve({ms:ms.slice(3),render:{...window.__info}})}};hooks.push(sample);})):null;
 

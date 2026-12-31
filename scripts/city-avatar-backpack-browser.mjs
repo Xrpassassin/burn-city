@@ -62,7 +62,8 @@ try{for(const [device,width,height,mobile] of [['desktop',960,640,false],['phone
    if(shots)await page.screenshot({path:shots+'/'+device+'-feminine-'+(compare?'before':'after')+'.png'});
    if(!legacy){
     assert.ok(citySocket,'local simulated welcome reached the actual city client');
-    assert.equal(await page.locator('#jetBtn').isVisible(),false,'guest cannot equip actual jetpack before simulated entitlement');
+    if(mobile&&await page.locator('#gbTravelOpen').count()){await page.locator('#gbTravelOpen').waitFor({state:'visible'});await press(page.locator('#gbTravelOpen'));await page.waitForFunction(()=>document.getElementById('gbTravelOpen').getAttribute('aria-expanded')==='true');}
+    assert.equal(await page.locator('#jetBtn').isVisible(),false,'guest cannot equip actual jetpack before simulated entitlement, even in the open picker');
     citySocket.send(welcome(true));await page.waitForFunction(()=>window.__jetOK===true);await page.locator('#jetBtn').waitFor({state:'visible'});
     // Ownership alone must not render even the real jetpack; explicit equip is required.
     assert.equal((await state()).jetVisible,false);

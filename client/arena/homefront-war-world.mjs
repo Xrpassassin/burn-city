@@ -5,7 +5,7 @@
 // Emplaced Field Artillery, and Engineer Holographic Blueprint / Fortification builder.
 
 import * as THREE from 'three';
-import { getWarPBR } from './homefront-war-pbr.mjs';
+import { getWarPBR, applySurfaceWear } from './homefront-war-pbr.mjs';
 
 export const WORLD_BOUNDS = { minX: -165, maxX: 165, minZ: -115, maxZ: 115 };
 export const CHUNK_SIZE = 96;
@@ -169,9 +169,32 @@ function makeTileTexture() {
   return tex;
 }
 
+// Aerial Perspective (3-band depth contrast fade): foreground stays razor-crisp, midground
+// loses a little contrast, and distant ridges / watchtowers / pines shift into the horizon sky tint.
+let aerialFogInstalled = false;
+export function installAerialPerspectiveFog() {
+  if (aerialFogInstalled) return;
+  aerialFogInstalled = true;
+  THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
+  #ifdef FOG_EXP2
+    float hfDensityScale = clamp(fogDensity / 0.0086, 0.6, 2.6);
+    float hfMid = smoothstep(24.0, 95.0, vFogDepth);
+    float hfFar = smoothstep(90.0, 240.0, vFogDepth);
+    float fogFactor = clamp((hfMid * 0.26 + hfFar * 0.64) * hfDensityScale, 0.0, 0.95);
+  #else
+    float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+    float hfFar = fogFactor;
+  #endif
+  float hfLuma = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+  vec3 hfFaded = mix(gl_FragColor.rgb, vec3(hfLuma), hfFar * 0.32);
+  gl_FragColor.rgb = mix(hfFaded, fogColor, fogFactor);
+#endif`;
+}
+
 export class WarWorld {
   constructor(scene) {
     this.scene = scene;
+    installAerialPerspectiveFog();
     this.colliders = []; // { x, z, r }
     this.roofs = new Map(); // id -> { mesh, x, y, z, intact }
     this.fortMeshes = new Map(); // id -> THREE.Group
@@ -218,6 +241,10 @@ export class WarWorld {
     this.buildFieldArtillery();
     this.buildHologramPreview();
     this.buildRollingEventFog();
+    this.buildNightFocalLanterns();
+    this.buildWindowDustShafts();
+    this.buildWindAsh();
+    this.buildFootprints();
     this.setTimeOfDay(this.timeOfDay);
   }
 
@@ -239,6 +266,8 @@ export class WarWorld {
         cloudTint: { value: new THREE.Color(0xcfd6db) },
         time: { value: 0.0 },
         nightFactor: { value: 0.0 },
+        sunElevation: { value: 0.5 },
+        turbidity: { value: 2.2 },
       },
       vertexShader: `
         varying vec3 vWorldPos;
@@ -258,7 +287,11 @@ export class WarWorld {
         uniform vec3 cloudTint;
         uniform float time;
         uniform float nightFactor;
+        uniform float sunElevation;
+        uniform float turbidity;
         varying vec3 vWorldPos;
+
+        const float PI = 3.14159265359;
 
         float hash21(vec2 p) {
           p = fract(p * vec2(123.34, 456.21));
@@ -277,43 +310,116 @@ export class WarWorld {
         }
         float fbm(vec2 p) {
           float v = 0.0, a = 0.5;
-          for (int i = 0; i < 4; i++) {
+          for (int i = 0; i < 5; i++) {
             v += a * vnoise(p);
             p = p * 2.05 + vec2(13.7, 7.3);
             a *= 0.5;
           }
           return v;
         }
+        // Rayleigh phase: symmetric forward/back scattering (blue sky)
+        float rayleighPhase(float mu) { return 3.0 / (16.0 * PI) * (1.0 + mu * mu); }
+        // Henyey-Greenstein Mie phase: strong forward lobe (sun halo, silver linings)
+        float miePhase(float mu, float g) {
+          float g2 = g * g;
+          return (1.0 - g2) / (4.0 * PI * pow(max(1.0 + g2 - 2.0 * g * mu, 1e-3), 1.5));
+        }
 
         void main() {
           vec3 dir = normalize(vWorldPos);
+          vec3 L = normalize(sunDir);
           float h = clamp(dir.y, 0.0, 1.0);
+          float mu = dot(dir, L);
+          float sunUp = clamp(sunElevation, -0.25, 1.0);
 
-          // Base overcast sky gradient
-          vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.28, h));
-          col = mix(col, topColor, smoothstep(0.24, 0.86, h));
+          // --- Physically based single-scattering approximation ---
+          // Relative Rayleigh coefficients (lambda^-4): blue scatters far more than red.
+          vec3 betaR = vec3(0.058, 0.135, 0.331) * 10.0;
+          float betaM = 0.21 * turbidity;
+          // Optical depth along the view ray (air mass grows toward the horizon)
+          float viewMass = 1.0 / (max(dir.y, 0.0) + 0.025 * exp(-max(dir.y, 0.0) * 12.0) + 0.08);
+          viewMass = min(viewMass, 14.0);
+          // Optical depth of sunlight reaching the scattering point (long at low sun -> reddening)
+          float sunMass = 1.0 / (max(sunUp, 0.0) + 0.025 * exp(-max(sunUp, 0.0) * 12.0) + 0.06);
+          sunMass = min(sunMass, 16.0);
 
-          // Layered drifting overcast cloud deck projected onto upper hemisphere
-          if (dir.y > 0.015) {
+          vec3 tau = (betaR * 0.045 + vec3(betaM * 0.03)) * viewMass;
+          vec3 extinction = exp(-tau);
+          vec3 sunTransmit = exp(-(betaR * 0.045 + vec3(betaM * 0.03)) * sunMass);
+
+          float pR = rayleighPhase(mu);
+          float pM = miePhase(mu, 0.78);
+          vec3 scatterR = betaR * pR * (1.0 - extinction) / max(betaR + vec3(betaM), vec3(1e-3));
+          vec3 scatterM = vec3(betaM * pM) * (1.0 - exp(-vec3(betaM * 0.03) * viewMass)) / max(betaR + vec3(betaM), vec3(1e-3));
+          float daylight = smoothstep(-0.16, 0.12, sunUp);
+          vec3 physical = (scatterR * 1.25 + scatterM * 2.2) * sunTransmit * sunColor * 3.2 * daylight;
+
+          // Art-directed time-of-day palette (drives Day / Dusk / Night / Blood Moon / Boss Fog mood)
+          vec3 palette = mix(horizonColor, midColor, smoothstep(0.0, 0.28, h));
+          palette = mix(palette, topColor, smoothstep(0.24, 0.86, h));
+
+          // Blend: physical scattering shapes the gradient & sun-side warmth, palette keeps the mood
+          vec3 col = mix(palette, palette * 0.42 + physical, 0.58 * (0.35 + 0.65 * daylight));
+          // Night: deep ink-blue with faint moonlit scattering
+          vec3 moonScatter = vec3(0.05, 0.08, 0.15) * (0.35 + 0.65 * pR * 4.0) * (1.0 - h * 0.5);
+          col += moonScatter * nightFactor * (1.0 - daylight * 0.6);
+
+          // Dusk / sunset: warm amber/rose horizon band strongest toward the sun
+          float duskAmt = (1.0 - smoothstep(0.02, 0.34, abs(sunUp))) * smoothstep(-0.22, -0.02, sunUp);
+          float horizonBand = pow(1.0 - h, 2.6);
+          float sunSide = pow(max(mu, 0.0), 1.4);
+          vec3 amber = vec3(1.0, 0.58, 0.26);
+          vec3 rose = vec3(0.92, 0.42, 0.40);
+          vec3 duskCol = mix(rose, amber, sunSide) * (0.55 + 0.65 * sunSide);
+          // keep crimson blood-moon / ash palettes from turning plain orange
+          float paletteRed = smoothstep(0.12, 0.45, horizonColor.r - horizonColor.b);
+          col = mix(col, col * 0.45 + duskCol * 0.75, duskAmt * horizonBand * (1.0 - paletteRed * 0.6) * 0.8);
+
+          // Day: luminous mist brightening at the horizon (aerial perspective anchor)
+          float dayMist = pow(1.0 - h, 3.2) * daylight * (1.0 - nightFactor);
+          col = mix(col, mix(horizonColor, vec3(0.86, 0.89, 0.90), 0.35), dayMist * 0.45);
+
+          // --- Layered volumetric cloud deck (multi-octave FBM, two decks) ---
+          if (dir.y > 0.012) {
             vec2 uv = dir.xz / (dir.y + 0.22);
-            float c1 = fbm(uv * 1.45 + vec2(time * 0.012, time * 0.005));
-            float c2 = fbm(uv * 3.10 - vec2(time * 0.018, -time * 0.009));
-            float cloudMask = smoothstep(0.34, 0.78, c1 * 0.7 + c2 * 0.3) * smoothstep(0.015, 0.20, dir.y);
-            float sunDotC = max(dot(dir, normalize(sunDir)), 0.0);
-            vec3 cCol = mix(cloudTint * 0.82, cloudTint * 1.12 + sunColor * 0.24 * pow(sunDotC, 3.0), c2);
-            col = mix(col, cCol, cloudMask * (0.58 - nightFactor * 0.26));
+            vec2 drift = vec2(time * 0.012, time * 0.005);
+            float c1 = fbm(uv * 1.35 + drift);
+            float c2 = fbm(uv * 3.30 - drift * 1.6 + vec2(4.1, 2.3));
+            float c3 = fbm(uv * 7.10 + drift * 2.3 + vec2(9.7, 1.1));
+            float dens = c1 * 0.62 + c2 * 0.27 + c3 * 0.11;
+            float cloudMask = smoothstep(0.36, 0.74, dens) * smoothstep(0.012, 0.20, dir.y);
+            // Upper thin deck
+            float hi = fbm(uv * 0.85 - drift * 0.6 + vec2(21.0, 3.0));
+            float highMask = smoothstep(0.52, 0.78, hi) * smoothstep(0.08, 0.35, dir.y) * 0.45;
+
+            // Silver lining: forward-scattered Mie light through thin cloud edges near the sun
+            float edge = smoothstep(0.34, 0.46, dens) * (1.0 - smoothstep(0.52, 0.74, dens));
+            float forward = miePhase(mu, 0.72) * 0.9;
+            float silver = edge * clamp(forward, 0.0, 2.4) * daylight;
+
+            float sunDotC = max(mu, 0.0);
+            vec3 cCol = mix(cloudTint * 0.72, cloudTint * 1.10 + sunColor * 0.22 * pow(sunDotC, 3.0), c2);
+            // Cloud underside self-shadowing: thicker cores darker
+            cCol *= 1.0 - smoothstep(0.62, 0.9, dens) * 0.28;
+            cCol += sunColor * sunTransmit * silver * 0.55;
+            // Dusk clouds catch warm light underneath
+            cCol = mix(cCol, cCol * vec3(1.25, 0.86, 0.70) + amber * 0.12, duskAmt * 0.7 * (1.0 - paletteRed * 0.5));
+            // Soft horizon aerial-perspective fade of the cloud deck
+            float cloudFade = smoothstep(0.012, 0.22, dir.y);
+            col = mix(col, cCol, cloudMask * (0.66 - nightFactor * 0.30) * cloudFade);
+            col = mix(col, mix(cCol, cloudTint * 1.05, 0.4), highMask * (0.5 - nightFactor * 0.25) * cloudFade);
           }
 
-          // Heavy atmospheric horizon haze band (seamlessly blends into FogExp2)
+          // Heavy atmospheric horizon haze band (seamlessly blends into aerial-perspective fog)
           float haze = pow(1.0 - h, 4.2);
-          col = mix(col, horizonColor, haze * 0.86);
+          col = mix(col, horizonColor, haze * 0.80);
 
-          // Low glaring sun halo & soft atmospheric bloom disc
-          float sunDot = max(dot(dir, normalize(sunDir)), 0.0);
-          float wideScatter = pow(sunDot, 4.5) * 0.26;
-          float midHalo = pow(sunDot, 22.0) * 0.58;
+          // Low glaring sun halo & soft atmospheric bloom disc (Mie forward lobe + Rayleigh)
+          float sunDot = max(mu, 0.0);
+          float wideScatter = rayleighPhase(mu) * 0.9 * 0.30;
+          float midHalo = miePhase(mu, 0.80) * 0.55;
           float glareCore = pow(sunDot, 220.0) * 1.45;
-          col += sunColor * (wideScatter + midHalo + glareCore) * sunGlare * smoothstep(-0.08, 0.08, dir.y);
+          col += sunColor * sunTransmit * (wideScatter + midHalo * 0.6 + glareCore) * sunGlare * smoothstep(-0.08, 0.08, dir.y);
 
           gl_FragColor = vec4(col, 1.0);
         }
@@ -506,7 +612,7 @@ export class WarWorld {
       { t: 0.24, top: 0x4b6078, mid: 0x899eb2, hor: 0xc5cdd1, fog: 0xbac3c8, fogD: 0.0086, sunC: 0xf4ecda, sunI: 1.62, hemiSky: 0xb8c7d8, hemiGnd: 0x3b3c38, hemiI: 0.88, clTop: 0xd0d7dc, clBase: 0x9aa6b2, night: 0.00 },
       { t: 0.50, top: 0x2c3b52, mid: 0x7c6862, hor: 0xc99c7c, fog: 0xaa8b78, fogD: 0.0096, sunC: 0xf0b280, sunI: 1.18, hemiSky: 0xb8a39a, hemiGnd: 0x35312c, hemiI: 0.64, clTop: 0xc8a995, clBase: 0x7a6864, night: 0.32 },
       { t: 0.62, top: 0x101929, mid: 0x283347, hor: 0x4b4c57, fog: 0x272e3b, fogD: 0.0112, sunC: 0x8ca6cc, sunI: 0.44, hemiSky: 0x4f6482, hemiGnd: 0x1a1c20, hemiI: 0.36, clTop: 0x525e73, clBase: 0x2e3647, night: 0.78 },
-      { t: 0.80, top: 0x050a14, mid: 0x0c1424, hor: 0x151e2e, fog: 0x0d131f, fogD: 0.0145, sunC: 0x89a8d8, sunI: 0.22, hemiSky: 0x2a3b54, hemiGnd: 0x0c0e12, hemiI: 0.18, clTop: 0x242f42, clBase: 0x141b28, night: 1.00 },
+      { t: 0.80, top: 0x050a14, mid: 0x0c1424, hor: 0x151e2e, fog: 0x0d131f, fogD: 0.0145, sunC: 0x89a8d8, sunI: 0.20, hemiSky: 0x263a58, hemiGnd: 0x0a0c10, hemiI: 0.15, clTop: 0x242f42, clBase: 0x141b28, night: 1.00 },
       { t: 1.00, top: 0x26354a, mid: 0x6b7078, hor: 0xbda189, fog: 0xa69484, fogD: 0.0094, sunC: 0xebd0b0, sunI: 1.08, hemiSky: 0x99a8ba, hemiGnd: 0x36342f, hemiI: 0.64, clTop: 0xc2b6aa, clBase: 0x7e7978, night: 0.28 },
     ];
     let a = stops[0], b = stops[1];
@@ -531,6 +637,7 @@ export class WarWorld {
       this.skyMat.uniforms.horizonColor.value.lerp(evCol, this.eventFogLevel * 0.85);
       this.skyMat.uniforms.midColor.value.lerp(new THREE.Color(0x282523), this.eventFogLevel * 0.72);
       this.skyMat.uniforms.topColor.value.lerp(new THREE.Color(0x161414), this.eventFogLevel * 0.65);
+      this.skyMat.uniforms.turbidity.value = 2.2 + this.eventFogLevel * 4.5;
     } else {
       this.scene.fog.density = baseFogD;
     }
@@ -572,6 +679,9 @@ export class WarWorld {
     this.skyMat.uniforms.sunGlare.value = sy > 0 ? Math.min(1.05, 0.35 + (1 - this.nightFactor) * 0.7) : 0.14;
     this.skyMat.uniforms.cloudTint.value.copy(clTop);
     this.skyMat.uniforms.nightFactor.value = this.nightFactor;
+    // Live sun elevation drives Rayleigh/Mie optical depth (low sun -> reddened horizon)
+    this.skyMat.uniforms.sunElevation.value = this.skyMat.uniforms.sunDir.value.y;
+    this.skyMat.uniforms.turbidity.value = 2.2;
 
     if (this.bloodMoonActive) {
       this.nightFactor = Math.max(this.nightFactor, 0.88);
@@ -583,6 +693,8 @@ export class WarWorld {
       this.skyMat.uniforms.sunGlare.value = 0.82;
       this.skyMat.uniforms.cloudTint.value.setHex(0x7a2420);
       this.skyMat.uniforms.nightFactor.value = 0.88;
+      this.skyMat.uniforms.sunElevation.value = 0.42;
+      this.skyMat.uniforms.turbidity.value = 3.4;
       this.scene.background.setHex(0x3a0c10);
       this.scene.fog.color.setHex(0x521518);
       this.scene.fog.density = 0.0105;
@@ -625,6 +737,7 @@ export class WarWorld {
 
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
+    const wetAttr = new Float32Array(pos.count);
     // Muted, grounded winter/autumn frontier palette (replaces bright lime-green meadow)
     const cOlive = new THREE.Color(0x4b513b);
     const cDryGrass = new THREE.Color(0x666147);
@@ -686,12 +799,51 @@ export class WarWorld {
       }
 
       pos.setY(i, y);
+      // Only genuine concave depressions hold water off the road; flat terrain stays dry.
+      const baseH = getTerrainHeight(x, z);
+      const surrounding = (
+        getTerrainHeight(x - 6, z) + getTerrainHeight(x + 6, z) +
+        getTerrainHeight(x, z - 6) + getTerrainHeight(x, z + 6)
+      ) * 0.25;
+      const depression = surrounding - baseH;
+      wetAttr[i] = td < 2.8 ? 0 : Math.min(1, Math.max(0, (depression - 0.025) / 0.12));
       colors[i * 3] = tmp.r;
       colors[i * 3 + 1] = tmp.g;
       colors[i * 3 + 2] = tmp.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('aWet', new THREE.BufferAttribute(wetAttr, 1));
     geo.computeVertexNormals();
+
+    // Fine road-distance mask: the 2 m terrain grid is too coarse to resolve narrow wheel ruts.
+    const roadMaskW = 1536, roadMaskH = 1024;
+    const roadMaskData = new Uint8Array(roadMaskW * roadMaskH * 4);
+    for (let i = 0; i < roadMaskW * roadMaskH; i++) { roadMaskData[i * 4] = 255; roadMaskData[i * 4 + 3] = 255; }
+    const roadSegments = [];
+    for (let i = 0; i < ROAD_PTS.length - 1; i++) roadSegments.push([...ROAD_PTS[i], ...ROAD_PTS[i + 1]]);
+    roadSegments.push([-110, 6, -42, 16], [-42, 16, 12, 24], [-18, -8, -18, -46]);
+    for (const [ax, az, bx, bz] of roadSegments) {
+      const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - 4 + 180) / 360 * roadMaskW));
+      const i1 = Math.min(roadMaskW - 1, Math.ceil((Math.max(ax, bx) + 4 + 180) / 360 * roadMaskW));
+      const j0 = Math.max(0, Math.floor((Math.min(az, bz) - 4 + 125) / 250 * roadMaskH));
+      const j1 = Math.min(roadMaskH - 1, Math.ceil((Math.max(az, bz) + 4 + 125) / 250 * roadMaskH));
+      for (let j = j0; j <= j1; j++) {
+        const z = (j + 0.5) / roadMaskH * 250 - 125;
+        for (let i = i0; i <= i1; i++) {
+          const x = (i + 0.5) / roadMaskW * 360 - 180;
+          const d = distToSeg(x, z, ax, az, bx, bz);
+          if (d >= 4) continue;
+          const k = (j * roadMaskW + i) * 4;
+          roadMaskData[k] = Math.min(roadMaskData[k], Math.round(d / 4 * 255));
+        }
+      }
+    }
+    const roadMaskTex = new THREE.DataTexture(roadMaskData, roadMaskW, roadMaskH, THREE.RGBAFormat, THREE.UnsignedByteType);
+    roadMaskTex.magFilter = THREE.LinearFilter;
+    roadMaskTex.minFilter = THREE.LinearFilter;
+    roadMaskTex.generateMipmaps = false;
+    roadMaskTex.needsUpdate = true;
+    this.terrainRoadMask = roadMaskTex;
 
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -705,8 +857,12 @@ export class WarWorld {
 
     // World-space GLSL detail splatting: breaks up tiling with micro-grit, slope mud, frost dusting & damp rut sheen
     mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uRoadMask = { value: roadMaskTex };
+      shader.uniforms.uPuddleTime = this.skyMat.uniforms.time;
+      shader.uniforms.uPuddleSky = this.skyMat.uniforms.horizonColor;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosT;\nvarying vec3 vWorldNormT;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosT;\nvarying vec3 vWorldNormT;\nattribute float aWet;\nvarying float vWetT;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWetT = aWet;')
         .replace(
           '#include <worldpos_vertex>',
           '#include <worldpos_vertex>\nvWorldPosT = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWorldNormT = normalize(mat3(modelMatrix) * objectNormal);'
@@ -717,6 +873,10 @@ export class WarWorld {
           `#include <common>
           varying vec3 vWorldPosT;
           varying vec3 vWorldNormT;
+          varying float vWetT;
+          uniform sampler2D uRoadMask;
+          uniform float uPuddleTime;
+          uniform vec3 uPuddleSky;
           float tHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
           float tNoise(vec2 p) {
             vec2 i = floor(p), f = fract(p);
@@ -736,13 +896,52 @@ export class WarWorld {
           float frost = smoothstep(0.62, 0.88, macro) * smoothstep(0.5, 2.5, vWorldPosT.y);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.58, 0.61, 0.60), frost * 0.24);
           // Tactile micro-grain contrast
-          diffuseColor.rgb *= (0.86 + micro * 0.26);`
+          diffuseColor.rgb *= (0.86 + micro * 0.26);
+          // Height-driven puddles: only carved wheel ruts and genuine terrain depressions.
+          vec2 roadUv = (vWorldPosT.xz + vec2(180.0, 125.0)) / vec2(360.0, 250.0);
+          float roadDist = texture2D(uRoadMask, roadUv).r * 4.0;
+          float rutOffset = (roadDist - 1.25) / 0.55;
+          float carvedRut = clamp(exp(-rutOffset * rutOffset) * clamp(1.0 - roadDist / 5.0, 0.0, 1.0) / 0.75, 0.0, 1.0);
+          float pooling = max(carvedRut, vWetT * 0.75) * (1.0 - smoothstep(0.08, 0.20, slope));
+          float puddleN = tNoise(vWorldPosT.xz * 0.23 + vec2(2.3, 5.1)) * 0.78
+                        + tNoise(vWorldPosT.xz * 0.62 + 7.0) * 0.22;
+          float gritN = tNoise(vWorldPosT.xz * 1.6 + 3.0);
+          float dryGritStrip = smoothstep(0.66, 0.78, tNoise(vWorldPosT.xz * 0.85 + vec2(11.0, 4.0)));
+          float wetField = pooling * (0.40 + 0.78 * puddleN) - dryGritStrip * 0.38;
+          float puddleMask = smoothstep(0.51, 0.70, wetField) * smoothstep(0.30, 0.42, pooling);
+          float dampRim = smoothstep(0.38, 0.55, wetField) * smoothstep(0.22, 0.32, pooling);
+          diffuseColor.rgb *= 1.0 - 0.34 * dampRim - 0.18 * puddleMask;`
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
-          float wetMask = smoothstep(0.35, 0.12, dot(diffuseColor.rgb, vec3(0.333))) * smoothstep(0.4, -0.3, vWorldPosT.y);
-          roughnessFactor = clamp(roughnessFactor - wetMask * 0.34, 0.38, 0.98);`
+          // Dry soil and coarse grit strips stay matte; only standing puddles are glossy.
+          float dryRough = mix(0.86, 0.94, clamp(roughnessFactor * 0.5 + micro * 0.5, 0.0, 1.0));
+          float dampRough = mix(dryRough, 0.62, dampRim * (1.0 - dryGritStrip));
+          roughnessFactor = mix(dampRough, mix(0.06, 0.14, gritN), puddleMask);`
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          if (puddleMask > 0.0) {
+            vec3 waterWorld = normalize(vec3(
+              sin(vWorldPosT.x * 1.7 + uPuddleTime * 1.1) * 0.006,
+              1.0,
+              cos(vWorldPosT.z * 1.9 - uPuddleTime * 0.9) * 0.006));
+            vec3 waterNormal = normalize((viewMatrix * vec4(waterWorld, 0.0)).xyz);
+            normal = normalize(mix(normal, waterNormal, puddleMask * 0.96));
+          }`
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `#include <opaque_fragment>
+          if (puddleMask > 0.0) {
+            vec3 puddleView = normalize(cameraPosition - vWorldPosT);
+            float puddleFresnel = 0.04 + 0.46 * pow(1.0 - clamp(puddleView.y, 0.0, 1.0), 4.0);
+            float puddleCloud = tNoise(vec2(vWorldPosT.x * 0.12 + vWorldPosT.z * 0.08, vWorldPosT.z * 0.18) + uPuddleTime * 0.01);
+            vec3 reflectedSky = pow(max(uPuddleSky, vec3(0.0)), vec3(2.2)) * mix(vec3(0.55, 0.68, 0.82), vec3(0.9), puddleCloud);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, reflectedSky, puddleMask * puddleFresnel);
+          }`
         );
     };
 
@@ -814,7 +1013,11 @@ export class WarWorld {
     const uTime = { value: 0 };
     this.windUniforms.push(uTime);
 
-    const makeSwayMat = (colorHex, roughness = 0.92) => {
+    // Traveling world-space wind: gust waves roll across the field along one wind vector.
+    // Roots stay pinned, tips bend most, heavier stems lag behind the gust.
+    this.windDir = new THREE.Vector2(0.86, 0.51).normalize();
+    const uWindDir = { value: this.windDir };
+    const makeSwayMat = (colorHex, roughness = 0.92, stiffness = 0.0) => {
       const mat = new THREE.MeshStandardMaterial({
         color: colorHex,
         roughness,
@@ -823,17 +1026,33 @@ export class WarWorld {
       });
       mat.onBeforeCompile = (shader) => {
         shader.uniforms.uTime = uTime;
+        shader.uniforms.uWindDir = uWindDir;
+        shader.uniforms.uStiffness = { value: stiffness };
         shader.vertexShader = shader.vertexShader
-          .replace('#include <common>', '#include <common>\nuniform float uTime;')
+          .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform vec2 uWindDir;\nuniform float uStiffness;')
           .replace(
             '#include <begin_vertex>',
             `#include <begin_vertex>
             vec4 instW = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-            float bend = max(0.0, position.y + 0.55);
-            float sway = sin(uTime * 1.9 + instW.x * 0.37 + instW.z * 0.29) * 0.14
-                       + cos(uTime * 3.1 + instW.z * 0.52) * 0.05;
-            transformed.x += sway * bend * bend;
-            transformed.z += sway * 0.55 * bend * bend;`
+            #ifdef USE_INSTANCING
+              vec2 wWorld = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xz;
+            #else
+              vec2 wWorld = instW.xz;
+            #endif
+            // Root at y = -0.45 (vUv.y == 0 equivalent): pin roots, weight bend to flexible tips
+            float hgt = clamp((position.y + 0.45) / 1.0, 0.0, 1.0);
+            float bend = hgt * hgt;
+            // Traveling gust wave sampled at worldPos.xz - windDir * t, delayed for heavier stems
+            float lag = uStiffness * 1.6 + (1.0 - hgt) * 0.25;
+            float phase = dot(wWorld - uWindDir * (uTime * 3.4 - lag), uWindDir);
+            float gust = sin(phase * 0.21) * 0.5 + 0.5;
+            float gust2 = sin(phase * 0.53 + wWorld.x * 0.07 - wWorld.y * 0.05) * 0.5 + 0.5;
+            float flutter = sin(uTime * 6.3 + wWorld.x * 1.7 + wWorld.y * 1.3) * 0.035 * hgt;
+            float sway = (0.05 + gust * gust * 0.30 + gust2 * 0.08) * (1.0 - uStiffness * 0.35) + flutter;
+            // Bend along the wind vector (instance rotation ignored for direction consistency)
+            transformed.x += uWindDir.x * sway * bend;
+            transformed.z += uWindDir.y * sway * bend;
+            transformed.y -= sway * bend * 0.18;`
           );
       };
       return mat;
@@ -864,7 +1083,7 @@ export class WarWorld {
     tuftGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
     tuftGeo.setAttribute('normal', new THREE.Float32BufferAttribute(norms, 3));
 
-    const wheatMat = makeSwayMat(0x9a8955);
+    const wheatMat = makeSwayMat(0x9a8955, 0.92, 0.45); // heavier wheat stems lag the gust
     const reedMat = makeSwayMat(0x6d6847);
 
     const wheatSpots = [];
@@ -1492,7 +1711,7 @@ export class WarWorld {
       }
 
       // Twin fuel pumps
-      const pumpMat = new THREE.MeshStandardMaterial({ color: 0xb83e32, map: this.pbr.rustedSteel.map, roughness: 0.72, metalness: 0.3 });
+      const pumpMat = applySurfaceWear(new THREE.MeshStandardMaterial({ color: 0xb83e32, map: this.pbr.rustedSteel.map, roughness: 0.72, metalness: 0.3 }), { kind: 'paint' });
       for (const px of [-4.2, -0.4]) {
         const pump = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.85, 0.68), pumpMat);
         pump.position.set(px, 1.0, 2.8);
@@ -1534,7 +1753,7 @@ export class WarWorld {
         const fx = -42, fz = 16, fy = getTerrainHeight(fx, fz);
         const fGrp = new THREE.Group();
         fGrp.position.set(fx, fy, fz);
-        const plasterM = new THREE.MeshStandardMaterial({ color: 0xc2bcb0, map: this.pbr.plaster.map, bumpMap: this.pbr.plaster.bumpMap, bumpScale: 0.05, roughness: 0.92 });
+        const plasterM = applySurfaceWear(new THREE.MeshStandardMaterial({ color: 0xc2bcb0, map: this.pbr.plaster.map, bumpMap: this.pbr.plaster.bumpMap, bumpScale: 0.05, roughness: 0.92 }), { kind: 'threshold', wear: 0.8 });
         const slateM = new THREE.MeshStandardMaterial({ color: 0x3e4650, map: this.pbr.slateRoof.map, bumpMap: this.pbr.slateRoof.bumpMap, bumpScale: 0.05, roughness: 0.86 });
         const floorM = new THREE.MeshStandardMaterial({ color: 0x5c4631, map: this.pbr.wood.map, bumpMap: this.pbr.wood.bumpMap, bumpScale: 0.03, roughness: 0.88 });
         const shutterM = new THREE.MeshStandardMaterial({ color: 0x455863, map: this.pbr.wood.map, roughness: 0.84 });
@@ -1856,7 +2075,7 @@ export class WarWorld {
   buildSupplyTruck() {
     // Detailed military transport truck with first-person cab interior, turning steering wheel, and cargo bed crates
     const truck = new THREE.Group();
-    const olive = new THREE.MeshStandardMaterial({ color: 0x556246, roughness: 0.82 });
+    const olive = applySurfaceWear(new THREE.MeshStandardMaterial({ color: 0x556246, roughness: 0.82 }), { kind: 'paint' });
     const darkMetal = new THREE.MeshStandardMaterial({ color: 0x2c302c, roughness: 0.7 });
     const wood = new THREE.MeshStandardMaterial({ map: this.plankTex, roughness: 0.88 });
     const glass = new THREE.MeshStandardMaterial({ color: 0x99c6d8, transparent: true, opacity: 0.25, roughness: 0.2 });
@@ -1944,7 +2163,7 @@ export class WarWorld {
     // 4 detailed treaded wheels with recessed rims & fenders
     this.truckWheels = [];
     const tireM = new THREE.MeshStandardMaterial({ color: 0x181a1d, roughness: 0.94 });
-    const rimM = new THREE.MeshStandardMaterial({ color: 0x5c646c, roughness: 0.36, metalness: 0.78 });
+    const rimM = applySurfaceWear(new THREE.MeshStandardMaterial({ color: 0x5c646c, roughness: 0.36, metalness: 0.78 }), { kind: 'steel' });
     const tireGeo = new THREE.CylinderGeometry(0.54, 0.54, 0.38, 16);
     tireGeo.rotateZ(Math.PI / 2);
     const rimGeo = new THREE.CylinderGeometry(0.30, 0.30, 0.41, 12);
@@ -2798,9 +3017,234 @@ export class WarWorld {
     }
   }
 
+  // Warm-focal night lighting: amber doorway lanterns read as beacons in the cold dark.
+  buildNightFocalLanterns() {
+    this.doorLanterns = [];
+    const spots = [
+      [-42, 2.75, 16 + 4.05],        // Frontier Farmhouse front doorway (+Z)
+      [24 + 1.5, 2.85, -42 - 0.15],  // Pharmacy / store front doorway
+      [24 - 2.2, 4.05, -42 + 2.8],   // Gas Station canopy entrance
+    ];
+    const ironM = new THREE.MeshStandardMaterial({ color: 0x1d1f22, roughness: 0.5, metalness: 0.85 });
+    for (const [x, yo, z] of spots) {
+      const gy = getTerrainHeight(x, z);
+      const grp = new THREE.Group();
+      grp.position.set(x, gy + yo, z);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.14, 8), ironM);
+      cap.position.y = 0.2;
+      const bulbMat = new THREE.MeshStandardMaterial({ color: 0xffc27a, emissive: 0xff9a3c, emissiveIntensity: 0.4, roughness: 0.3 });
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), bulbMat);
+      const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.3), ironM);
+      bracket.position.z = -0.18;
+      grp.add(cap, bulb, bracket);
+      const light = new THREE.PointLight(0xffa64d, 0, 13, 1.6);
+      light.position.y = -0.1;
+      grp.add(light);
+      // Soft warm pool on the threshold in front of the doorway
+      const poolMat = new THREE.MeshBasicMaterial({ color: 0xffa64d, vertexColors: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -2 });
+      // Feathered pool: vertex alpha falls smoothly to zero at the outer edge.
+      const poolGeo = new THREE.RingGeometry(0.001, 2.3, 32, 8);
+      const pp = poolGeo.attributes.position, pc = new Float32Array(pp.count * 4);
+      for (let i = 0; i < pp.count; i++) {
+        const lx = pp.getX(i), ly = pp.getY(i);
+        const fall = Math.max(0, 1 - Math.hypot(lx, ly) / 2.3);
+        pc[i*4] = pc[i*4+1] = pc[i*4+2] = 1;
+        pc[i*4+3] = fall * fall * (3 - 2 * fall);
+      }
+      poolGeo.setAttribute('color', new THREE.BufferAttribute(pc, 4));
+      const pool = new THREE.Mesh(poolGeo, poolMat);
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.set(x, gy + 0.05, z + 0.9);
+      this.scene.add(pool, grp);
+      this.doorLanterns.push({ light, bulbMat, poolMat, phase: x * 0.37 });
+    }
+  }
+
+  // Angled low-density volumetric sunlight dust shafts through farmhouse & gas station windows.
+  buildWindowDustShafts() {
+    this.dustShafts = [];
+    const c = document.createElement('canvas');
+    c.width = 64; c.height = 128;
+    const ctx = c.getContext('2d');
+    const g = ctx.createLinearGradient(0, 0, 0, 128);
+    g.addColorStop(0, 'rgba(255,236,196,0.95)');
+    g.addColorStop(0.6, 'rgba(255,226,180,0.35)');
+    g.addColorStop(1, 'rgba(255,220,170,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 128);
+    const side = ctx.createLinearGradient(0, 0, 64, 0);
+    side.addColorStop(0, 'rgba(0,0,0,1)');
+    side.addColorStop(0.25, 'rgba(0,0,0,0)');
+    side.addColorStop(0.75, 'rgba(0,0,0,0)');
+    side.addColorStop(1, 'rgba(0,0,0,1)');
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = side;
+    ctx.fillRect(0, 0, 64, 128);
+    const shaftTex = new THREE.CanvasTexture(c);
+    const defs = [
+      { x: -42 - 2.9, z: 16 + 3.7, dir: -1 },
+      { x: -42 + 2.9, z: 16 + 3.7, dir: -1 },
+      { x: 24 - 1.6, z: -42 - 0.4, dir: -1 },
+      { x: 24 + 4.6, z: -42 - 0.4, dir: -1 },
+    ];
+    for (const d of defs) {
+      const gy = getTerrainHeight(d.x, d.z);
+      const grp = new THREE.Group();
+      const mat = new THREE.MeshBasicMaterial({
+        map: shaftTex, color: 0xffe2b0, transparent: true, opacity: 0.0,
+        blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false,
+      });
+      for (const ry of [0, Math.PI / 2]) {
+        const plane = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 3.6), mat);
+        plane.rotation.y = ry;
+        grp.add(plane);
+      }
+      grp.rotation.x = d.dir * 0.62; // ~35 degrees slant
+      grp.position.set(d.x, gy + 1.35, d.z + d.dir * 1.25);
+      const n = 26;
+      const arr = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        arr[i * 3] = (Math.random() - 0.5) * 0.9;
+        arr[i * 3 + 1] = Math.random() * 3.0 - 1.5;
+        arr[i * 3 + 2] = (Math.random() - 0.5) * 0.9;
+      }
+      const mg = new THREE.BufferGeometry();
+      mg.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+      const mm = new THREE.PointsMaterial({ color: 0xffe8c0, size: 0.045, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+      const motes = new THREE.Points(mg, mm);
+      grp.add(motes);
+      this.scene.add(grp);
+      this.dustShafts.push({ grp, mat, motes, moteMat: mm, base: arr.slice() });
+    }
+  }
+
+  // Ambient drifting ash/embers carried by the same wind vector as the reeds.
+  buildWindAsh() {
+    const count = 160;
+    const pos = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * 220;
+      pos[i * 3 + 1] = 0.4 + Math.random() * 6;
+      pos[i * 3 + 2] = (Math.random() - 0.5) * 170;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.windAshMat = new THREE.PointsMaterial({ color: 0xd8c8a8, size: 0.16, transparent: true, opacity: 0.42, depthWrite: false });
+    this.windAsh = new THREE.Points(g, this.windAshMat);
+    this.windAsh.frustumCulled = false;
+    this.scene.add(this.windAsh);
+  }
+
+  // Alternating left/right boot footprints: capped pool of oriented decals, fades after ~45s.
+  buildFootprints() {
+    const c = document.createElement('canvas');
+    c.width = 64; c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+    const boot = (grow, color) => {
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.ellipse(32, 40, 19 + grow, 29 + grow, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(30, 73, 12 + grow, 18 + grow, -0.08, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(31, 103, 15 + grow, 15 + grow, 0, 0, Math.PI * 2); ctx.fill();
+    };
+    // Raised rim of displaced mud, followed by the depressed sole and heel
+    boot(6, 'rgba(190,176,146,0.72)');
+    boot(0, 'rgba(24,18,12,0.92)');
+    ctx.fillStyle = 'rgba(70,56,40,0.55)';
+    for (let y = 22; y <= 60; y += 10) ctx.fillRect(17, y, 30, 3);
+    ctx.fillRect(19, 100, 24, 3);
+    const tex = new THREE.CanvasTexture(c);
+    const geo = new THREE.PlaneGeometry(0.22, 0.40);
+    geo.rotateX(-Math.PI / 2);
+    this._fpNormal = new THREE.Vector3();
+    this._fpUp = new THREE.Vector3(0, 1, 0);
+    this._fpTilt = new THREE.Quaternion();
+    this._fpYaw = new THREE.Quaternion();
+    this.footprintPool = [];
+    this.footprintCursor = 0;
+    for (let i = 0; i < 72; i++) {
+      const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+      const mesh = new THREE.Mesh(geo, m);
+      mesh.visible = false;
+      mesh.renderOrder = 2;
+      this.scene.add(mesh);
+      this.footprintPool.push({ mesh, age: 0 });
+    }
+  }
+
+  stampFootprint(x, z, heading, side) {
+    if (!this.footprintPool) return;
+    const fp = this.footprintPool[this.footprintCursor];
+    this.footprintCursor = (this.footprintCursor + 1) % this.footprintPool.length;
+    const rx = -Math.cos(heading), rz = Math.sin(heading);
+    const px = x + rx * side * 0.16, pz = z + rz * side * 0.16;
+    fp.mesh.position.set(px, getTerrainHeight(px, pz) + 0.035, pz);
+    // Align the decal to the local terrain slope, keeping the toe along the walking direction.
+    const dx = (getTerrainHeight(px + 0.5, pz) - getTerrainHeight(px - 0.5, pz));
+    const dz = (getTerrainHeight(px, pz + 0.5) - getTerrainHeight(px, pz - 0.5));
+    this._fpNormal.set(-dx, 1, -dz).normalize();
+    this._fpTilt.setFromUnitVectors(this._fpUp, this._fpNormal);
+    this._fpYaw.setFromAxisAngle(this._fpUp, heading + side * 0.08);
+    fp.mesh.quaternion.copy(this._fpTilt).multiply(this._fpYaw);
+    fp.mesh.visible = true;
+    fp.mesh.material.opacity = 0.85;
+    fp.age = 0;
+  }
+
+  updateAtmosphereFx(dt, elapsed) {
+    const nf = this.nightFactor;
+    if (this.doorLanterns) {
+      const on = Math.max(0, (nf - 0.18) / 0.82);
+      for (const l of this.doorLanterns) {
+        const flick = 0.92 + Math.sin(elapsed * 7.3 + l.phase) * 0.06 + Math.sin(elapsed * 17.1 + l.phase) * 0.03;
+        l.light.intensity = 9.5 * on * flick;
+        l.bulbMat.emissiveIntensity = 0.35 + 2.6 * on * flick;
+        l.poolMat.opacity = 0.22 * on;
+      }
+    }
+    if (this.dustShafts) {
+      const dayAmt = Math.max(0, 1 - nf * 1.25) * (this.bloodMoonActive ? 0 : 1);
+      for (const s of this.dustShafts) {
+        s.mat.opacity = 0.16 * dayAmt;
+        s.moteMat.opacity = 0.55 * dayAmt;
+        s.grp.visible = dayAmt > 0.02;
+        const a = s.motes.geometry.attributes.position.array;
+        for (let i = 0; i < a.length; i += 3) {
+          a[i] = s.base[i] + Math.sin(elapsed * 0.4 + i) * 0.08;
+          a[i + 1] = ((s.base[i + 1] + 1.5 - elapsed * 0.06 + i * 0.13) % 3.0) - 1.5;
+          a[i + 2] = s.base[i + 2] + Math.cos(elapsed * 0.3 + i) * 0.08;
+        }
+        s.motes.geometry.attributes.position.needsUpdate = true;
+      }
+    }
+    if (this.windAsh && this.windDir) {
+      const a = this.windAsh.geometry.attributes.position.array;
+      const sp = 2.6 * dt;
+      for (let i = 0; i < a.length; i += 3) {
+        a[i] += this.windDir.x * sp * (0.7 + (i % 5) * 0.12);
+        a[i + 2] += this.windDir.y * sp * (0.7 + (i % 5) * 0.12);
+        a[i + 1] += Math.sin(elapsed * 1.3 + i) * dt * 0.25;
+        if (a[i] > 120) a[i] -= 240;
+        if (a[i] < -120) a[i] += 240;
+        if (a[i + 2] > 95) a[i + 2] -= 190;
+        if (a[i + 2] < -95) a[i + 2] += 190;
+      }
+      this.windAsh.geometry.attributes.position.needsUpdate = true;
+    }
+    if (this.footprintPool) {
+      for (const fp of this.footprintPool) {
+        if (!fp.mesh.visible) continue;
+        fp.age += dt;
+        if (fp.age >= 45) { fp.mesh.visible = false; fp.mesh.material.opacity = 0; continue; }
+        fp.mesh.material.opacity = 0.85 * (1 - Math.max(0, fp.age - 30) / 15);
+      }
+    }
+  }
+
   update(dt, elapsed) {
     if (this.skyMat?.uniforms?.time) this.skyMat.uniforms.time.value = elapsed;
     for (const u of this.windUniforms) u.value = elapsed;
+    this.updateAtmosphereFx(dt, elapsed);
     this.swayUniform.value = elapsed;
 
     // Smoothly ramp Rolling Event / World Boss Fog & drifting ash/spores
@@ -2829,7 +3273,9 @@ export class WarWorld {
         this.eventParticleMat.opacity = 0.72 * this.eventFogLevel;
         const posArr = this.eventParticles.geometry.attributes.position.array;
         for (let i = 0; i < posArr.length; i += 3) {
-          posArr[i] += dt * 3.2;
+          posArr[i] += dt * 3.4 * (this.windDir ? this.windDir.x : 1);
+          posArr[i + 2] += dt * 3.4 * (this.windDir ? this.windDir.y : 0);
+          if (posArr[i + 2] > 95) posArr[i + 2] = -95;
           posArr[i + 1] += Math.sin(elapsed + i) * dt * 0.6;
           if (posArr[i] > 120) posArr[i] = -120;
         }

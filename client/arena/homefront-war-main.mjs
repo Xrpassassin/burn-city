@@ -991,6 +991,28 @@ export class HomefrontWarApp {
     this.toast(`FABRICATOR SELECTED: ${VEHICLE_SPECS[v]?.label || v.toUpperCase()} (${VEHICLE_SPECS[v]?.cost || 60} MAT)`);
   }
 
+  // Alternating left/right boot prints trailing the player while walking/sprinting on foot.
+  _updateFootprints(dt, mv) {
+    if (!this.world?.stampFootprint || !this.deployed) return;
+    if (!mv?.moving || this.inTruck || this.activeVehicleId || this.onArtillery || this.droneActive || !this.grounded) {
+      this._fpLastX = this.pos.x; this._fpLastZ = this.pos.z;
+      return;
+    }
+    if (this._fpLastX === undefined) { this._fpLastX = this.pos.x; this._fpLastZ = this.pos.z; return; }
+    const dx = this.pos.x - this._fpLastX, dz = this.pos.z - this._fpLastZ;
+    const d = Math.hypot(dx, dz);
+    if (d > 6) { this._fpLastX = this.pos.x; this._fpLastZ = this.pos.z; return; } // teleport/respawn
+    this._fpAccum = (this._fpAccum || 0) + d;
+    const stride = mv.sprinting ? 0.95 : this.crouching ? 0.55 : 0.72;
+    if (this._fpAccum >= stride && d > 1e-4) {
+      this._fpAccum -= stride;
+      this._fpSide = -(this._fpSide || 1);
+      const heading = Math.atan2(dx, dz);
+      this.world.stampFootprint(this.pos.x, this.pos.z, heading, this._fpSide);
+    }
+    this._fpLastX = this.pos.x; this._fpLastZ = this.pos.z;
+  }
+
   toggleFlashlight(force) {
     this.flashlightOn = typeof force === 'boolean' ? force : !this.flashlightOn;
     if (this.flashlight) this.flashlight.intensity = this.flashlightOn ? 7.8 : 0;
@@ -3327,6 +3349,7 @@ export class HomefrontWarApp {
     }
 
     this.world.update(dt, this.elapsed);
+    this._updateFootprints(dt, mv);
     this._updateEntities(dt);
     this._updateHUD();
     this._updateScopeUI(dt, this._isScopedAiming());

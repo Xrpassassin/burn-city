@@ -631,3 +631,90 @@ export function createOutdoorEnvMap(renderer) {
     return null;
   }
 }
+
+// ---------------------------------------------------------------------------
+// AAA visual cues: Heavy Painted Metal separation + Localized Surface Wear.
+// Painted armor/panels stay opaque dielectric (metalness 0) with subtle roughness
+// variation; exposed bare steel is truly metallic (0.88-0.95) with directional
+// brushing. Chips, edge wear and seam grime concentrate at contact zones
+// (lower edges, bumpers, grips, thresholds) while broad panels stay intact.
+// ---------------------------------------------------------------------------
+const WEAR_NOISE_GLSL = `
+  varying vec3 vWearLocal;
+  varying vec3 vWearNormal;
+  float wHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float wNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(wHash(i), wHash(i + vec2(1.0, 0.0)), u.x), mix(wHash(i + vec2(0.0, 1.0)), wHash(i + vec2(1.0, 1.0)), u.x), u.y);
+  }
+  float wFbm(vec2 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 3; i++) { v += a * wNoise(p); p = p * 2.13 + vec2(5.2, 1.7); a *= 0.5; }
+    return v;
+  }
+`;
+
+export function applySurfaceWear(material, opts = {}) {
+  if (!material || material.userData?.aaaWear) return material;
+  const kind = opts.kind === 'steel' ? 'steel' : opts.kind === 'threshold' ? 'threshold' : 'paint';
+  const wear = opts.wear ?? 1.0;
+  material.userData = material.userData || {};
+  material.userData.aaaWear = kind;
+  if (kind === 'paint') {
+    material.metalness = 0.0; // opaque non-metallic paint
+    if (material.roughness < 0.5) material.roughness = 0.52;
+  } else if (kind === 'steel') {
+    material.metalness = Math.min(0.95, Math.max(0.88, opts.metalness ?? 0.91));
+  }
+  const prev = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    if (typeof prev === 'function') prev(shader, renderer);
+    shader.uniforms.uWearAmt = { value: wear };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWearLocal;\nvarying vec3 vWearNormal;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWearLocal = position;\nvWearNormal = normal;');
+    const isSteel = kind === 'steel';
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uWearAmt;\n' + WEAR_NOISE_GLSL)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        // Contact-zone weighting: lower portions, downward faces and vertical edges wear first
+        float wLow = 1.0 - smoothstep(${kind === 'threshold' ? '0.05' : '-0.6'}, ${kind === 'threshold' ? '0.55' : '0.9'}, vWearLocal.y);
+        float wDown = smoothstep(0.2, 0.9, -vWearNormal.y);
+        float wSide = 1.0 - abs(vWearNormal.y);
+        vec2 wUv = vWearLocal.xz * 1.7 + vWearLocal.xy * 1.1 + vWearLocal.zy * 0.9;
+        float wChipN = wFbm(wUv * 3.1 + 2.0);
+        float wFine = wNoise(wUv * 14.0);
+        float wContact = clamp(0.25 + wLow * 0.55 + wDown * 0.3, 0.0, 1.0) * (0.55 + 0.45 * wSide);
+        float wChip = smoothstep(0.60, 0.70, wChipN + wFine * 0.12) * wContact * uWearAmt;
+        // Recessed seam grime: thin darker bands where panel seams / fasteners collect dirt
+        float wSeam = 1.0 - smoothstep(0.0, 0.035, abs(fract(vWearLocal.x * 0.9 + vWearLocal.z * 0.7) - 0.5));
+        float wGrime = smoothstep(0.55, 0.8, wFbm(wUv * 1.3 + 9.0)) * (0.35 + 0.65 * wLow) * uWearAmt;
+        ${isSteel
+          ? `// Brushed bare steel: fine directional streaks along local length
+        float wBrush = wNoise(vec2((vWearLocal.x + vWearLocal.z) * 1.2, (vWearLocal.y + vWearLocal.x * 0.3) * 48.0));
+        diffuseColor.rgb *= 0.90 + wBrush * 0.18;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.20, 0.11), wChip * 0.35);`
+          : `// Chipped paint exposes lighter bare steel/primer underneath
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.43, 0.44), wChip * 0.78);`}
+        diffuseColor.rgb *= 1.0 - wGrime * 0.32 - wSeam * 0.10 * wLow;
+        // Subtle broad-panel roughness variation (kept intact, never uniformly scratched)
+        float wPanel = wFbm(wUv * 0.6 + 4.0);
+      `)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor + (wPanel - 0.5) * 0.10, 0.04, 1.0);
+        ${isSteel
+          ? 'roughnessFactor = clamp(roughnessFactor + (wBrush - 0.5) * 0.16 + wChip * 0.18, 0.12, 0.85);'
+          : 'roughnessFactor = mix(roughnessFactor, 0.42, wChip * 0.7);'}
+        roughnessFactor = clamp(roughnessFactor + wGrime * 0.12, 0.04, 1.0);
+      `)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+        ${isSteel
+          ? 'metalnessFactor = clamp(metalnessFactor - wChip * 0.12, 0.0, 1.0);'
+          : (kind === 'threshold' ? '' : 'metalnessFactor = mix(metalnessFactor, 0.90, wChip * 0.85);')}
+      `);
+  };
+  material.customProgramCacheKey = () => 'aaa-wear-' + kind;
+  material.needsUpdate = true;
+  return material;
+}

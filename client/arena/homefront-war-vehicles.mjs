@@ -2,7 +2,7 @@
 // Scout Bike, Armored Car, Heavy Tank, Strike Aircraft with treaded wheels, armor plating & headlights.
 import * as THREE from 'three';
 import { getTerrainHeight } from './homefront-war-world.mjs';
-import { getWarPBR } from './homefront-war-pbr.mjs';
+import { getWarPBR, applySurfaceWear } from './homefront-war-pbr.mjs';
 
 export const VEHICLE_SPECS = {
   bike: {
@@ -88,25 +88,25 @@ export function createVehicleMesh(type) {
   const headlightMeshes = [];
   const pbr = getWarPBR();
 
-  const steelDark = new THREE.MeshStandardMaterial({
+  const steelDark = applySurfaceWear(new THREE.MeshStandardMaterial({
     color: 0x2d3238, map: pbr.gunmetal.map, bumpMap: pbr.gunmetal.bumpMap, bumpScale: 0.025, roughness: 0.44, metalness: 0.78,
-  });
-  const oliveArmor = new THREE.MeshStandardMaterial({
+  }), { kind: 'steel' });
+  const oliveArmor = applySurfaceWear(new THREE.MeshStandardMaterial({
     color: 0x4b5a3d, map: pbr.rustedSteel.map, bumpMap: pbr.rustedSteel.bumpMap, bumpScale: 0.032, roughness: 0.62, metalness: 0.40,
-  });
-  const tankArmor = new THREE.MeshStandardMaterial({
+  }), { kind: 'paint' });
+  const tankArmor = applySurfaceWear(new THREE.MeshStandardMaterial({
     color: 0x3b4933, map: pbr.rustedSteel.map, bumpMap: pbr.rustedSteel.bumpMap, bumpScale: 0.038, roughness: 0.65, metalness: 0.46,
-  });
-  const chromeMat = new THREE.MeshStandardMaterial({
+  }), { kind: 'paint' });
+  const chromeMat = applySurfaceWear(new THREE.MeshStandardMaterial({
     color: 0x9aa4ae, roughness: 0.24, metalness: 0.88,
-  });
+  }), { kind: 'steel' });
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x17181b, roughness: 0.94, metalness: 0.05 });
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0x5c646c, roughness: 0.36, metalness: 0.78 });
+  const rimMat = applySurfaceWear(new THREE.MeshStandardMaterial({ color: 0x5c646c, roughness: 0.36, metalness: 0.78 }), { kind: 'steel' });
   const glassMat = new THREE.MeshStandardMaterial({ color: 0x8fc4e8, roughness: 0.14, metalness: 0.35, transparent: true, opacity: 0.68 });
   const seatMat = new THREE.MeshStandardMaterial({ color: 0x2b2019, roughness: 0.88 });
 
   if (type === 'bike') {
-    const paint = new THREE.MeshStandardMaterial({ color: 0x8c3a26, map: pbr.rustedSteel.map, roughness: 0.48, metalness: 0.44 });
+    const paint = applySurfaceWear(new THREE.MeshStandardMaterial({ color: 0x8c3a26, map: pbr.rustedSteel.map, roughness: 0.48, metalness: 0.44 }), { kind: 'paint' });
     // Sculpted frame + engine block with cooling fins
     const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 1.52), steelDark);
     chassis.position.set(0, 0.68, 0.02); chassis.castShadow = true;
@@ -253,10 +253,10 @@ export function createVehicleMesh(type) {
     addHeadlightPair(g, 1.16, 1.48, -2.62, headlightMeshes);
     g.userData.turret = turret;
   } else if (type === 'aircraft') {
-    const airMat = new THREE.MeshStandardMaterial({
+    const airMat = applySurfaceWear(new THREE.MeshStandardMaterial({
       color: 0x4d5b68, map: pbr.rustedSteel.map, bumpMap: pbr.rustedSteel.bumpMap, bumpScale: 0.022, roughness: 0.44, metalness: 0.58,
-    });
-    const noseMat = new THREE.MeshStandardMaterial({ color: 0x9b3626, roughness: 0.45, metalness: 0.35 });
+    }), { kind: 'paint' });
+    const noseMat = applySurfaceWear(new THREE.MeshStandardMaterial({ color: 0x9b3626, roughness: 0.45, metalness: 0.35 }), { kind: 'paint' });
     const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.34, 6.4, 14), airMat);
     fuselage.rotation.x = Math.PI / 2; fuselage.position.y = 1.35; fuselage.castShadow = true;
     const cowling = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.60, 0.85, 14), noseMat);

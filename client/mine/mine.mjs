@@ -2,7 +2,7 @@ import * as THREE from '../vendor/three/build/three.module.min.js';
 import {Mine,CELL,HUB,BAG_CAP,MATERIALS,PICKAXES,nearbyChunks,lookDirection,inHub} from './core.mjs';
 import {mineReturnURL} from './city-return.mjs';
 import {meshChunk} from './mesh.mjs';
-import {makeRockPixels,ROCK_TEXTURE_SIZE,stoneVertexColors} from './rock-texture.mjs';
+import {makeRockPixels,ROCK_TEXTURE_SIZE,stoneVertexColors,makeRockDetailPixels,rockDetailAttributes,installRockDetail} from './rock-texture.mjs';
 import {createMinePickaxe} from './pickaxe-viewmodel.mjs';
 import {installHubFit} from './hub-fitout.mjs';
 import {mineVisualSettings} from './visual-settings.mjs';
@@ -19,14 +19,16 @@ catch(error){$('message').textContent='3D rendering is unavailable on this devic
 renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.4));renderer.outputColorSpace=THREE.SRGBColorSpace;
 const visuals=mineVisualSettings(location.search);
 const stonePreview=visuals.stone,pickaxePreview=visuals.pickaxe;
+const rockDetail=stonePreview&&new URLSearchParams(location.search).get('rockdetail')!=='0';
 const hubFit=visuals.hubfit?installHubFit(THREE,scene):null;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=stonePreview ? .86 : 1.2;
 const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.94,metalness:.04});
 if(stonePreview){
  // One tiny tile, one existing material, no additional meshes or draw calls.
- const rock=new THREE.DataTexture(makeRockPixels(),ROCK_TEXTURE_SIZE,ROCK_TEXTURE_SIZE,THREE.RGBAFormat);
+ const rock=new THREE.DataTexture(rockDetail?makeRockDetailPixels():makeRockPixels(),ROCK_TEXTURE_SIZE,ROCK_TEXTURE_SIZE,THREE.RGBAFormat);
  rock.wrapS=rock.wrapT=THREE.RepeatWrapping;rock.magFilter=THREE.LinearFilter;rock.minFilter=THREE.LinearMipmapLinearFilter;rock.generateMipmaps=true;rock.needsUpdate=true;
- material.map=rock;material.bumpMap=rock;material.bumpScale=.055;material.roughness=.96;
+ material.map=rock;material.bumpMap=rock;material.bumpScale=rockDetail?.085:.055;material.roughness=.96;
+ if(rockDetail)installRockDetail(material);
 }
 scene.add(new THREE.HemisphereLight(0xb1c5d6,0x493323,stonePreview ? .65 : 1.65));
 const lamp=new THREE.PointLight(0xffd6a1,stonePreview?15:30,13,2);scene.add(lamp);
@@ -51,7 +53,7 @@ function updateChunks(dirty=[],reset=false){
  for(const k of dirty)if(wanted.has(k))remove(k);
  for(const k of wanted){if(chunks.has(k))continue;
   const m=meshChunk((...p)=>mine.cell(...p),...k.split(',').map(Number));let mesh=null;
-  if(m.faces){const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(m.positions,3));geo.setAttribute('normal',new THREE.BufferAttribute(m.normals,3));geo.setAttribute('color',new THREE.BufferAttribute(stonePreview?stoneVertexColors(m,CELL):m.colors,3));if(stonePreview)geo.setAttribute('uv',new THREE.BufferAttribute(m.uvs,2));geo.setIndex(new THREE.BufferAttribute(m.indices,1));geo.computeBoundingSphere();
+  if(m.faces){const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(m.positions,3));geo.setAttribute('normal',new THREE.BufferAttribute(m.normals,3));const detail=rockDetail?rockDetailAttributes(m,CELL,MATERIALS):null;geo.setAttribute('color',new THREE.BufferAttribute(detail?detail.colors:stonePreview?stoneVertexColors(m,CELL):m.colors,3));if(stonePreview)geo.setAttribute('uv',new THREE.BufferAttribute(detail?detail.uvs:m.uvs,2));if(detail)geo.setAttribute('rockOre',new THREE.BufferAttribute(detail.oreMask,1,true));geo.setIndex(new THREE.BufferAttribute(m.indices,1));geo.computeBoundingSphere();
    mesh=new THREE.Mesh(geo,material);mesh.name='rock chunk '+k;scene.add(mesh);}
   chunks.set(k,{mesh,faces:m.faces});
  }
@@ -165,4 +167,4 @@ function frame(){
 updateChunks();pose();frame();
 // Read-only diagnostics exist only for native acceptance; nothing here can
 // mutate time, terrain, economy, player or camera.
-if(new URLSearchParams(location.search).get('debug')==='1')window.__mineDebug={snapshot:()=>({...mine.snapshot(),target:mine.target(direction()),yaw,pitch,eye:camera.position.toArray(),loadedChunks:chunks.size,meshChunks:[...chunks.values()].filter(c=>c.mesh).length,faces,triangles,draws:renderer.info.render.calls,renderTriangles:renderer.info.render.triangles,renderTextures:renderer.info.memory.textures,renderGeometries:renderer.info.memory.geometries,frames,visuals:{...visuals},controls:direct?'direct':'classic',impact:!!impactPoint&&now()-impactAt<500,impactPoint:impactPoint?.slice()??null,pickaxe:heldTool?.read()??null,hubFit:hubFit?.read()??null})};
+if(new URLSearchParams(location.search).get('debug')==='1')window.__mineDebug={snapshot:()=>({...mine.snapshot(),target:mine.target(direction()),yaw,pitch,eye:camera.position.toArray(),loadedChunks:chunks.size,meshChunks:[...chunks.values()].filter(c=>c.mesh).length,faces,triangles,draws:renderer.info.render.calls,renderTriangles:renderer.info.render.triangles,renderTextures:renderer.info.memory.textures,renderGeometries:renderer.info.memory.geometries,frames,visuals:{...visuals},rockDetail,controls:direct?'direct':'classic',impact:!!impactPoint&&now()-impactAt<500,impactPoint:impactPoint?.slice()??null,pickaxe:heldTool?.read()??null,hubFit:hubFit?.read()??null})};

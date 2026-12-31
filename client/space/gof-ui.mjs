@@ -44,6 +44,10 @@ export function gofCss() {
 .gofDlg::before{top:0}.gofDlg::after{bottom:0}
 .gofDlg .box{box-sizing:border-box;position:absolute;left:50%;bottom:calc(7vh + 6px);transform:translateX(-50%);width:min(620px,calc(100vw - 16px));max-height:62vh;overflow:auto;pointer-events:auto;
  background:linear-gradient(#140c07f0,#090605f2);border:1px solid #ff9a4a77;border-radius:14px;padding:10px 12px;color:#fff0dc;font:500 15px/1.4 system-ui;box-shadow:0 0 30px #ff6a2a2a}
+.gofDlg .dialogue-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.gofDlg .dialogue-head .leave{min-height:44px;min-width:44px;flex:none;border-radius:9px;border:1px solid #ff9a4a55;background:#24140acc;color:#ffe6c8;font:600 12px/1.2 system-ui;cursor:pointer;padding:6px 9px;touch-action:manipulation}
+.gofDlg .dialogue-head .leave:disabled{opacity:.45;cursor:default}
+.gofDlg .reply{color:#ffcf8f;font:600 12px/1.3 system-ui;margin:6px 0}.gofDlg .reply:empty{display:none}
 .gofDlg .who{font:800 13px/1.2 system-ui;letter-spacing:.08em;text-transform:uppercase;margin-bottom:4px}
 .gofDlg .say{margin-bottom:8px}
 .gofDlg .aside{font-style:italic;color:#9fdcff;font-size:13px;margin:-2px 0 8px}
@@ -57,6 +61,7 @@ export function gofCss() {
 .gofDlg .meter{display:flex;align-items:center;gap:6px;font:700 11px/1 system-ui;color:#d9b48c;margin-top:8px}
 .gofDlg .meter span{flex:1;height:6px;border-radius:3px;background:linear-gradient(90deg,#c0392b,#3a3330 50%,#5ad1ff);position:relative}
 .gofDlg .meter span i{position:absolute;top:-3px;width:4px;height:12px;background:#fff;border-radius:2px;transform:translateX(-2px)}
+body.bc-gof-dialogue #bcMenuGear{visibility:hidden!important}
 body.bc-gof-ui .bcMmoTag,body.bc-gof-ui #bcSpaceHud,body.bc-gof-ui #bcSw,body.bc-gof-ui #bcSpPrompt,body.bc-gof-ui #bcSpRoam,body.bc-gof-ui .gofMarks,body.bc-gof-ui #bcIssEnter,body.bc-gof-ui #bcBstChip,body.bc-gof-ui #bcPadBtn,body.bc-gof-ui #bcStLogBtn,body.bc-gof-ui #bcBst .stick,body.bc-gof-ui #bcBst .tr{visibility:hidden!important}
 @media (max-height:600px){.gofDlg::before,.gofDlg::after{height:3vh}.gofDlg .holo{width:84px;height:96px;top:calc(3vh + 4px)}.gofDlg .box{bottom:calc(3vh + 4px);max-height:78vh;font-size:13.5px;padding:8px 10px}.gofDlg ol{gap:4px}.gofDlg li button{font-size:13px;padding:5px 8px}.gofDlg .say{margin-bottom:6px}.gofDlg .meter{margin-top:6px}}
 `;
@@ -65,7 +70,10 @@ body.bc-gof-ui .bcMmoTag,body.bc-gof-ui #bcSpaceHud,body.bc-gof-ui #bcSw,body.bc
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const btn = (label, fn, opts = {}) => { const b = el('button', opts.cls || '', label); b.type = 'button'; if (opts.disabled) b.disabled = true; b.addEventListener('click', e => { e.stopPropagation(); fn(); }); return b; };
-const uiClass = () => document.body.classList.toggle('bc-gof-ui', !!(term || dlg));
+const uiClass = () => {
+  document.body.classList.toggle('bc-gof-ui', !!(term || dlg));
+  document.body.classList.toggle('bc-gof-dialogue', !!dlg);
+};
 const stopAll = node => { for (const ev of ['pointerdown', 'touchstart', 'wheel', 'keydown']) node.addEventListener(ev, e => e.stopPropagation()); };
 
 // ---------- station terminal
@@ -208,37 +216,59 @@ function holo(canvas, color) {
   x.beginPath(); x.moveTo(18, h); x.quadraticCurveTo(w / 2, 82, w - 18, h); x.fill();
   x.globalAlpha = .25; for (let y = 0; y < h; y += 3) { x.fillStyle = y % 6 ? '#000' : color; x.fillRect(0, y, w, 1); }
 }
-export function closeDialogue(silent = false) { if (!dlg) return; removeEventListener('keydown', dlg.key, true); dlg.root.remove(); const d = dlg; dlg = null; uiClass(); if (!silent) op({ op: 'close' }); d.onClose?.(); }
+// A held Escape belongs to this dialogue until its physical release, even
+// after the first press closes it. The retained City recap must not consume it.
+const releaseDialogueEscape=()=>{window.__gofDialogueEscapeHeld=false;};
+addEventListener('keyup',e=>{if(e.key==='Escape')releaseDialogueEscape();},true);
+addEventListener('blur',releaseDialogueEscape);
+addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&(dlg||e.repeat&&window.__gofDialogueEscapeHeld)){
+    e.preventDefault();e.stopImmediatePropagation();
+    if(!e.repeat){window.__gofDialogueEscapeHeld=true;dlg?.leave();}
+  }else if(dlg)dlg.key(e);
+},true);
+export function closeDialogue(silent = false) { if (!dlg) return; dlg.root.remove(); const d = dlg; dlg = null; uiClass(); if (!silent) op({ op: 'close' }); d.onClose?.(); }
 // node = server-presented node ({ id, who, name, comm, color, text, choices:[{i,t,lock}] })
 export function openDialogue(node, { onFocus, onClose, onEvent } = {}) {
   gofCss(); if (dlg) closeDialogue(true);
-  const root = el('div', 'gofDlg'); root.id = 'bcSaga'; stopAll(root); document.body.append(root);
-  dlg = { root, onClose, key: null }; uiClass();
-  let busy = false, aside = '';
+  const root = el('div', 'gofDlg'); root.id = 'bcSaga'; root.setAttribute('role','dialog');root.setAttribute('aria-label','Far Wake conversation');stopAll(root); document.body.append(root);
+  const session={root,onClose,key:null,leave:()=>{if(!busy&&dlg===session)closeDialogue();}};
+  dlg=session;uiClass();
+  let busy = false, aside = '', reply = '';
   function show(n) {
+    if(dlg!==session)return;
     root.replaceChildren(); if (!n) { closeDialogue(true); return; }
     onFocus?.(CAST[n.who]?.crew || null);
     if (n.comm || n.who === 'sys') { const h = el('div', 'holo'); h.style.setProperty('--c', n.color || '#ffb35c'); const cv = el('canvas'); holo(cv, n.who === 'sys' ? '#d8d0c0' : n.color); h.append(cv); if (n.who !== 'sys') root.append(h); }
     const box = el('div', 'box'); const who = el('div', 'who', n.name || ''); who.style.color = n.color || '#ffb35c';
-    box.append(who, el('div', 'say', n.text)); if (aside) box.append(el('div', 'aside', 'Dax: ' + aside));
+    const head=el('div','dialogue-head');
+    const leave=btn('Leave conversation',session.leave,{cls:'leave',disabled:busy});
+    head.append(who,leave);box.append(head, el('div', 'say', n.text)); if (aside) box.append(el('div', 'aside', 'Dax: ' + aside));
+    const replyNote=el('div','reply',reply);replyNote.setAttribute('role','status');box.append(replyNote);
     const ol = el('ol'); n.choices.forEach((c, k) => { const li = el('li'), b = btn('', () => pick(c), { disabled: busy || !!c.lock }); b.dataset.i = c.i; b.append(el('i', '', (k + 1) + '.'), el('span', '', c.t)); if (c.lock) b.append(el('small', '', c.lock)); li.append(b); ol.append(li); });
     box.append(ol);
     const v = gofView(); if (v?.saga) { const m = el('div', 'meter'); const bar = el('span'), mark = el('i'); mark.style.left = ((v.saga.align + 100) / 2) + '%'; bar.append(mark); m.append(el('b', '', 'DARK'), bar, el('b', '', 'LIGHT'), el('b', '', v.saga.label)); box.append(m); }
-    root.append(box); dlg.node = n;
+    root.append(box); session.node = n;
   }
   async function pick(c) {
-    if (busy || !dlg) return; busy = true;
-    const r = await op({ op: 'choose', node: dlg.node.id, i: c.i }); busy = false;
-    if (!r.ok) { aside = ''; show(dlg.node); return; }
+    if (busy || dlg!==session) return; busy = true;
+    for(const b of root.querySelectorAll('button'))b.disabled=true;
+    root.querySelector('.reply').textContent='Waiting for reply…';
+    const r = await op({ op: 'choose', node: session.node.id, i: c.i }); busy = false;
+    // A superseded session's late response may update the shared GoF view,
+    // but must never rebuild or dismiss a newer dialogue or its terminal.
+    if(dlg!==session)return;
+    if (!r.ok) { aside = ''; reply=why(r.reason||r.error); show(session.node); return; }
+    reply='';
     aside = r.dax || ''; for (const e of r.events || []) onEvent?.(e, r);
     if (r.got) window.__bcNotify?.({ text: (r.got > 0 ? '+' : '') + r.got + ' cr', key: 'saga-cr', kind: 'hint' });
+    if(dlg!==session)return;
     const next = r.view?.saga?.node; if (!next) { if (aside) window.__bcNotify?.({ text: 'Dax: ' + aside, key: 'saga-dax', kind: 'hint' }); closeDialogue(true); return; }
     show(next);
   }
-  dlg.key = e => { const k = +e.key; if (k >= 1 && k <= 4 && dlg?.node) { const c = dlg.node.choices[k - 1]; if (c && !c.lock) { e.preventDefault(); e.stopImmediatePropagation(); pick(c); } } else if (e.key === 'Escape') { e.stopImmediatePropagation(); closeDialogue(); } };
-  addEventListener('keydown', dlg.key, true);
+  session.key = e => { const k = +e.key; if (k >= 1 && k <= 4 && session.node) { const c = session.node.choices[k - 1]; if (c && !c.lock) { e.preventDefault(); e.stopImmediatePropagation(); if(!e.repeat)pick(c); } } };
   show(node);
-  return dlg;
+  return session;
 }
 export const missionTitle = n => MISSIONS[n]?.title || '';
 export { GOODS };

@@ -62,8 +62,8 @@ function setBag(v){localStorage.bc_bagOpen=v?'1':'0';bagList.hidden=!v;bagBtn.cl
 setInterval(()=>{const v=localStorage.bc_bagFilter==='1'&&!bagBtn.hidden;if(document.body.classList.contains('bag')!==v)document.body.classList.toggle('bag',v);bagDim.classList.toggle('on',v);bagBtn.classList.toggle('dimOn',v)},1000);
 bagBtn.onclick=e=>{e.stopPropagation();setBag(bagList.hidden)};bagX.onclick=e=>{e.stopPropagation();setBag(false)};bagDim.onclick=e=>{e.stopPropagation();setFilter(!document.body.classList.contains('bag'))};
 addEventListener('pointerdown',e=>{if(!bagList.hidden&&!bagList.contains(e.target)&&e.target!==bagBtn&&!$('info').contains(e.target))setBag(false)},true);
-// The station Datapad owns Escape while open (and repeats of its closing press).
-const padOwnsEscape=e=>window.__datapadOpen||(e.repeat&&window.__datapadEscapeHeld);
+// The station Datapad and Far Wake dialogue own Escape while open (and repeats of their closing presses).
+const padOwnsEscape=e=>window.__datapadOpen||document.getElementById('bcSaga')||(e.repeat&&(window.__datapadEscapeHeld||window.__gofDialogueEscapeHeld));
 addEventListener('keydown',e=>{if(e.key==='Escape'&&!padOwnsEscape(e)&&!bagList.hidden){setBag(false);e.stopImmediatePropagation()}},true);
 addEventListener('keydown',e=>{if(e.key!=='Escape'||padOwnsEscape(e)||!bagList.hidden||c.getMode()!=='orbit')return;const r=$('recap'),i=$('info'),ch=$('cityChat');if(r){r.querySelector('.x').click()}else if(i&&i.style.display==='block'){i.style.display='none'}else if(ch&&ch.classList.contains('open')){window.__cityNet&&window.__cityNet.open(false)}else return;e.stopImmediatePropagation()},true);
 async function bagLoad(){bagG.clear();held=[];document.querySelectorAll('.lbl.held').forEach(x=>x.classList.remove('held'));const acct=localStorage.bcAcct||Q.get('bagacct');

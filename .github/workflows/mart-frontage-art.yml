@@ -1,0 +1,42 @@
+name: BURN MART frontage art and native entrance
+on:
+  pull_request:
+    paths:
+      - 'client/js/mart-frontage-art*'
+      - 'client/js/citylife.js'
+      - 'scripts/mart-frontage-native-browser.mjs'
+      - '.github/workflows/mart-frontage-art.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mart-frontage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test client/js/mart-frontage-art.test.mjs client/js/walk-in-shop-core.test.mjs client/js/city-building-placement.test.mjs
+      - name: Install pinned native browser harness
+        run: |
+          npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+          npx playwright install --with-deps --only-shell chromium
+      - name: Matched actual storefront and genuine desktop/phone entry
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory client > /tmp/mart-frontage-http.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8765/ >/dev/null
+          MART_SHOTS=mart-native-output node scripts/mart-frontage-native-browser.mjs http://127.0.0.1:8765
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mart-frontage-native
+          path: mart-native-output/
+          if-no-files-found: ignore

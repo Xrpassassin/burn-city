@@ -16,6 +16,7 @@ import { CIVIC_SIGN_DEFAULT, CIVIC_SIGN_ORIGIN, paintCivicPrecinctSubline } from
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {buildStreetManhole,manholeArtEnabled} from './street-manhole-art.mjs';
+import {MART_FRONTAGE,martFrontageEnabled,martFrontageBoxes} from './mart-frontage-art.mjs';
 
 const L = window.__cityLife = { ready: false, taken: [], signals: [], shops: [], police: null, fire: null, power: null, wind: null, update: null };
 const hsh = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -316,14 +317,18 @@ function build() {
   const SHOPS = [['mart', 0xd8562a, 0x2a1810], ['smoke', 0x7a4a9a, 0x1a1420], ['disp', 0x2f9a5a, 0x0f2014], ['coffee', 0xc8902a, 0x2a1c0c], ['arcade', 0x2a7ad8, 0x0c1424]];
   // Keep the original storefront footprint, awning, sign atlas and NPC threshold.
   // For these lots the street is -Z (the lakeside tackle shop faces +Z).
-  const shopGeo = (wall,trim) => merge([
+  const shopGeo = (id,wall,trim) => {
+    const mart=martFrontageEnabled(new URLSearchParams(location.search),window.__cityScene,id);
+    if(mart){wall=MART_FRONTAGE.wall;trim=MART_FRONTAGE.trim;}
+    return merge([
     ...storeWalls.map((b,i)=>box(...b,i===6?trim:wall)),
     box(5.8,2.25,.09,-1.72,1.93,-.045,0x293e46), box(5.63,.045,.08,-1.72,2.52,-.10,0x67818b),
     box(10.6,.18,1.6,0,3.75,-.75,trim),box(10.6,.06,1.62,0,3.86,-.75,0xff8a2a),
     box(.15,2.86,.17,1.53,1.43,-.08,trim),box(.15,2.86,.17,3.67,1.43,-.08,trim),
     box(2.23,.18,.15,2.6,2.83,-.08,trim),box(.19,.36,.15,3.93,2.49,-.13,0xffbc74),
-    box(.8,.025,1.25,2.6,.156,.65,0x353335)
-  ]);
+    box(.8,.025,1.25,2.6,.156,.65,0x353335),
+    ...(mart?martFrontageBoxes().map(b=>box(...b)):[])
+  ]);};
   // storefront spots: frontage 6.3 m from the street centre, body 9 m deep, nearest the spawn first
   const spots = [];
   for (const s of st) { const len = streetLen(s); for (let m = 8; m < len - 8; m += 4) for (const side of [1, -1]) {
@@ -335,7 +340,7 @@ function build() {
   for (const [id, wall, trim] of SHOPS) {
     const o = spots.find(o => free(o.p.x + o.rx * 10.8, o.p.z + o.rz * 10.8, 6.4, { offroad: true })); if (!o) break;
     const x = o.p.x + o.rx * 6.3, z = o.p.z + o.rz * 6.3, yaw = Math.atan2(o.rx, o.rz);
-    blds.push({ geo: shopGeo(wall, trim), x, z, yaw });
+    blds.push({ geo: shopGeo(id, wall, trim), x, z, yaw });
     interiors.push({geo:merge(streetShopInterior(id,fixtures[id],{box,cyl})),x,z,yaw});
     signs.push({ slot: 'sign_' + id, w: 6.4, h: 1.6, x, z, yaw, lx: 0, ly: 4.9, lz: -.08 });
     signs.push({slot:'interior_'+id,w:3.18,h:.65,x,z,yaw,lx:0,ly:2.83,lz:8.63});

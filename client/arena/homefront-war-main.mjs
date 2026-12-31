@@ -11,7 +11,7 @@ import * as ZG from './zombie-gait.mjs';
 import { WarAudio } from './homefront-war-audio.mjs';
 import { WarWorld, getTerrainHeight, WORLD_BOUNDS } from './homefront-war-world.mjs';
 import { createOutdoorEnvMap } from './homefront-war-pbr.mjs';
-import { FirstPersonRig, CLASS_CONFIG } from './homefront-war-weapons.mjs';
+import { FirstPersonRig, CLASS_CONFIG, SCOPE_LEVELS, BASE_AIM_FOV, zoomSensitivityScale } from './homefront-war-weapons.mjs';
 import { VehicleManager, VEHICLE_SPECS } from './homefront-war-vehicles.mjs';
 import { TycoonWorkshop } from './homefront-war-tycoon.mjs';
 import { createWarTouchControls } from './homefront-war-touch.mjs';
@@ -25,7 +25,7 @@ const SURVIVOR_MODEL_URL = './assets/community/homefront-male-survivor.glb';
 const ATTACHMENT_META = {
   suppressor: { label: 'SUPPRESSOR', desc: '-65% gunshot noise radius, muffled SFX & muted flash for night stealth.' },
   ext_mag:    { label: 'EXTENDED MAG', desc: '+50% magazine capacity on every class primary weapon.' },
-  optic:      { label: 'TACTICAL OPTIC', desc: 'Reflex sight mount with sharper ADS zoom & tighter aim spread.' },
+  optic:      { label: 'TACTICAL OPTIC', desc: 'Variable 2× / 4× optical sight with tighter aim spread.' },
 };
 // Realistic, rigged CC-BY infected only (see assets/zombies/ATTRIBUTION-SKETCHFAB.md).
 // The blocky Quaternius / Ash / Rust / Frost models are intentionally NOT used in Homefront: Zombie War.
@@ -330,12 +330,19 @@ export class HomefrontWarApp {
         if (this.bleeding) this.useBandageAction();
         else if (this.inTruck) this.audio.horn();
         else $('controls-card')?.classList.toggle('hidden');
+      } else if (e.code === 'KeyZ' && this._isScopedAiming() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (!e.repeat) this.cycleScopeZoom(1, true);
+        e.preventDefault();
       } else if (e.code === 'Tab' || e.code === 'KeyM') {
         e.preventDefault();
         this.toggleCampOverlay();
       }
     });
 
+    window.addEventListener('blur', () => {
+        this.keys.ShiftLeft = false;
+        this.keys.ShiftRight = false;
+      });
     window.addEventListener('keyup', e => {
       this.keys[e.code] = false;
       if (e.code === 'KeyE') this.bandaging = false;
@@ -373,16 +380,25 @@ export class HomefrontWarApp {
       if (this.touch?.enabled) return;
       if (!this.deployed) return;
       if (!this.pointerLocked && !this.dragging) return;
-      const sens = this.adsDown && this.cls === 'scout' ? 0.0009 : 0.0022;
+      const sens = 0.0022 * this.getLookSensitivityScale();
       this.yaw -= e.movementX * sens;
       this.pitch = Math.max(-1.25, Math.min(1.25, this.pitch - e.movementY * sens));
     });
 
     window.addEventListener('wheel', e => {
       if (this.tycoon?.active) { this.tycoon.cycleItem(e.deltaY > 0 ? 1 : -1); return; }
+      if (this._isScopedAiming()) {
+        e.preventDefault();
+        if (!e.deltaY) return;
+        const now = performance.now();
+        if (now - (this._lastScopeWheel || 0) < 140) return;
+        this._lastScopeWheel = now;
+        this.cycleScopeZoom(e.deltaY < 0 ? 1 : -1, false);
+        return;
+      }
       if (!this.deployed || !this.toolActive || this.cls !== 'engineer') return;
       this.cycleFort(e.deltaY > 0 ? 1 : -1);
-    }, { passive: true });
+    }, { passive: false });
   }
 
   _initUI() {
@@ -2355,10 +2371,11 @@ export class HomefrontWarApp {
 
   _updateMovement(dt) {
     // Keyboard look fallback (Arrow keys) for accessibility & automated playtesting
-    if (this.keys.ArrowLeft) this.yaw += 2.1 * dt;
-    if (this.keys.ArrowRight) this.yaw -= 2.1 * dt;
-    if (this.keys.ArrowUp) this.pitch = Math.min(1.2, this.pitch + 1.4 * dt);
-    if (this.keys.ArrowDown) this.pitch = Math.max(-1.2, this.pitch - 1.4 * dt);
+    const arrowScale = this.getLookSensitivityScale();
+    if (this.keys.ArrowLeft) this.yaw += 2.1 * dt * arrowScale;
+    if (this.keys.ArrowRight) this.yaw -= 2.1 * dt * arrowScale;
+    if (this.keys.ArrowUp) this.pitch = Math.min(1.2, this.pitch + 1.4 * dt * arrowScale);
+    if (this.keys.ArrowDown) this.pitch = Math.max(-1.2, this.pitch - 1.4 * dt * arrowScale);
 
     const drive = this.driveKeys();
     const stick = this.touch?.enabled ? this.touch.move() : { x: 0, y: 0 };
@@ -2429,7 +2446,9 @@ export class HomefrontWarApp {
     const moving = (inF !== 0 || inR !== 0);
     const sprinting = !!((drive.ShiftLeft || this.touch?.state?.sprint) && moving && !this.crouching && !this.adsDown && this.stamina > 8 && !this.carryingCrate);
 
-    if (sprinting) this.stamina = Math.max(0, this.stamina - dt * 16);
+    if (this._isScopedAiming() && (this.keys.ShiftLeft || this.keys.ShiftRight || this.touch?.state?.steady) && !this._breathExhausted && this.stamina > 0.5) {
+      this.stamina = Math.max(0, this.stamina - dt * 18);
+    } else if (sprinting) this.stamina = Math.max(0, this.stamina - dt * 16);
     else this.stamina = Math.min(100, this.stamina + dt * (this.food > 20 && this.water > 20 ? 14 : 6));
 
     const baseSp = this.carryingCrate ? 4.4 : this.crouching ? 3.8 : sprinting ? 9.6 : 6.4;
@@ -2464,9 +2483,17 @@ export class HomefrontWarApp {
     }
 
     const bobFreq = sprinting ? 12.6 : 8.4;
-    const bobAmp = moving && this.grounded ? (sprinting ? 0.088 : 0.046) * (this.adsDown ? 0.28 : 1.0) : 0;
+    const aimBlend = this.rig?.adsAmount || 0;
+    const requestedBob = moving && this.grounded ? (sprinting ? 0.088 : 0.046) * (1 - aimBlend * 0.85) : 0;
+    if (aimBlend > 0 || this.adsDown) {
+      this._headBobAmp = (this._headBobAmp || 0) + (requestedBob - (this._headBobAmp || 0)) * (1 - Math.exp(-dt * 12));
+      if (this._headBobAmp < 0.00001) this._headBobAmp = 0;
+    } else {
+      this._headBobAmp = requestedBob;
+    }
+    const bobAmp = this._headBobAmp;
     const headBobY = Math.sin(this.elapsed * bobFreq) * bobAmp;
-    const headBobRoll = moving && this.grounded ? Math.cos(this.elapsed * bobFreq * 0.5) * (sprinting ? 0.014 : 0.005) * (this.adsDown ? 0.15 : 1.0) : 0;
+    const headBobRoll = moving && this.grounded ? Math.cos(this.elapsed * bobFreq * 0.5) * (sprinting ? 0.014 : 0.005) * (1 - aimBlend) : 0;
     this.flinchPitch *= Math.max(0, 1 - dt * 11);
     this.flinchRoll *= Math.max(0, 1 - dt * 10);
     const sx = (Math.random() - 0.5) * this.shake * 0.35;
@@ -2757,7 +2784,7 @@ export class HomefrontWarApp {
       packEl.classList.toggle('active', parts.length > 0);
     }
 
-    const scoped = this.deployed && this.cls === 'scout' && this.adsDown && !this.reloading && !this.inTruck && !this.activeVehicleId && !this.onArtillery;
+    const scoped = this._isScopedAiming();
     $('scope-overlay')?.classList.toggle('active', scoped);
     const artyHud = $('arty-hud');
     if (artyHud) {
@@ -2906,6 +2933,219 @@ export class HomefrontWarApp {
     ctx.restore();
   }
 
+  _scopeType() {
+    if (!CLASS_CONFIG[this.cls]) return null;
+    if (this.cls === 'scout') return 'scout';
+    return this.rig?.attachments?.optic && this.rig.models[this.cls]?.userData.opticAimPoint ? 'optic' : null;
+  }
+
+  _isScopedAiming() {
+    return !!(this.deployed && this.adsDown && !this.reloading && !this.toolActive &&
+      !this.inTruck && !this.activeVehicleId && !this.onArtillery && !this.droneActive &&
+      !this.campOpen && !this.carryingCrate && !this.tycoon?.active && this._scopeType());
+  }
+
+  _scopeLevel() {
+    const type = this._scopeType();
+    if (!type) return null;
+    this._scopeIndices ||= { scout: 0, optic: 0 };
+    const levels = SCOPE_LEVELS[type];
+    return levels[this._scopeIndices[type] || 0];
+  }
+
+  cycleScopeZoom(direction = 1, wrap = true) {
+    if (!this._isScopedAiming()) return false;
+    const type = this._scopeType();
+    const levels = SCOPE_LEVELS[type];
+    this._scopeLevel();
+    const next = (this._scopeIndices[type] || 0) + direction;
+    this._scopeIndices[type] = wrap ? (next + levels.length) % levels.length : Math.max(0, Math.min(levels.length - 1, next));
+    this._syncScopeControls();
+    return true;
+  }
+
+  getLookSensitivityScale() {
+    if (!this.deployed || this.droneActive || this.inTruck || this.activeVehicleId || this.onArtillery) return 1;
+    if (!this.adsDown && !this._aimZoomActive) return 1;
+    return zoomSensitivityScale(this.camera.fov, BASE_AIM_FOV);
+  }
+
+  _updateScopeBreath(dt) {
+    const scoped = this._isScopedAiming();
+    if (!scoped) {
+      if (this.touch?.state) this.touch.state.steady = false;
+    }
+    if (this.stamina <= 0.5) this._breathExhausted = true;
+    if (this._breathExhausted && this.stamina >= 15) this._breathExhausted = false;
+    const wants = !!(this.keys.ShiftLeft || this.keys.ShiftRight || this.touch?.state?.steady);
+    this.holdingBreath = !!(scoped && wants && !this._breathExhausted && this.stamina > 0.5);
+    const target = this.holdingBreath ? 0.08 : 1;
+    this._scopeSwayFactor = (this._scopeSwayFactor ?? 1) + (target - (this._scopeSwayFactor ?? 1)) * (1 - Math.exp(-dt * 9));
+    const swayTarget = scoped ? 1 : 0;
+    this._scopeSwayAmount = (this._scopeSwayAmount || 0) + (swayTarget - (this._scopeSwayAmount || 0)) * (1 - Math.exp(-dt * 8));
+    if (!scoped && this._scopeSwayAmount < 0.001) this._scopeSwayAmount = 0;
+    if (!this.deployed || this.droneActive || this.inTruck || this.activeVehicleId || this.onArtillery || this._scopeSwayAmount === 0) return;
+
+    const level = this._scopeLevel();
+    const zoom = level?.zoom || 4;
+    // Keep the visible motion subtle across magnifications, increasing gently
+    // with zoom. Offsets are transient and never accumulate in yaw or pitch.
+    const half = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) * 0.5);
+    const amp = half * (0.012 + Math.min(12, zoom) * 0.0022) * this._scopeSwayFactor * this._scopeSwayAmount;
+    const t = this.elapsed;
+    const yaw = (Math.sin(t * 1.15) * 0.72 + Math.sin(t * 0.47 + 1.2) * 0.28) * amp;
+    const pitch = (Math.sin(t * 1.65 + 0.6) * 0.75 + Math.sin(t * 0.73) * 0.25) * amp;
+    this.camera.rotation.y += yaw;
+    this.camera.rotation.x += pitch;
+  }
+
+  _measureScopeRange() {
+    const cam = this.camera;
+    cam.updateMatrixWorld(true);
+    this.scene.updateMatrixWorld(true);
+    const ray = (this._scopeRay ||= new THREE.Raycaster());
+    const origin = cam.getWorldPosition(new THREE.Vector3());
+    const dir = cam.getWorldDirection(new THREE.Vector3());
+    const maxDist = cam.far || 520;
+    const minDist = 2.5;
+    ray.set(origin, dir);
+    ray.near = minDist;
+    ray.far = maxDist;
+
+    const w = this.world;
+    const ignored = new Set([cam, this.rig?.root]);
+    const addIgnored = value => {
+      if (!value) return;
+      if (value.isObject3D) { ignored.add(value); return; }
+      if (value.isMaterial) return;
+      const obj = value.mesh || value.group || value.line || value.object;
+      if (obj?.isObject3D) ignored.add(obj);
+    };
+    for (const value of [
+      w.holoRoot, this.tycoon?.ghost, w.sunDisc, w.moonDisc, w.eventParticles,
+      ...(w.fogBanks || []), ...(w.clouds || []), ...(w.smokePlumes || []),
+      ...(this.particles || []), ...(this.tracers || [])
+    ]) addIgnored(value);
+    const windowPanes = new Set((w.shatterableWindows || []).filter(win => win.intact).map(win => win.pane));
+
+    const materialIsSolid = (mt, obj) => {
+      if (!mt || mt.visible === false) return false;
+      if (windowPanes.has(obj)) return true;
+      if (mt === w.skyMat || mt === w.sunDiscMat || mt === w.moonDiscMat) return false;
+      if (mt.transparent || mt.depthWrite === false || mt.blending === THREE.AdditiveBlending || mt.wireframe) return false;
+      return true;
+    };
+
+    // March the terrain first to bound the more expensive mesh test.
+    let best = maxDist;
+    let found = false;
+    let prev = minDist;
+    const p = (this._scopePoint ||= new THREE.Vector3());
+    for (let d = minDist; d <= maxDist; d = Math.min(maxDist, d + Math.max(1, d * 0.018))) {
+      p.copy(origin).addScaledVector(dir, d);
+      if (p.y <= getTerrainHeight(p.x, p.z)) {
+        let lo = prev, hi = d;
+        for (let i = 0; i < 8; i++) {
+          const mid = (lo + hi) * 0.5;
+          p.copy(origin).addScaledVector(dir, mid);
+          if (p.y <= getTerrainHeight(p.x, p.z)) hi = mid; else lo = mid;
+        }
+        const hit = (lo + hi) * 0.5;
+        if (hit >= minDist) { best = hit; found = true; }
+        break;
+      }
+      prev = d;
+      if (d === maxDist) break;
+    }
+
+    const sphere = (this._scopeSphere ||= new THREE.Sphere());
+    const hits = [];
+    const visit = obj => {
+      if (!obj.visible || ignored.has(obj)) return;
+      if (obj.isMesh && obj.geometry && !obj.isSprite && obj.layers.test(cam.layers)) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        if (mats.some(mt => materialIsSolid(mt, obj))) {
+          let candidate = true;
+          if (!obj.isInstancedMesh && !obj.isSkinnedMesh) {
+            if (!obj.geometry.boundingSphere) obj.geometry.computeBoundingSphere();
+            if (obj.geometry.boundingSphere) {
+              sphere.copy(obj.geometry.boundingSphere).applyMatrix4(obj.matrixWorld);
+              candidate = ray.ray.distanceSqToPoint(sphere.center) <= sphere.radius * sphere.radius;
+            }
+          }
+          if (candidate) {
+            ray.far = best;
+            hits.length = 0;
+            obj.raycast(ray, hits);
+            for (const h of hits) {
+              const mt = Array.isArray(obj.material) ? obj.material[h.face?.materialIndex ?? 0] : obj.material;
+              if (h.distance >= minDist && h.distance < best && materialIsSolid(mt, obj)) {
+                best = h.distance;
+                found = true;
+              }
+            }
+          }
+        }
+      }
+      for (const child of obj.children) visit(child);
+    };
+    for (const child of this.scene.children) visit(child);
+    return found ? best : null;
+  }
+
+  _syncScopeControls() {
+    const level = this._scopeLevel();
+    if (!level) return;
+    const btn = $('hf-t-scope-zoom');
+    if (btn && btn.textContent !== level.zoom + '×') {
+      btn.textContent = level.zoom + '×';
+      btn.setAttribute('aria-label', 'Scope zoom ' + level.zoom + '×. Tap to change magnification');
+    }
+  }
+
+  _updateScopeUI(dt, scoped) {
+    const overlay = $('scope-overlay');
+    // Let the weapon rise briefly, then ease into the optical view.
+    const show = scoped && this.rig.adsAmount >= 0.35;
+    const current = this._scopeBlend || 0;
+    let blend = current + ((show ? 1 : 0) - current) * (1 - Math.exp(-dt * (show ? 15 : 20)));
+    if (Math.abs((show ? 1 : 0) - blend) < 0.002) blend = show ? 1 : 0;
+    this._scopeBlend = blend;
+    const level = this._scopeLevel();
+    if (overlay) {
+      overlay.classList.toggle('active', show);
+      overlay.classList.toggle('tactical', this._scopeType() === 'optic');
+      overlay.style.opacity = blend.toFixed(3);
+      if (level && (scoped || blend > 0)) {
+        const live = this._liveScopeZoom || level.zoom;
+        this._liveScopeZoom = live + (level.zoom - live) * (1 - Math.exp(-dt * 12));
+        if (Math.abs(this._liveScopeZoom - level.zoom) < 0.005) this._liveScopeZoom = level.zoom;
+        const mag = $('scope-magnification');
+        const magText = this._liveScopeZoom.toFixed(1) + '×';
+        if (mag && mag.textContent !== magText) mag.textContent = magText;
+
+        this._scopeRangeTimer = (this._scopeRangeTimer || 0) - dt;
+        if (scoped && this._scopeRangeTimer <= 0) {
+          this._scopeRangeTimer = Math.max(0.12, this._scopeRangeCost || 0);
+          const started = performance.now();
+          const distance = this._measureScopeRange();
+          const cost = performance.now() - started;
+          // Reduce sampling frequency automatically if a scene is expensive.
+          this._scopeRangeCost = Math.min(0.6, cost * 0.012);
+          this.scopeDistance = distance;
+          const range = $('scope-range');
+          const text = distance == null ? '---' : Math.max(1, Math.round(distance)) + 'm';
+          if (range && range.textContent !== text) range.textContent = text;
+        }
+      }
+      if (!scoped && blend === 0) {
+        this._scopeRangeTimer = 0;
+        this._liveScopeZoom = level?.zoom || 4;
+      }
+    }
+    this._syncScopeControls();
+  }
+
   _loop() {
     requestAnimationFrame(() => this._loop());
     const dt = Math.min(0.05, this.clock.getDelta());
@@ -2947,9 +3187,11 @@ export class HomefrontWarApp {
 
     const cfg = CLASS_CONFIG[this.cls];
     const isAdsActive = !!(this.deployed && this.adsDown && !this.reloading && !this.toolActive && !this.inTruck && !this.activeVehicleId && !this.onArtillery);
-    const isScopedNow = isAdsActive && this.cls === 'scout';
-    const targetFov = isAdsActive ? cfg.adsFov : (this._lastSprinting ? 78 : 74);
-    $('crosshair')?.classList.toggle('ads', isAdsActive);
+    const isScopedNow = this._isScopedAiming();
+    const scopeLevel = isScopedNow ? this._scopeLevel() : null;
+    const targetFov = scopeLevel ? scopeLevel.fov : isAdsActive ? cfg.adsFov : (this._lastSprinting ? 78 : 74);
+    if (isAdsActive) this._aimZoomActive = true;
+    $('crosshair')?.classList.toggle('ads', this.rig.adsAmount > 0.75);
     $('ads-vignette')?.classList.toggle('active', isAdsActive && !isScopedNow);
     if (this._hitCrosshairT > 0) {
       this._hitCrosshairT = Math.max(0, this._hitCrosshairT - dt);
@@ -2961,10 +3203,16 @@ export class HomefrontWarApp {
       if (dv) dv.style.opacity = this.damageFlash.toFixed(3);
     }
     this.world.updateShadowFocus(this.camera.position.x, this.camera.position.z);
-    if (Math.abs(this.camera.fov - targetFov) > 0.1) {
-      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 12);
+    if (this.camera.fov !== targetFov) {
+      // Interpolate optical projection smoothly, keeping high-magnification changes even.
+      const halfRad = Math.PI / 360;
+      const currentTan = Math.log(Math.tan(this.camera.fov * halfRad));
+      const targetTan = Math.log(Math.tan(targetFov * halfRad));
+      this.camera.fov = Math.atan(Math.exp(currentTan + (targetTan - currentTan) * (1 - Math.exp(-dt * 13)))) / halfRad;
+      if (Math.abs(this.camera.fov - targetFov) < 0.02) this.camera.fov = targetFov;
       this.camera.updateProjectionMatrix();
     }
+    if (!isAdsActive && this.camera.fov >= BASE_AIM_FOV - 0.01) this._aimZoomActive = false;
 
     const mv = (this.deployed && this.droneActive) ? (this._updateDrone(dt), { moving: false, sprinting: false }) : this.deployed ? this._updateMovement(dt) : (() => {
       const a = this.elapsed * 0.12;
@@ -2973,6 +3221,7 @@ export class HomefrontWarApp {
       return { moving: false, sprinting: false };
     })();
 
+    this._updateScopeBreath(dt);
     this._lastSprinting = !!mv?.sprinting;
     this.tycoon?.update(dt);
     const showHolo = !this.tycoon?.active && this.deployed && this.cls === 'engineer' && this.toolActive && !this.inTruck && !this.activeVehicleId && !this.onArtillery && !this.carryingCrate;
@@ -2984,14 +3233,14 @@ export class HomefrontWarApp {
       this.world.setHologram(false);
     }
 
-    const scoped = this.deployed && this.cls === 'scout' && this.adsDown && !this.reloading && !this.inTruck && !this.activeVehicleId && !this.onArtillery;
+    const scoped = this._isScopedAiming();
     this.rig.root.visible = !this.droneActive && !this.inTruck && !this.activeVehicleId && !this.onArtillery;
     if (this.rig.root.visible) {
       this.rig.update(dt, {
         moving: mv.moving,
         sprinting: mv.sprinting,
         crouching: this.crouching,
-        ads: this.adsDown,
+        ads: isAdsActive && !this.droneActive && !this.campOpen && !this.tycoon?.active,
         reloading: this.reloading,
         reloadProgress: this.reloading ? Math.min(1, this.reloadTimer / cfg.reloadTime) : 0,
         bandaging: this.bandaging,
@@ -3080,6 +3329,18 @@ export class HomefrontWarApp {
     this.world.update(dt, this.elapsed);
     this._updateEntities(dt);
     this._updateHUD();
+    this._updateScopeUI(dt, this._isScopedAiming());
+    // Keep the rising weapon visible during the beginning of the scope transition.
+    if ((this._scopeBlend || 0) > 0 || this._isScopedAiming()) {
+      this.rig.root.visible = !this.droneActive && !this.inTruck && !this.activeVehicleId && !this.onArtillery && (this._scopeBlend || 0) < 0.65;
+    }
+    const crosshair = $('crosshair');
+    if (crosshair) {
+      const fade = Math.max(0, Math.min(1, (this.rig.adsAmount - 0.75) / 0.25));
+      const smooth = fade * fade * (3 - 2 * fade);
+      const opacity = crosshair.classList.contains('hit') ? 1 : (1 - smooth) * (1 - (this._scopeBlend || 0));
+      crosshair.style.opacity = opacity.toFixed(3);
+    }
     this.touch?.sync?.();
 
     const now = performance.now();

@@ -9,8 +9,10 @@ if(shots)mkdirSync(shots,{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH||undefined,args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 const wait=(p,fn,arg=null)=>p.waitForFunction(fn,arg,{timeout:12000,polling:100});
 const snap=p=>p.evaluate(()=>window.__mineDebug.snapshot());
-const idlePose={x:-.22,y:.24,z:-.25,lift:0};
-const parityKeys=['pos','target','loadedChunks','meshChunks','faces','triangles','clear','hub','edits','bag','credits','tier','ore','eye','yaw','pitch','epoch'];
+// Classic is still the original idle transform, with explicit neutral fields
+// from the shared direct-mode pose contract. Do not omit those fields.
+const idlePose={x:-.22,y:.24,z:-.25,lift:0,reach:0,direct:false};
+const parityKeys=['pos','world','controls','target','loadedChunks','meshChunks','faces','triangles','clear','hub','edits','bag','credits','tier','ore','eye','yaw','pitch','epoch'];
 function same(a,b,label){for(const k of parityKeys)assert.deepEqual(a[k],b[k],label+' '+k);}
 function bounds(s,tier){const p=s.pickaxe;assert.ok(p&&p.tier===tier&&p.triangles>500&&p.triangles<=1500);const [x,y,X,Y]=p.bounds;assert.ok(x>.25&&y>-.7&&X<.99&&Y<.5,JSON.stringify(p));}
 async function visualDelta(page,a,b){

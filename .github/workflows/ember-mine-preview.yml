@@ -103,23 +103,57 @@ jobs:
         run: node scripts/ember-mine-entrance-browser.mjs
         env:
           MINE_SHOTS: ember-mine-preview-output
-      - name: Actual matched safe-hub fitout and dig parity
-        run: node scripts/mine-hub-fitout-browser.mjs
-        env:
-          MINE_SHOTS: ember-mine-preview-output
-      - name: Actual matched stone material and dig parity
-        run: node scripts/mine-stone-browser.mjs
-        env:
-          MINE_SHOTS: ember-mine-preview-output
-      - name: Actual matched held tools and earned tier upgrade
-        run: node scripts/mine-pickaxe-browser.mjs
-        env:
-          MINE_SHOTS: ember-mine-preview-output
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ember-mine-native-preview
-          path: ember-mine-preview-output/
+          path: |
+            ember-mine-preview-output/
+            /tmp/ember-mine.log
+          if-no-files-found: ignore
+
+  # Independent art/held-tool evidence. Run alongside the original mechanics,
+  # standalone and city-entry job; both remain mandatory on every workflow run.
+  mine-art-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm ci --ignore-scripts
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Actual isolated game server
+        run: |
+          DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 PORT=8381 DATA_DIR=$(mktemp -d) node scripts/city-preview-server.cjs >/tmp/ember-mine-art.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8381/mine/ >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          tail -n 100 /tmp/ember-mine-art.log
+          exit 1
+      - name: Actual matched safe-hub fitout and dig parity
+        run: node scripts/mine-hub-fitout-browser.mjs http://127.0.0.1:8381
+        env:
+          MINE_SHOTS: ember-mine-art-output
+      - name: Actual matched stone material and dig parity
+        run: node scripts/mine-stone-browser.mjs http://127.0.0.1:8381
+        env:
+          MINE_SHOTS: ember-mine-art-output
+      - name: Actual matched held tools and earned tier upgrade
+        run: node scripts/mine-pickaxe-browser.mjs http://127.0.0.1:8381
+        env:
+          MINE_SHOTS: ember-mine-art-output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ember-mine-art-native
+          path: |
+            ember-mine-art-output/
+            /tmp/ember-mine-art.log
           if-no-files-found: ignore
 
   # Independent visual matrix: the existing native mine suite already takes

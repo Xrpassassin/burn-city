@@ -10,6 +10,9 @@ on:
       - 'scripts/mine-visual-defaults-browser.mjs'
       - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/mine-direct-native.mjs'
+      - 'scripts/mine-direct-hud-native.mjs'
+      - 'scripts/mine-strata-native.mjs'
+      - 'scripts/mine-two-thumb-strike-native.mjs'
       - 'scripts/mine-classic-layout.mjs'
       - 'scripts/mine-classic-layout-native.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
@@ -32,6 +35,9 @@ on:
       - 'scripts/mine-visual-defaults-browser.mjs'
       - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/mine-direct-native.mjs'
+      - 'scripts/mine-direct-hud-native.mjs'
+      - 'scripts/mine-strata-native.mjs'
+      - 'scripts/mine-two-thumb-strike-native.mjs'
       - 'scripts/mine-classic-layout.mjs'
       - 'scripts/mine-classic-layout-native.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
@@ -62,6 +68,9 @@ jobs:
           node client/mine/core.test.mjs
           node client/mine/direct-control.test.mjs
           node --check scripts/mine-direct-native.mjs
+          node --check scripts/mine-direct-hud-native.mjs
+          node --check scripts/mine-strata-native.mjs
+          node --check scripts/mine-two-thumb-strike-native.mjs
           node client/mine/rock-texture.test.mjs
           node client/mine/hub-fitout.test.mjs
           node client/mine/visual-settings.test.mjs
@@ -226,10 +235,43 @@ jobs:
       - run: |
           python3 -m http.server 8381 --bind 127.0.0.1 --directory client &
           trap 'kill $!' EXIT
+          MINE_HUD_SHOTS=mine-direct-output/hud node scripts/mine-direct-hud-native.mjs http://127.0.0.1:8381
           MINE_DIRECT_SHOTS=mine-direct-output node scripts/mine-direct-native.mjs http://127.0.0.1:8381
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: mine-direct-native
           path: mine-direct-output/
+          if-no-files-found: ignore
+
+
+  # Separate bounded render/material A/B on the combined fullscreen HUD. The
+  # existing direct HUD, native gameplay, classic, and city tests all stay.
+  mine-strata-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: |
+          set -euo pipefail
+          mkdir -p mine-strata-output/shots
+          python3 -m http.server 8381 --bind 127.0.0.1 --directory client >mine-strata-output/server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8381/mine/ >/dev/null
+          MINE_STRATA_SHOTS=mine-strata-output/shots node scripts/mine-strata-native.mjs http://127.0.0.1:8381 | tee mine-strata-output/native.log
+          MINE_THUMBS_SHOTS=mine-strata-output/shots node scripts/mine-two-thumb-strike-native.mjs http://127.0.0.1:8381 | tee mine-strata-output/two-thumb.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mine-strata-native
+          path: mine-strata-output/
           if-no-files-found: ignore

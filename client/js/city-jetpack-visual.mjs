@@ -7,7 +7,24 @@ export function createCityJetpackVisual(THREE) {
  const bronze=new THREE.MeshStandardMaterial({color:0x9b6340,metalness:.48,roughness:.43});
  const cavity=new THREE.MeshStandardMaterial({color:0x141c25,metalness:.25,roughness:.84});
  function part(geo,mat,x,y,z){const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);shell.add(m);return m}
- part(new THREE.BoxGeometry(.27,.35,.065),graphite,0,1.29,.23);
+ // All casing pieces share the existing four opaque materials, so the avatar
+ // static batcher still emits at most four shell draws. Rear panels are shaped
+ // in the avatar's XY plane rather than rounded backpack-like volumes.
+ function plate(points,depth,mat,x,y,z){
+  const shape=new THREE.Shape();points.forEach(([px,py],i)=>i?shape.lineTo(px,py):shape.moveTo(px,py));shape.closePath();
+  const g=new THREE.ExtrudeGeometry(shape,{depth,bevelEnabled:false,steps:1});g.translate(0,0,-depth/2);
+  // The static batcher requires identical attribute order alongside the boxes/cylinders.
+  const uv=g.getAttribute('uv');g.deleteAttribute('uv');g.setAttribute('uv',uv);
+  return part(g,mat,x,y,z)
+ }
+ const spine=[[-.075,-.176],[.075,-.176],[.11,-.105],[.11,.12],[.064,.18],[-.064,.18],[-.11,.12],[-.11,-.105]];
+ plate(spine,.048,graphite,0,1.31,.238);
+ plate([[-.045,-.14],[.045,-.14],[.063,-.09],[.062,.13],[-.062,.13],[-.063,-.09]],.025,alloy,0,1.31,.279);
+ plate([[-.027,-.13],[.027,-.13],[.038,-.08],[.03,.117],[-.03,.117],[-.038,-.08]],.026,cavity,0,1.31,.305);
+ // A small bronze spine and graphite corner panels give the shell a machined,
+ // fitted silhouette. No lights, texture files, or new animated components.
+ part(new THREE.BoxGeometry(.016,.178,.012),bronze,0,1.335,.327);
+
  const jetFlames=[];
  // A small tapered surface uses axial UV for soft luminous falloff.
  function plumeGeometry(r,length) {
@@ -37,10 +54,19 @@ export function createCityJetpackVisual(THREE) {
  const outerMat=plumeMaterial(false),coreMat=plumeMaterial(true);
  for(const s of [-1,1]){
   const x=s*.125,z=.31;
-  part(new THREE.CylinderGeometry(.083,.083,.36,10),graphite,x,1.28,z);
-  part(new THREE.CylinderGeometry(.075,.086,.08,10),alloy,x,1.49,z);
-  part(new THREE.CylinderGeometry(.087,.075,.065,10),alloy,x,1.115,z);
-  part(new THREE.CylinderGeometry(.074,.085,.065,10),bronze,x,1.05,z);
+  // Flat-sided shrouds hug the back. The contour narrows towards the top
+  // and bottom and the shoulder corners are chamfered, not inflated.
+  const casing=[[-.05,-.168],[.045,-.168],[.082,-.102],[.082,.087],[.045,.16],[-.048,.16],[-.077,.093],[-.077,-.10]];
+  plate(casing,.127,graphite,x,1.306,z);
+  const rear=[[-.035,-.129],[.034,-.129],[.065,-.075],[.065,.065],[.032,.133],[-.033,.133],[-.059,.076],[-.059,-.077]];
+  plate(rear,.013,alloy,x,1.306,z+.067);
+  plate([[-.039,-.11],[.039,-.11],[.044,.08],[.025,.11],[-.025,.11],[-.044,.08]],.012,graphite,x,1.306,z+.079);
+  // Small etched vent strips and recessed side bands in the same batches.
+  for(let i=0;i<3;i++)part(new THREE.BoxGeometry(.061,.010,.009),cavity,x,1.285+i*.027,z+.088);
+  const band=part(new THREE.BoxGeometry(.018,.191,.083),bronze,x+s*.070,1.31,z);band.rotation.z=-s*.055;
+  part(new THREE.CylinderGeometry(.064,.075,.048,8),alloy,x,1.484,z);
+  part(new THREE.CylinderGeometry(.075,.064,.065,10),alloy,x,1.115,z);
+  part(new THREE.CylinderGeometry(.072,.081,.065,10),bronze,x,1.05,z);
   part(new THREE.CylinderGeometry(.064,.064,.018,10),cavity,x,1.01,z);
   const f=new THREE.Group();f.name='city-jetpack-plume';f.position.set(x,.999,z);f.visible=false;
   for(const [name,geo,mat] of [['jet-envelope',outerGeo,outerMat],['jet-core',coreGeo,coreMat]]){const m=new THREE.Mesh(geo,mat);m.name=name;f.add(m)}

@@ -11,11 +11,11 @@ const Fleet = require('./space-fleet');   // ship-state field + airport pad uniq
 const Fish = require('./fish'), Pay = require('./payments'), { db, clean } = require('./social'), Nft = require('./nft'), Scam = require('./scam'), Hate = require('./hate'), Flair = require('./flair'), Eco = require('./eco');
 Flair.init({ rpc: Eco.rpc, pools: () => (Eco.data() || {}).pools || [] });
 const MAX = 60, CH = 'CITY', OWNER = process.env.OWNER_ACCT || Buffer.from('ck5iUjRHdzlkOUpSTGRrYjRyQWhrV0RjSnlLUmszOUZvQQ==', 'base64').toString();
-// Original server-side free City jetpack allowlist: owner and Gnasty. The BURN wallet's
-// exemption was removed; keep paid grants and other configured exemptions intact.
+// Original server-side free City jetpack allowlist: owner and Gnasty. The restored BURN
+// exemption is centralized in jetpack.js with other configured exemptions and paid grants.
 const JETSET = new Set([OWNER, Buffer.from('ckR0VUVNRlZEaTNLN1RVUUFRTGk2eHhhMVdDZXI4NGRjQQ==', 'base64').toString()]);
 const Jetpack = require('./jetpack');
-const hasJet = a => !!(a && ((Jetpack.allowsFreeCity(a) && JETSET.has(a)) || Jetpack.ownsCity(a)));
+const hasJet = a => !!(a && (JETSET.has(a) || Jetpack.ownsCity(a)));
 const q = s => db.prepare(s);
 const st = {
   getP: q('SELECT name, banned, created FROM profiles WHERE acct=?'),

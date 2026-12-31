@@ -139,3 +139,45 @@ test('public pier matte material preserves pigment and shared weather uniforms w
   assert.equal(shader.fragmentShader.split('#include <opaque_fragment>').length,2);
   m.dispose();other.dispose();
 });
+
+import {motorboatPierEnabled,motorboatPierPlan,buildMotorboatPier,MOTORBOAT_PIER_ENVELOPE} from './dock-timber.mjs';
+test('motorboat dock default and rollback do not interfere with explicit harbor comparisons',()=>{
+ assert.equal(motorboatPierEnabled(new URLSearchParams(),'xrpl'),true);
+ for(const q of ['motorboatpier=0','emberharbor=0','emberharbor=1','embervista=1&emberharbor=1&emberpierrails=1'])assert.equal(motorboatPierEnabled(new URLSearchParams(q),'xrpl'),false);
+ assert.equal(motorboatPierEnabled(new URLSearchParams('emberharbor=1&motorboatpier=1'),'xrpl'),true);
+ assert.equal(motorboatPierEnabled(new URLSearchParams('motorboatpier=1'),'sui'),false);
+});
+test('motorboat deck has realistic board spacing, open boarding edges, and unchanged support dimensions',()=>{
+ const e=MOTORBOAT_PIER_ENVELOPE,eq=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,a+' != '+b);
+ for(const low of [true,false]){
+  const p=motorboatPierPlan(low);
+  assert.equal(p.planks.length,low?70:80);
+  eq(p.planks[0].z-p.planks[0].d/2,e.minZ);eq(p.planks.at(-1).z+p.planks.at(-1).d/2,e.maxZ);
+  p.planks.forEach((o,i)=>{
+   eq(o.y+o.h/2,1.19);eq(o.y-o.h/2,1.01);eq(o.w,3.4);assert.ok(o.d>.21&&o.d<.27);
+   if(i)eq(o.z-o.d/2-(p.planks[i-1].z+p.planks[i-1].d/2),.008);
+  });
+  assert.equal(p.piles.length,16);
+  for(const x of [-1.6,1.6])for(const z of [0,5,10,15]){
+   const pair=p.piles.filter(o=>o.x===x&&o.z===z);assert.equal(pair.length,2);eq(Math.min(...pair.map(o=>o.y-o.h/2)),e.minY);eq(Math.max(...pair.map(o=>o.y+o.h/2)),e.maxY);assert.ok(pair.every(o=>o.r===.175));
+  }
+  for(const o of p.framing){assert.ok(Math.abs(o.x)+o.w/2<=1.8+1e-6);assert.ok(o.z-o.d/2>=e.minZ-1e-6&&o.z+o.d/2<=e.maxZ+1e-6);assert.ok(o.y+o.h/2<=1.19+1e-6);}
+  assert.ok(p.fasteners.every(o=>o.y<1.192&&Math.abs(o.x)<1.7&&o.z>e.minZ&&o.z<e.maxZ));
+ }
+});
+test('motorboat dock is deterministic, bounded, finite and one existing indexed colored draw',()=>{
+ const old=[];for(let z=-2;z<16;z+=1.1)old.push(new THREE.BoxGeometry(3.6,.18,.9).translate(0,1.1,z));for(let z=0;z<16;z+=5)for(const x of [-1.6,1.6])old.push(new THREE.BoxGeometry(.35,2.2,.35).translate(x,.3,z));
+ const prior=mergeGeometries(old);prior.computeBoundingBox();old.forEach(g=>g.dispose());
+ for(const low of [true,false]){
+  const g=buildMotorboatPier(THREE,mergeGeometries,low),again=buildMotorboatPier(THREE,mergeGeometries,low);
+  for(const axis of ['x','y','z'])for(const key of ['min','max'])assert.ok(Math.abs(g.boundingBox[key][axis]-prior.boundingBox[key][axis])<1e-5,'old motorboat visual bounds '+axis+key);
+  for(const k of ['position','normal','uv','color']){assert.ok(g.attributes[k].array.every(Number.isFinite));assert.deepEqual(g.attributes[k].array,again.attributes[k].array);}
+  assert.equal(g.attributes.color.count,g.attributes.position.count);assert.deepEqual(g.index.array,again.index.array);
+  assert.ok(new Set([...g.attributes.color.array].map(n=>n.toFixed(4))).size>100);
+  const p=g.attributes.position,a=new THREE.Vector3(),v=new THREE.Vector3(),w=new THREE.Vector3();
+  for(let i=0;i<g.index.count;i+=3){a.fromBufferAttribute(p,g.index.getX(i));v.fromBufferAttribute(p,g.index.getX(i+1)).sub(a);w.fromBufferAttribute(p,g.index.getX(i+2)).sub(a);assert.ok(v.cross(w).lengthSq()>1e-15);}
+  console.log('motorboat pier triangles',low,g.index.count/3,'legacy',prior.index.count/3);
+  assert.ok(g.index.count/3<=(low?1700:2800));g.dispose();again.dispose();
+ }
+ prior.dispose();
+});

@@ -68,6 +68,7 @@ export function createWarTouchControls(app) {
         ${btn('hf-t-siege', 'SIEGE')}
         ${btn('hf-t-breach-tac', 'BREACH')}
         ${btn('hf-t-build', 'BUILD')}
+        ${btn('hf-t-autofire', 'AUTO ON')}
       </div>
     </div>
     <div id="hf-joy" aria-label="Movement joystick"><i id="hf-knob"></i></div>
@@ -320,6 +321,17 @@ export function createWarTouchControls(app) {
   tap(root.querySelector('#hf-t-breach'), () => app.plantBreachCharge?.());
   tap(root.querySelector('#hf-t-breach-tac'), () => app.plantBreachCharge?.());
   tap(root.querySelector('#hf-t-build'), () => app.tycoon?.toggle());
+  const autoBtn = root.querySelector('#hf-t-autofire');
+  const syncAutoBtn = () => {
+    if (!autoBtn) return;
+    const on = !!app.autoFireEnabled;
+    autoBtn.textContent = on ? 'AUTO ON' : 'AUTO OFF';
+    autoBtn.classList.toggle('on', on);
+    autoBtn.setAttribute('aria-pressed', String(on));
+    autoBtn.setAttribute('aria-label', on ? 'Auto-fire on' : 'Auto-fire off');
+  };
+  syncAutoBtn();
+  tap(autoBtn, () => { app.setAutoFire?.(!app.autoFireEnabled); syncAutoBtn(); });
   // Tapping the world closes the TAC drawer.
   canvas?.addEventListener('pointerdown', () => { if (state.tacOpen) setTac(false); });
 

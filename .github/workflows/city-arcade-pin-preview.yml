@@ -6,6 +6,7 @@ on:
       - 'client/js/city-arcade-pin-core*.mjs'
       - 'client/js/citylife.js'
       - 'client/js/cityprops*.mjs'
+      - 'client/js/movement-games-menu.js'
       - 'client/js/streetprops.js'
       - 'client/js/traffic*.mjs'
       - 'client/js/walk-in-shop-core.mjs'

@@ -22,7 +22,7 @@ try{for(const [name,width,height,mobile] of [['desktop',1024,680,false],['phone'
    await ctx.addInitScript(()=>{let seed=0x936a77b1;Math.random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296;};});
    const page=await ctx.newPage(),faults=[];page.on('pageerror',e=>faults.push(e.message));page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))faults.push(m.text())});
    const loaded=[...snapshots].map(async([p,body])=>assert.equal(sha(await(await page.waitForResponse(r=>new URL(r.url()).origin===base&&new URL(r.url()).pathname===p)).body()),sha(body)));
-   await page.goto(base+'/?q=low&synccompile=1&live=0&noaegis=1&noguide=1&skybox=0&space=0&shot=1&debug=1&weather=clear&tod=.32&embervista=1&embercrown='+(enabled?1:0)+(adoptedBurn?'':'&mausoleum=0'),{waitUntil:'domcontentloaded'});
+   await page.goto(base+'/?q=low&synccompile=1&live=0&noaegis=1&noguide=1&skybox=0&space=0&shot=1&debug=1&weather=clear&tod=.32&embervista=1&immmausoleum=0&pyromausoleum=0&embercrown='+(enabled?1:0)+(adoptedBurn?'':'&mausoleum=0'),{waitUntil:'domcontentloaded'});
    await Promise.all(loaded);
    await page.waitForFunction(()=>window.__ready&&window.__cityScene==='xrpl'&&window.__cityProps?.ready&&window.__cityLife?.ready&&window.__buildings2?.ready&&window.__fishWorld&&window.__boatWorld&&window.__info?.calls>0&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:180000});
    // City props' ready flag is published before its deferred lake() tick.

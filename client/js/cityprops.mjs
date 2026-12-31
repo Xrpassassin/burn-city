@@ -4,7 +4,7 @@
 // Phone-first: every prop is an InstancedMesh (one draw call per material, untextured materials are baked into
 // one vertex-colour material), small textures, distance culling, fewer birds on phones. Disable with ?props=0.
 import * as THREE from 'three';
-import { arcadeApproach, arcadeDistance, arcadeCanOffer, ARCADE_USE_RADIUS } from './arcade-cabinet-core.mjs';
+import { arcadeApproach, arcadeDistance, arcadeCanOffer, ARCADE_USE_RADIUS, arcadeGuideReadout, drawArcadeGuide } from './arcade-cabinet-core.mjs';
 import { placeYardEntrance } from './roost-yard.mjs';
 import { createPiratePartyBarge } from './pirate-party-barge.mjs';
 import { createChickenWaterfront } from './chicken-run-waterfront.mjs';
@@ -93,10 +93,25 @@ async function init() {
         window.__skate?.active||window.__traffic?.loaners?.active||window.__fleetShip?.()||window.__jet?.on||
         window.__jet?.fly||window.__web?.WEB?.on||window.__npcChatOpen||document.querySelector('dialog[open]')||
         (window.__citySpace?.state?.()?.stage||'parked')!=='parked')});
-    let loading=false;
+    let loading=false,pinned=false;
+    const notifyGuide=()=>dispatchEvent(new Event('bc:arcade-directory'));
+    const clearGuide=()=>{if(pinned){pinned=false;notifyGuide();}};
+    P.arcadeGuide=Object.freeze({
+      get available(){return P.ready&&window.__cityScene==='xrpl';},
+      get active(){return pinned;},
+      pin(){
+        if(!P.ready||!allowed()||loading)return null;
+        const hint=arcadeGuideReadout(arcadeAt,c.P.pos);if(!hint)return null;
+        pinned=true;notifyGuide();return hint;
+      },
+      clear:clearGuide,
+    });
+    (window.__mmHooks||=[]).push((ctx,scale,width)=>{
+      if(pinned&&allowed()&&!loading)drawArcadeGuide(ctx,scale,width,arcadeAt);
+    });
     const use=async()=>{if(loading||!allowed()||arcadeDistance(arcadeAt,c.P.pos)>ARCADE_USE_RADIUS)return;
       loading=true;try{const mod=await import('../arcade/cabinet.mjs');
-        if(allowed()&&arcadeDistance(arcadeAt,c.P.pos)<=ARCADE_USE_RADIUS)mod.openArcadeCabinet(c);
+        if(allowed()&&arcadeDistance(arcadeAt,c.P.pos)<=ARCADE_USE_RADIUS&&mod.openArcadeCabinet(c))clearGuide();
       }catch{window.__bcToast?.('Arcade unavailable. Please try again.');}finally{loading=false;}
     };
     const interact=p=>{const d=arcadeDistance(arcadeAt,p);return !loading&&d<=ARCADE_USE_RADIUS&&allowed()?{d,label:'Play Ember Catcher',act:use}:null;};
@@ -220,7 +235,7 @@ async function init() {
     if (BT && boatAt) { BT.set(0, place(boatAt.x, WATER - .1 + Math.sin(T * 1.1) * .03, boatAt.z, boatAt.yaw + Math.sin(T * .3) * .04, 1, 1, 1, Math.sin(T * 1.3) * .025)); BT.commit(1); BT.cull(pp, B.cullLake); }
     P.stats = { doors: lay.doors.length, open: lay.doors.filter(d => d.open > .5).length, vending: lay.vending.length, arcade: lay.arcade.length, pigeons: birds.length, perched: np, flying: nu + nd, ducks: ducks.length, boat: !!boatAt, budget: B };
   }
-  P.birds = birds; P.doors = lay.doors; P.ducks = () => ducks; P.boat = () => boatAt; P.group = grp; P.ready = true; tick();
+  P.birds = birds; P.doors = lay.doors; P.ducks = () => ducks; P.boat = () => boatAt; P.group = grp; P.ready = true; dispatchEvent(new Event('bc:arcade-directory')); tick();
 }
 
 if (Q.get('props') !== '0') (function wait(n = 0) {

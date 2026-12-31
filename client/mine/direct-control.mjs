@@ -19,6 +19,15 @@ export function walkDelta(yaw,side,forward,seconds){
 export function lanternIntensity(base,distance){
  return Number.isFinite(distance)&&distance>=0?base*Math.max(.035,Math.min(1,(distance/2.25)**2)):base;
 }
+// The miner's light follows the real camera; there is no second active
+// light or change to the physical ray. Fade the diffuse fill continuously
+// through the hub's edges and as the actual (not snapped) eye descends.
+export function mineBeamProfile(x,z,depth,distance){
+ const smooth=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);};
+ const fromHub=Math.max(Math.abs(x),Math.abs(z)), below=Math.max(0,depth-3);
+ const hub=(1-smooth((fromHub-2.4)/2.7))*(1-smooth(below/2.25));
+ return {ambient:.38+.27*hub,intensity:lanternIntensity(19,distance)};
+}
 // Browser pointer lock may report a cursor-recenter delta upon activation.
 // Ignore that first outlier and bound real per-event motion to avoid a snap.
 export function lockedLook(dx,dy,entry=false){

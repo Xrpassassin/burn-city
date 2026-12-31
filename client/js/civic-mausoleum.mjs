@@ -1,5 +1,6 @@
 // Original classical landmarks. Match the complete issued-currency identity,
-// never a ticker alone. BURN is the adopted default; companions remain opt-in.
+// never a ticker alone. The three proven memorials are adopted independently;
+// future profiles stay opt-in until their own release gates pass.
 export const MAUSOLEUM_KEYS=Object.freeze({
  BURN:'rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd-4255524E00000000000000000000000000000000',
  IMM:'rH1znLFaK7wtmDGRSu4WPEqHCuofuJHdHP-IMM',
@@ -7,8 +8,8 @@ export const MAUSOLEUM_KEYS=Object.freeze({
 });
 export const MAUSOLEUM_PROFILES=Object.freeze({
  [MAUSOLEUM_KEYS.BURN]:Object.freeze({name:'BURN',title:'PYRETHEUM',accent:0xff8a35,stone:0xd2c0a5,shadow:0x786759,flag:'mausoleum',order:'burn',enabled:true,entryDetail:true}),
- [MAUSOLEUM_KEYS.IMM]:Object.freeze({name:'IMM',title:'MARBLE MEMORIAL',accent:0x74bfff,stone:0xe0e6e9,shadow:0x9daebd,flag:'immmausoleum',order:'ionic',enabled:true}),
- [MAUSOLEUM_KEYS.PYRO]:Object.freeze({name:'XRPyro',title:'VOLCANIC MEMORIAL',accent:0xff471d,stone:0x705753,shadow:0x382b2b,flag:'pyromausoleum',order:'doric',enabled:true}),
+ [MAUSOLEUM_KEYS.IMM]:Object.freeze({name:'IMM',title:'MARBLE MEMORIAL',accent:0x74bfff,stone:0xe0e6e9,shadow:0x9daebd,flag:'immmausoleum',order:'ionic',enabled:true,defaultOn:true}),
+ [MAUSOLEUM_KEYS.PYRO]:Object.freeze({name:'XRPyro',title:'VOLCANIC MEMORIAL',accent:0xff471d,stone:0x705753,shadow:0x382b2b,flag:'pyromausoleum',order:'doric',enabled:true,defaultOn:true}),
 });
 // The adopted BURN ashlar finish is independently reversible, not a new tower
 // model. Other memorials and the rollback retain their original material.
@@ -22,7 +23,7 @@ const flagEnabled=(query,flag,defaultOn=false)=>{
 };
 export function mausoleumProfile(node,query,planet){
  const p=MAUSOLEUM_PROFILES[node?.key],burn=node?.key===MAUSOLEUM_KEYS.BURN;
- if(planet||!p?.enabled||!flagEnabled(query,p.flag,burn)||node.name!==p.name)return null;
+ if(planet||!p?.enabled||!flagEnabled(query,p.flag,burn||p.defaultOn===true)||node.name!==p.name)return null;
  if(!burn)return p;
  const ashlar=flagEnabled(query,'burnashlar',true),entry=flagEnabled(query,'burndoor',true);
  return ashlar?(entry?BURN_ASHLAR_PROFILE:BURN_ASHLAR_PLAIN_DOOR):(entry?p:BURN_PLAIN_DOOR);

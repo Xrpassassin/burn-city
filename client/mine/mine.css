@@ -4,3 +4,6 @@
    compact dock. The accessible action name is unchanged. */
 #dig span{pointer-events:none}.dig-short{display:none}
 @media(max-width:500px),(max-height:450px) and (min-width:500px){.dig-full{display:none}.dig-short{display:inline}}
+
+/* Held direction is a native game control, not a scrolling gesture. */
+.controls .move-hold{touch-action:none;user-select:none}

@@ -6,6 +6,7 @@ import {makeRockPixels,ROCK_TEXTURE_SIZE,stoneVertexColors} from './rock-texture
 import {createMinePickaxe} from './pickaxe-viewmodel.mjs';
 import {installHubFit} from './hub-fitout.mjs';
 import {mineVisualSettings} from './visual-settings.mjs';
+import {createMoveHold} from './move-hold.mjs';
 const $=x=>document.getElementById(x),canvas=$('world'),now=()=>performance.now();
 try{$('city-return').href=mineReturnURL(location.href,sessionStorage);}catch{}
 // Set the return link before attempting WebGL so even an unavailable renderer can return.
@@ -29,7 +30,7 @@ if(stonePreview){
 scene.add(new THREE.HemisphereLight(0xb1c5d6,0x493323,stonePreview ? .65 : 1.65));
 const lamp=new THREE.PointLight(0xffd6a1,stonePreview?15:30,13,2);scene.add(lamp);
 const heldTool=pickaxePreview?createMinePickaxe(scene,camera,{reduced:matchMedia('(prefers-reduced-motion: reduce)').matches}):null;
-const chunks=new Map();let faces=0,triangles=0,yaw=0,pitch=0,held=false,activeInput=null,drag=null; // no audio playback in this practice.
+const chunks=new Map(),moveHold=createMoveHold();let faces=0,triangles=0,yaw=0,pitch=0,held=false,activeInput=null,drag=null; // no audio playback in this practice.
 const direction=()=>lookDirection(yaw,pitch);
 function remove(k){const old=chunks.get(k);if(!old)return;if(old.mesh){scene.remove(old.mesh);old.mesh.geometry.dispose();}chunks.delete(k);}
 function updateChunks(dirty=[],reset=false){
@@ -49,12 +50,12 @@ new ResizeObserver(resize).observe(canvas);resize();
 function pose(){camera.position.fromArray(eye(mine.pos));const d=direction();camera.lookAt(camera.position.x+d[0],camera.position.y+d[1],camera.position.z+d[2]);lamp.position.copy(camera.position);lamp.position.y+=.2;}
 function setHeld(v){held=v;$('dig').classList.toggle('held',v);}
 function cancel(){activeInput=null;setHeld(false);mine.cancel();}
-function visualEpoch(old){if(mine.epoch===old)return false;cancel();drag=null;yaw=0;pitch=0;updateChunks([],true);pose();return true;}
-function move(dx,dd,dz){cancel();const old=mine.epoch;mine.move(dx,dd,dz,now());if(!visualEpoch(old)){updateChunks();pose();}}
-function relative(f,s){const k=Math.round(yaw/(Math.PI/2)),dx=Math.round(Math.sin(k*Math.PI/2)),dz=Math.round(Math.cos(k*Math.PI/2));move(f*dx-s*dz,0,f*dz+s*dx);}
-function aim(dy,dp){cancel();yaw=(yaw+dy)%(Math.PI*2);pitch=Math.max(-1.38,Math.min(1.38,pitch+dp));pose();}
-function surface(){cancel();const old=mine.epoch;mine.surface(now());updateChunks([],mine.epoch!==old);yaw=0;pitch=0;pose();}
-function begin(input){if(held)return;const old=mine.epoch;if(mine.begin(direction(),now())){activeInput=input;setHeld(true);}visualEpoch(old);}
+function visualEpoch(old){if(mine.epoch===old)return false;moveHold.stop();cancel();drag=null;yaw=0;pitch=0;updateChunks([],true);pose();return true;}
+function move(dx,dd,dz){cancel();const old=mine.epoch,moved=mine.move(dx,dd,dz,now());if(!visualEpoch(old)){updateChunks();pose();}return moved;}
+function relative(f,s){const k=Math.round(yaw/(Math.PI/2)),dx=Math.round(Math.sin(k*Math.PI/2)),dz=Math.round(Math.cos(k*Math.PI/2));return move(f*dx-s*dz,0,f*dz+s*dx);}
+function aim(dy,dp){moveHold.stop();cancel();yaw=(yaw+dy)%(Math.PI*2);pitch=Math.max(-1.38,Math.min(1.38,pitch+dp));pose();}
+function surface(){moveHold.stop();cancel();const old=mine.epoch;mine.surface(now());updateChunks([],mine.epoch!==old);yaw=0;pitch=0;pose();}
+function begin(input){if(held)return;moveHold.stop();const old=mine.epoch;if(mine.begin(direction(),now())){activeInput=input;setHeld(true);}visualEpoch(old);}
 const step=Math.PI/12;
 const actions={
  'turn-left':()=>aim(Math.PI/2,0),forward:()=>relative(1,0),'turn-right':()=>aim(-Math.PI/2,0),rise:()=>move(0,-1,0),
@@ -63,16 +64,30 @@ const actions={
  sell:()=>{cancel();const old=mine.epoch;mine.sell(now());visualEpoch(old);},
  upgrade:()=>{cancel();const old=mine.epoch;mine.upgrade(now());visualEpoch(old);}
 };
-for(const [id,action] of Object.entries(actions))$(id).addEventListener('click',action);
+const movement=new Set(['forward','left','back','right','rise','lower']);
+for(const [id,action] of Object.entries(actions)){
+ const button=$(id);
+ if(!movement.has(id)){button.addEventListener('click',()=>{moveHold.stop();action();});continue;}
+ button.classList.add('move-hold');button.title='Tap or hold to move';button.setAttribute('aria-description','Hold for repeated movement until blocked.');
+ button.addEventListener('pointerdown',e=>{
+  if(e.button!==0||moveHold.active)return;e.preventDefault();
+  try{button.setPointerCapture(e.pointerId);}catch{}
+  moveHold.begin(e.pointerId,now(),action);
+ });
+ // The pointer already made its first step; only keyboard/AT click is new.
+ button.addEventListener('click',e=>{if(e.detail>0||e.pointerType)return;moveHold.stop();action();});
+ button.addEventListener('lostpointercapture',e=>moveHold.stop(e.pointerId));
+}
+for(const name of ['pointerup','pointercancel'])window.addEventListener(name,e=>moveHold.stop(e.pointerId),true);
 // A second finger can escape while the primary finger is holding Dig.
 // Ordinary click/keyboard activation still uses the same idempotent action.
-$('surface').addEventListener('pointerdown',e=>{if(held){e.preventDefault();surface();}});
+$('surface').addEventListener('pointerdown',e=>{if(held||moveHold.active){e.preventDefault();surface();}});
 const dig=$('dig');
 dig.addEventListener('pointerdown',e=>{if(!e.isPrimary||e.button!==0)return;e.preventDefault();dig.setPointerCapture(e.pointerId);begin(['pointer',e.pointerId]);});
 for(const ev of ['pointerup','pointercancel','lostpointercapture'])dig.addEventListener(ev,e=>{if(activeInput?.[0]==='pointer'&&activeInput[1]===e.pointerId)cancel();});
 dig.addEventListener('keydown',e=>{if((e.code==='Space'||e.code==='Enter')&&!e.repeat){e.preventDefault();begin(['key',e.code]);}});
 dig.addEventListener('keyup',e=>{if(activeInput?.[0]==='key'&&activeInput[1]===e.code){e.preventDefault();cancel();}});
-canvas.addEventListener('pointerdown',e=>{if(!e.isPrimary||e.button!==0)return;cancel();canvas.focus({preventScroll:true});canvas.setPointerCapture(e.pointerId);drag={id:e.pointerId,x:e.clientX,y:e.clientY};});
+canvas.addEventListener('pointerdown',e=>{if(!e.isPrimary||e.button!==0)return;moveHold.stop();cancel();canvas.focus({preventScroll:true});canvas.setPointerCapture(e.pointerId);drag={id:e.pointerId,x:e.clientX,y:e.clientY};});
 canvas.addEventListener('pointermove',e=>{if(drag?.id!==e.pointerId)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;aim(-dx*.006,dy*.006);});
 for(const ev of ['pointercancel','pointerup','lostpointercapture'])canvas.addEventListener(ev,e=>{if(drag?.id===e.pointerId)drag=null;});
 const keys={KeyW:actions.forward,KeyS:actions.back,KeyA:actions.left,KeyD:actions.right,KeyQ:actions.lower,KeyE:actions.rise,
@@ -80,11 +95,11 @@ const keys={KeyW:actions.forward,KeyS:actions.back,KeyA:actions.left,KeyD:action
 window.addEventListener('keydown',e=>{
  if(e.target instanceof HTMLButtonElement||e.target instanceof HTMLAnchorElement){if(e.code==='Space'||e.code==='Enter')return;}
  if(e.code==='Space'){e.preventDefault();if(!e.repeat)begin(['key','Space']);return;}
- if(keys[e.code]){e.preventDefault();if(!e.repeat||e.code!=='KeyR')keys[e.code]();}
+ if(keys[e.code]){e.preventDefault();moveHold.stop();if(!e.repeat||e.code!=='KeyR')keys[e.code]();}
 });
 window.addEventListener('keyup',e=>{if(activeInput?.[0]==='key'&&activeInput[1]===e.code){e.preventDefault();cancel();}});
-window.addEventListener('blur',()=>{cancel();drag=null;});document.addEventListener('visibilitychange',()=>{if(document.hidden){cancel();drag=null;}});
-window.addEventListener('pagehide',cancel);
+window.addEventListener('blur',()=>{moveHold.stop();cancel();drag=null;});document.addEventListener('visibilitychange',()=>{if(document.hidden){moveHold.stop();cancel();drag=null;}});
+window.addEventListener('pagehide',()=>{moveHold.stop();cancel();});
 function text(id,s){const e=$(id);if(e.textContent!==s)e.textContent=s;}
 function hud(){
  const s=mine.snapshot(),hit=mine.target(direction()),m=hit&&MATERIALS[hit.material],sec=Math.ceil(s.remaining/1000),next=PICKAXES[s.tier+1];
@@ -104,6 +119,7 @@ let frames=0;
 function frame(){
  requestAnimationFrame(frame);const t=now();
  const old=mine.epoch;if(mine.advance(t))visualEpoch(old);
+ moveHold.advance(t);
  if(held&&mine.pending){
   const result=mine.finish(direction(),t);
   if(result){updateChunks(result.dirty);setHeld(false);activeInput=null;}

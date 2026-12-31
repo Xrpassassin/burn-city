@@ -10,6 +10,7 @@
 // Low graphics tier: smaller textures, half the lights, no pools/stand outlines/approach lights. All procedural (no outside assets).
 import { attachJobNpc, routeJobNpc, jobEvent, cityNpcNavigation } from './npc-life-adapters.mjs';
 import * as THREE from 'three';
+import { airportTerminalGlassEnabled, airportTerminalGlassMask, airportTerminalGlassMaterial } from './airport-terminal-glass.mjs';
 import { FORECOURT, terminalTrip, yieldsAtCrossing, AIRPORT_PARKING_LOT, airportLotPaintEnabled, airportLotPaint } from './airport-forecourt.mjs';
 import { bannerFlightPose } from './airport-banner-route.mjs';
 import { airportTowerEnabled, airportTowerParts, airportTowerMask, airportTowerMaterial } from './airport-tower-art.mjs';
@@ -249,7 +250,12 @@ function build() {
   // Same two merged batches. Only exact new tower subgeometry is marked.
   // The clone's custom daylight response never touches non-tower vertices.
   add(merge(towerArt?airportTowerMask(THREE,T,towerArt.solid):T),towerArt?airportTowerMaterial(mat,c.U):mat);
-  add(merge(towerArt?airportTowerMask(THREE,G,towerArt.glass):G),towerArt?airportTowerMaterial(glass,c.U):glass);
+  const terminalGlassArt=airportTerminalGlassEnabled(Q,window.__planetCity||'xrpl');
+  const glassParts=towerArt?airportTowerMask(THREE,G,towerArt.glass):G;
+  if(terminalGlassArt)airportTerminalGlassMask(THREE,glassParts,G.slice(0,2));
+  const glassBase=towerArt?airportTowerMaterial(glass,c.U):glass;
+  const terminalWindows=add(merge(glassParts),terminalGlassArt?airportTerminalGlassMaterial(glassBase,c.U):glassBase);
+  terminalWindows.name='airport-merged-glazing';
   if(towerArt) for(const g of [...towerArt.solid,...towerArt.glass])g.dispose();
   // terminal sign (shared city atlas)
   if (CL && CL.face) { const sg = CL.face(40, 10, 'sign_term'); sg.translate(TERM.x, 18, TERM.z + TERM.d / 2 + 4.5); grp.add(new THREE.Mesh(sg, CL.signMat)); const s45 = CL.face(.6, .75, 'speed45'); s45.translate(ROAD.x + 7.5, 2.15, ROAD.z0 - 20); grp.add(new THREE.Mesh(s45, CL.signMat)); grp.add(new THREE.Mesh(cyl(.04, .04, 2.5, ROAD.x + 7.5, 1.25, ROAD.z0 - 20.05, 0x8a9098, 6), mat)); }

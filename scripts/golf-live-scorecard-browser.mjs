@@ -8,7 +8,7 @@ const base=new URL(process.argv[2]||'http://127.0.0.1:8681').origin;
 const baseline=process.env.GOLF_CARD_BASELINE==='1',view=process.env.GOLF_CARD_VIEW;
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 try{
- for(const [width,height,touch] of [[960,640,false],[390,844,true],[320,568,true]].filter(([w,h])=>!view||view===w+'x'+h)){
+ for(const [width,height,touch] of [[960,640,false],[390,844,true],[320,568,true],[568,320,true]].filter(([w,h])=>!view||view===w+'x'+h)){
   const ctx=await browser.newContext({viewport:{width,height},hasTouch:touch,isMobile:touch,deviceScaleFactor:1,serviceWorkers:'block'});
   await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
   await ctx.routeWebSocket(u=>u.origin!==base.replace(/^http/,'ws'),s=>s.close());
@@ -56,6 +56,7 @@ try{
    }else{
     assert.ok(ready.toggle?.visible&&ready.toggle?.hit&&ready.toggle.w>=44&&ready.toggle.h>=44&&!ready.disabled&&!ready.scroll);
     assert.equal(ready.expanded,'false');
+    assert.equal(await p.locator('#roundCardToggle').evaluate(e=>e.parentElement.tagName),width===568?'HEADER':'DIV');
     await action('roundCardToggle');
     const open=await snapshot();assert.ok(open.result.visible&&!open.scroll&&open.swing.hit);assert.equal(open.expanded,'true');assert.match(open.toggleText,/Close card/);
     assert.deepEqual(open.scorecard.map(c=>c.text),['H1 · 2','H2 · 0','H3 · —']);
@@ -63,6 +64,28 @@ try{
     assert.ok(open.result.x>=open.field.x&&open.result.right<=open.field.right+1&&open.result.y>=open.field.y&&open.result.bottom<=open.field.bottom+1);
     assert.ok(open.result.bottom<=open.controls.y||open.result.right<=open.controls.x,'scorecard does not cover shot controls');
     assert.deepEqual(open.state.round,ready.state.round);assert.deepEqual(open.state.state,ready.state.state);assert.equal(open.best,null);
+    if(width===390){
+      // Rotate an actual live, open card. Keep its single DOM node, focus,
+      // score and controls; verify the compact landscape header has room.
+      const card=p.locator('#roundCardToggle'),node=await card.elementHandle();
+      await card.focus();
+      for(const [w,h,parent] of [[568,320,'HEADER'],[390,844,'DIV']]){
+        await p.setViewportSize({width:w,height:h});
+        await wait(tag=>document.querySelector('#roundCardToggle')?.parentElement.tagName===tag,parent);
+        const rotated=await snapshot();
+        assert.ok(rotated.toggle.visible&&rotated.toggle.hit&&rotated.toggle.w>=44&&rotated.toggle.h>=44&&!rotated.scroll);
+        assert.ok(rotated.result.visible&&rotated.expanded==='true'&&rotated.swing.hit);
+        assert.equal(await p.locator('#roundCardToggle').count(),1);assert.equal(await p.locator('#best').count(),1);
+        assert.equal(await node.evaluate(e=>e===document.querySelector('#roundCardToggle')&&document.activeElement===e),true);
+        assert.deepEqual(rotated.state.round,open.state.round);assert.deepEqual(rotated.scorecard,open.scorecard);
+        const headerFits=await p.evaluate(()=>{
+          const items=[...document.querySelector('header').children].map(e=>e.getBoundingClientRect());
+          return items.every((r,i)=>r.left>=0&&r.right<=innerWidth+1&&r.height>=0&&(!i||r.left>=items[i-1].right-.1));
+        });
+        assert.ok(headerFits,'header children in bounds and nonoverlapping after rotation');
+      }
+      await node.dispose();
+    }
     await action('roundCardToggle');assert.equal((await snapshot()).result.visible,false);
     await action('roundCardToggle');
     // Actual second-hole stroke; scorecard folds as soon as swing begins.

@@ -168,6 +168,21 @@ body.golf-compact{min-height:0;grid-template-columns:minmax(0,1fr);grid-template
  .golf-round-six .compact-controls.gesture-mode,.golf-round-seven .compact-controls.gesture-mode,.golf-round-eight .compact-controls.gesture-mode,.golf-round-nine .compact-controls.gesture-mode{padding-block:2px;row-gap:1px}
 }
 
+/* The 44px round scorecard tile increases the status row. On small
+   portrait phones reclaim only passive header/status padding so the
+   compact course and trackball retain their existing usable area. */
+@media(max-width:360px) and (max-height:600px){
+ .golf-compact.golf-round header,.golf-compact.golf-round #stats{padding-block:1px}
+}
+
+/* A compact landscape has room beside the title, not below it. Keep
+   the round's single Scorecard target in the header and the status row
+   at its natural one-line height. No target or course is squeezed. */
+@media(max-height:500px) and (min-width:500px){
+ .golf-compact.golf-round #stats{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .golf-compact.golf-round header #roundCardToggle{width:88px;flex:0 0 auto}
+}
+
 /* Same header row on phones: free practice formats are discoverable without
    a private URL, while the City button and the complete course/dock remain. */
 header>div{min-width:0}

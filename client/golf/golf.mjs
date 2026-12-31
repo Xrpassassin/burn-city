@@ -102,6 +102,17 @@ const bestTile=$('best').parentElement,cardToggle=document.createElement('button
 cardToggle.type='button';cardToggle.id='roundCardToggle';cardToggle.textContent='Scorecard';
 cardToggle.setAttribute('aria-controls','result');cardToggle.setAttribute('aria-expanded','false');
 let scorecardOpen=false;
+const cardHeader=root.querySelector('header'),cardStats=$('stats');
+const cardLandscape=window.matchMedia('(max-height:500px) and (min-width:500px)');
+function placeRoundCard(){
+  if(!roundPreview||!cardToggle.parentNode)return;
+  const next=compactPreview&&cardLandscape.matches?cardHeader:cardStats;
+  if(cardToggle.parentNode===next)return;
+  const focused=root.activeElement===cardToggle;
+  next.append(cardToggle);
+  if(focused)cardToggle.focus({preventScroll:true});
+}
+on(cardLandscape,'change',placeRoundCard);
 on(cardToggle,'click',()=>{
   if(!roundPreview||game.state.phase!=='ready')return;
   scorecardOpen=!scorecardOpen;updateUI(true);
@@ -118,9 +129,10 @@ function setFormatLabels(){
   scorecardOpen=false;
   if(roundPreview){
     if(!cardToggle.parentNode){bestTile.replaceWith(cardToggle);cardToggle.append(bestTile);}
+    placeRoundCard();
     bestTile.firstChild.textContent='Best ';
   }else{
-    if(cardToggle.parentNode)cardToggle.replaceWith(bestTile);
+    if(cardToggle.parentNode){cardStats.append(bestTile);cardToggle.remove();}
     bestTile.firstChild.textContent='Best';
   }
   $('result').replaceChildren();

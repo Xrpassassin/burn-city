@@ -1,6 +1,6 @@
 // Homefront: Zombie War — First-Person Viewmodels, PBR Materials, Muzzle-Flash Light & Reloads
 import * as THREE from 'three';
-import { getWarPBR } from './homefront-war-pbr.mjs';
+import { getWarPBR, applySurfaceWear } from './homefront-war-pbr.mjs';
 
 export const CLASS_CONFIG = {
   rifleman: {
@@ -203,8 +203,8 @@ export class FirstPersonRig {
 
   _attachModMounts() {
     const pbr = getWarPBR();
-    const metalDark = new THREE.MeshStandardMaterial({ color: 0x1e2227, map: pbr.gunmetal.map, bumpMap: pbr.gunmetal.bumpMap, bumpScale: 0.015, roughness: 0.36, metalness: 0.82 });
-    const metalBrushed = new THREE.MeshStandardMaterial({ color: 0x4b535c, map: pbr.gunmetal.map, roughness: 0.30, metalness: 0.86 });
+    const metalDark = applySurfaceWear(new THREE.MeshStandardMaterial({ color: 0x1e2227, map: pbr.gunmetal.map, bumpMap: pbr.gunmetal.bumpMap, bumpScale: 0.015, roughness: 0.36, metalness: 0.82 }), { kind: 'steel' });
+    const metalBrushed = applySurfaceWear(new THREE.MeshStandardMaterial({ color: 0x4b535c, map: pbr.gunmetal.map, roughness: 0.30, metalness: 0.86 }), { kind: 'steel' });
     const polymerMat = new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.72, metalness: 0.14 });
     const brassMat = new THREE.MeshStandardMaterial({ color: 0xc49c48, roughness: 0.28, metalness: 0.88 });
     const glassMat = new THREE.MeshStandardMaterial({ color: 0x48b8ff, transparent: true, opacity: 0.24, roughness: 0.08, metalness: 0.2 });
@@ -298,7 +298,7 @@ export class FirstPersonRig {
   }
 
   _buildAlignedSights() {
-    const metal = new THREE.MeshStandardMaterial({ color: 0x2b3035, roughness: 0.48, metalness: 0.65 });
+    const metal = applySurfaceWear(new THREE.MeshStandardMaterial({ color: 0x2b3035, roughness: 0.48, metalness: 0.65 }), { kind: 'steel' });
     const beadMat = new THREE.MeshBasicMaterial({ color: 0xffd77a, toneMapped: false });
     const definitions = {
       rifleman: { frontZ: -0.70, rearZ: -0.08, tipY: 0.108, adsZ: -0.60 },
@@ -404,22 +404,22 @@ export class FirstPersonRig {
         roughness: 0.68,
         metalness: 0.04,
       }),
-      steel: new THREE.MeshStandardMaterial({
+      steel: applySurfaceWear(new THREE.MeshStandardMaterial({
         color: 0x8e99a6,
         map: pbr.gunmetal.map,
         bumpMap: pbr.gunmetal.bumpMap,
         bumpScale: 0.01,
         roughness: 0.30,
         metalness: 0.78,
-      }),
-      steelDark: new THREE.MeshStandardMaterial({
+      }), { kind: 'steel' }),
+      steelDark: applySurfaceWear(new THREE.MeshStandardMaterial({
         color: 0x5c646e,
         map: pbr.gunmetal.map,
         bumpMap: pbr.gunmetal.bumpMap,
         bumpScale: 0.012,
         roughness: 0.36,
         metalness: 0.72,
-      }),
+      }), { kind: 'steel' }),
       brass: new THREE.MeshStandardMaterial({
         color: 0xd4ad52,
         roughness: 0.28,

@@ -107,6 +107,7 @@ function toggle(on) {
   if (on && (window.__citySpace?.state?.()?.stage || 'parked') !== 'parked') return;
   if (!built) build();
   SK.active = on;
+  document.body.classList.toggle('bc-skating', on);
   if (on) {
     st.pos.copy(c.P.pos); st.vel.set(0, 0, 0); st.h = c.input.yp.yaw; st.air = false; st.grind = null; st.flip = null; st.bail = 0; st.base = 0; st.mult = 0; st.combo = [];
     board.visible = true; hud.style.display = 'block'; if (gearBtn) gearBtn.style.display = 'block'; if (btns) btns.style.display = c.MOBILE ? 'grid' : 'none';
@@ -377,6 +378,40 @@ function css() {
 #tSkate.on{background:#ff7a18!important;color:#140600!important}
 @media (max-height:520px){#skBtns{bottom:calc(env(safe-area-inset-bottom) + 12px);right:calc(env(safe-area-inset-right) + 190px);grid-template-columns:repeat(2,48px);gap:6px}#skBtns button{width:48px;height:48px;font-size:10px}}
 @media (max-width:390px) and (orientation:portrait){#skBtns{right:calc(env(safe-area-inset-right) + 8px);bottom:calc(env(safe-area-inset-bottom) + 280px);grid-template-columns:repeat(2,46px);gap:6px}#skBtns button{width:46px;height:46px;font-size:10px}}
+/* One skate-only action group. Gear no longer floats on top of tricks, while
+   the existing responsive Settings control can treat the group as one lane. */
+body.touch.bc-skating #skBtns{
+  box-sizing:border-box;width:min(280px,calc(100vw - var(--left,10px) - var(--right,10px)))!important;
+  grid-template-columns:repeat(5,minmax(44px,1fr))!important;gap:5px!important
+}
+body.touch.bc-skating #skBtns button{
+  width:100%!important;min-width:44px!important;min-height:44px!important;box-sizing:border-box;
+  display:flex;align-items:center;justify-content:center;letter-spacing:.035em!important
+}
+html body.touch.bc-skating #skBtns #skGearBtn{
+  position:static!important;inset:auto!important;width:100%!important;padding:0!important;margin:0!important;
+  min-width:44px!important;height:48px!important;min-height:44px!important;
+  font:800 11.5px var(--f-ui,system-ui)!important;letter-spacing:.035em!important
+}
+body.touch.bc-skating #skBtns #skGearBtn .bc-ico{display:none}
+@media(max-height:500px) and (orientation:landscape){
+  /* Between the joystick and the right-hand actions. Narrow safe areas
+     automatically wrap into another row instead of shrinking the targets. */
+  body.touch.bc-skating #skBtns{
+    left:auto!important;right:calc(var(--sa-r,0px) + 182px)!important;
+    bottom:calc(var(--sa-b,0px) + 16px)!important;transform:none!important;
+    width:min(280px,max(44px,calc(100vw - var(--sa-l,0px) - var(--sa-r,0px) - 334px)))!important;
+    grid-template-columns:repeat(auto-fit,minmax(44px,1fr))!important;gap:3px!important
+  }
+}
+@media(max-height:368px) and (orientation:landscape){
+  /* RUN owns the band just beneath the minimap on short phones. Like Fly,
+     skate keeps the wallet's existing chip and menu to the left of that band. */
+  html.hz body.touch.bc-skating :is(#bcWalletChip,#bcWalletMenu){
+    right:calc(var(--right,12px) + var(--hz-map,88px) + var(--hz-gap,8px))
+  }
+}
+
 `;
   document.head.appendChild(s);
 }
@@ -385,7 +420,7 @@ function touchButtons() {
   // a skate toggle beside the existing touch buttons, and trick buttons that only show while skating
   const tb = document.getElementById('tbtns');
   if (tb && !document.getElementById('tSkate') && !document.getElementById('gbSkate')) { const b = document.createElement('button'); b.id = 'tSkate'; b.setAttribute('aria-label', 'Skate'); b.textContent = '🛹'; tb.appendChild(b); b.addEventListener('click', e => { e.preventDefault(); toggle(); }); }
-  btns = document.createElement('div'); btns.id = 'skBtns';
+  btns = document.createElement('div'); btns.id = 'skBtns'; btns.setAttribute('role', 'group'); btns.setAttribute('aria-label', 'Skate controls'); btns.dataset.gmAvoid = '';
   const mk = (id, label, key) => { const b = document.createElement('button'); b.id = id; b.textContent = label; const on = e => { e.preventDefault(); touchSK[key] = 1; b.classList.add('on'); }, off = e => { e.preventDefault(); touchSK[key] = 0; b.classList.remove('on'); };
     b.addEventListener('pointerdown', on); b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off); b.addEventListener('pointerleave', off); btns.appendChild(b); };
   mk('skFlip', 'FLIP', 'flip'); mk('skHeel', 'HEEL', 'heel'); mk('skGrab', 'GRAB', 'grab'); mk('skGrind', 'GRIND', 'grind');
@@ -407,8 +442,8 @@ function build() {
   const c = C(); root = new THREE.Group(); root.name = 'skate'; c.S.add(root);
   hud = document.createElement('div'); hud.id = 'skHud'; hud.style.display = 'none'; document.body.appendChild(hud);
   touchButtons(); if (btns) btns.style.display = 'none';
-  gearBtn = document.createElement('button'); gearBtn.id = 'skGearBtn'; gearBtn.textContent = '🛹 Gear'; gearBtn.style.cssText = 'position:fixed;left:12px;top:calc(env(safe-area-inset-top) + 64px);z-index:9;display:none;background:#1b1210e6;color:#ffd8b8;border:1px solid #ff7a1a88;border-radius:999px;padding:7px 13px;font:700 13px system-ui,sans-serif';
-  gearBtn.onclick = e => { e.stopPropagation(); GEAR.open(); }; document.body.appendChild(gearBtn);
+  gearBtn = document.createElement('button'); gearBtn.id = 'skGearBtn'; gearBtn.type = 'button'; gearBtn.textContent = c.MOBILE ? 'GEAR' : '🛹 Gear'; gearBtn.setAttribute('aria-label', 'Skateboard gear'); gearBtn.style.cssText = 'position:fixed;left:12px;top:calc(env(safe-area-inset-top) + 64px);z-index:9;display:none;background:#1b1210e6;color:#ffd8b8;border:1px solid #ff7a1a88;border-radius:999px;padding:7px 13px;font:700 13px system-ui,sans-serif';
+  gearBtn.onclick = e => { e.stopPropagation(); GEAR.open(); }; (c.MOBILE ? btns : document.body).appendChild(gearBtn);
   addEventListener('keydown', e => { if (SK.active && e.code === 'KeyG' && !e.repeat && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName || '')) { GEAR.ui() ? GEAR.close() : GEAR.open(); } });
   // board
   // board: socketed parts from the gear registry (deck, trucks, wheels), all inside deckG so flips/grinds move them together

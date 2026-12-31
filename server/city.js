@@ -58,8 +58,10 @@ if(process.env.CITY_SHARED_RESIDENT_ROUTINE_PERSIST==='1'&&process.env.CITY_SHAR
       filename:require('path').join(require('./config').DATA_DIR,'npc-city-routines.db')});
   }catch(e){console.warn('[city-aion] durable routine store unavailable',e.message);}
 }
-const {namedResidentPolicy}=require('./city-residents-policy');
-const namedRelease=namedResidentPolicy('xrpl',infamousEnabled('xrpl')&&infamousStreetsEnabled(),process.env);
+const {namedResidentPolicy,namedResidentWithdrawalPolicy}=require('./city-residents-policy');
+const namedCitywide=infamousEnabled('xrpl')&&infamousStreetsEnabled();
+const namedRelease=namedResidentPolicy('xrpl',namedCitywide,process.env);
+const namedWithdrawal=namedResidentWithdrawalPolicy('xrpl',namedCitywide,process.env);
 const Civic = createCivicRoomBridge({enabled:namedRelease.civic,routineStore});
 // Explicit game-only NPC payroll preview. No player/account integration.
 // Disabled unless the original shared civic officer authority is available.
@@ -116,7 +118,7 @@ function roomOf(key) {
         ...(npcEconomy.settleMartArrival?{snapshotBundle:()=>npcEconomy.snapshotBundle(),settleMartArrival:arrival=>{const ok=npcEconomy.settleMartArrival(arrival);if(ok)room.npcEconomyDirty=true;return ok;}}:{}),
         ...(npcEconomy.settleMartLockerReturn?{settleMartLockerReturn:receipt=>{const ok=npcEconomy.settleMartLockerReturn(receipt);if(ok)room.npcEconomyDirty=true;return ok;}}:{})
       };
-      room.residents=makeResidents(()=>{room.dirty=true;},{officer:process.env.CITY_SHARED_RESIDENT_OFFICER==='1',social:process.env.CITY_SHARED_RESIDENT_SOCIAL==='1',routine:namedRelease.routine,routineStore,economy:room.npcEconomy,westCrossing:process.env.CITY_SHARED_RESIDENT_WEST_CROSSING==='1'&&!!room.vehicles,martVisit:process.env.CITY_SHARED_RESIDENT_MART_VISIT==='1'&&!!room.vehicles&&!!room.npcEconomy,nwCrossing:namedRelease.civic&&process.env.CITY_SHARED_RESIDENT_NW_CROSSING==='1'&&process.env.MARKET_HOLOGRAM==='0'&&!!room.vehicles&&process.env.CITY_SHARED_RESIDENT_WEST_CROSSING!=='1'&&process.env.CITY_SHARED_RESIDENT_MART_VISIT!=='1',leaseRows:at=>room.vehicles?.snapshot(at)||[],movingRows:()=>{if(!room.movingTraffic)return {enabled:false,rows:[]};const p=room.movingTraffic.baseDriver?room.movingTraffic.packet?.():null;return {enabled:true,rows:p?.movingTraffic??null,at:p?.movingTrafficAt};}});
+      room.residents=makeResidents(()=>{room.dirty=true;},{officer:process.env.CITY_SHARED_RESIDENT_OFFICER==='1',social:process.env.CITY_SHARED_RESIDENT_SOCIAL==='1',routine:namedRelease.routine,withdrawal:namedWithdrawal,routineStore,economy:room.npcEconomy,westCrossing:process.env.CITY_SHARED_RESIDENT_WEST_CROSSING==='1'&&!!room.vehicles,martVisit:process.env.CITY_SHARED_RESIDENT_MART_VISIT==='1'&&!!room.vehicles&&!!room.npcEconomy,nwCrossing:namedRelease.civic&&process.env.CITY_SHARED_RESIDENT_NW_CROSSING==='1'&&process.env.MARKET_HOLOGRAM==='0'&&!!room.vehicles&&process.env.CITY_SHARED_RESIDENT_WEST_CROSSING!=='1'&&process.env.CITY_SHARED_RESIDENT_MART_VISIT!=='1',leaseRows:at=>room.vehicles?.snapshot(at)||[],movingRows:()=>{if(!room.movingTraffic)return {enabled:false,rows:[]};const p=room.movingTraffic.baseDriver?room.movingTraffic.packet?.():null;return {enabled:true,rows:p?.movingTraffic??null,at:p?.movingTrafficAt};}});
     }
     // Base street presence is independent of Wanted; only the existing explicit
     // interaction preview still needs a citywide Wanted authority.

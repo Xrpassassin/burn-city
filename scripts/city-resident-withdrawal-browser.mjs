@@ -6,7 +6,8 @@ import {mkdirSync} from 'node:fs';
 import {chromium} from 'playwright';
 const origin=new URL(process.argv[2]||'http://127.0.0.1:8387').origin;
 assert.equal(new URL(origin).hostname,'127.0.0.1');
-const shots=process.env.WITHDRAW_SHOTS;if(shots)mkdirSync(shots,{recursive:true});
+const shots=process.env.WITHDRAW_SHOTS,rollback=process.env.WITHDRAW_ROLLBACK==='1';if(shots)mkdirSync(shots,{recursive:true});
+const draft='I hope you are doing okay.';
 const clients=[],browsers=[],delay=ms=>new Promise(r=>setTimeout(r,ms)),wait=120000;
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 const press=({touch},l)=>touch?l.tap():l.click();
@@ -15,8 +16,9 @@ async function open(touch){
  const c=await browser.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,deviceScaleFactor:.6,serviceWorkers:'block'});
  await c.routeWebSocket(u=>u.origin!==origin.replace(/^http/,'ws'),s=>s.close());
  await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
- const p=await c.newPage(),rows=new Map(),events=[],requests=[],civic=[],poses=[],welcomes=[],errors=[],receipts=[];
- const o={p,c,touch,rows,events,requests,civic,poses,welcomes,errors,receipts};clients.push(o);
+ const p=await c.newPage(),rows=new Map(),events=[],requests=[],civic=[],poses=[],welcomes=[],errors=[],receipts=[],chatRequests=[];
+ const o={p,c,touch,rows,events,requests,civic,poses,welcomes,errors,receipts,chatRequests};clients.push(o);
+ p.on('request',r=>{if(new URL(r.url()).pathname==='/api/npcs/chat')chatRequests.push(r.method());});
  p.on('pageerror',e=>errors.push(e.message));
  p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|THREE.WebGLProgram.*error/i.test(m.text()))errors.push(m.text())});
  p.on('websocket',ws=>{
@@ -32,7 +34,7 @@ async function open(touch){
  });
  // Ordinary Explore entry on the real mapped plaza lane. Both endpoints
  // remain inside the native interaction radius without moving the player.
- await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:touch?'-7.5,55.2,0':'-7.5,58,0',q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:origin}),{waitUntil:'domcontentloaded',timeout:wait});
+ await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:touch?'-7.5,55.2,0':'-7.7,55.2,0',q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:origin}),{waitUntil:'domcontentloaded',timeout:wait});
  await p.bringToFront();
  await p.waitForFunction(()=>window.__ready&&window.__cityCitizens?.ready&&window.__citySharedResidents?.length===2&&
    window.__citySharedResidents.every(r=>r[8]==='aion-routine')&&
@@ -71,7 +73,8 @@ async function arm(o){
    });
    let result;try{result=render.apply(this,args)}finally{for(const r of restore)r()}
    trace.push({at,completedAt:performance.now(),revision:a.sharedResidentRevision,state:a.sharedResidentState,xyz:[a.x,a.y,a.z],root:slot.root.position.toArray(),rig,
-    tag:a.tag?.style.display!=='none'?a.tag?.textContent:null,activity:a.sharedLifeActivity,walk:a.walkWeight,player:city.P.pos.toArray(),active:!!window.__cityWanted.active});
+    tag:a.tag?.style.display!=='none'?a.tag?.textContent:null,activity:a.sharedLifeActivity,walk:a.walkWeight,player:city.P.pos.toArray(),active:!!window.__cityWanted.active,
+    chat:(()=>{const q=document.querySelector('#npcChat'),i=q?.querySelector('input'),n=q?.querySelector('.npcc-shared-pause');return {open:!!window.__npcChatOpen,paused:q?.dataset.sharedPaused==='true',inputDisabled:i?.disabled,sendDisabled:q?.querySelector('button[type=submit]')?.disabled,draft:i?.value,notice:n?.textContent,noticeVisible:!!n&&!n.hidden,provokeHidden:q?.querySelector('.npcc-confront')?.hidden}})()});
    return result;
   };
  });
@@ -145,12 +148,28 @@ try{
  const frozen=await actor.c.newCDPSession(actor.p);let observer;
  await frozen.send('Page.setWebLifecycleState',{state:'frozen'});
  try{observer=await open(false)}finally{await frozen.send('Page.setWebLifecycleState',{state:'active'});await frozen.detach()}
+ // The already-present passive visitor opens the real contextual chat and
+ // composes (but does not send) a draft before the other player opts in.
+ await observer.p.bringToFront();
+ await observer.p.waitForFunction(()=>window.__city.P.near?.label==='Talk to Mr. Calloway',null,{timeout:30000});
+ await observer.p.keyboard.press('KeyE');
+ const sheet=observer.p.getByRole('dialog',{name:'Chat with a citizen'});
+ await sheet.waitFor();assert.equal(await sheet.locator('.npcc-who b').textContent(),'Mr. Calloway');
+ await sheet.getByRole('textbox',{name:'Message'}).fill(draft);
  await activate(actor);await Promise.all(clients.map(arm));await readSetup(actor);
  const base=Math.max(0,...actor.civic.map(c=>c.lastSeq));assert.equal(base,0);
  const first=await input(actor,1),seq=base+1;
- await Promise.all(clients.map(c=>afterFirst(c,seq)));
+ await Promise.all(clients.map(c=>rollback?afterSecond(c,first[6]):afterFirst(c,seq)));
  const firstTraces=await Promise.all(clients.map(joined));
- for(const [i,c] of clients.entries()){
+ if(rollback){
+  for(const c of clients){
+   const frames=await joined(c),still=frames.filter(f=>f.revision>first[6]&&f.state==='startled');
+   assert.ok(still.some(f=>f.rig&&f.activity==='Startled'&&Math.abs(f.xyz[0]-first[1])<.25),'original stationary reaction with explicit rollback');
+   assert.ok(![...c.rows.values()].some(r=>r[7]==='withdrawing'),'no retreat with rollback');
+   assert.ok(c.civic.some(x=>x.history?.some(e=>e.seq===seq&&e.kind==='resident-confront'&&e.target==='calloway')));
+   console.log('actual rollback stationary reaction',JSON.stringify({touch:c.touch,still:still.slice(-4)}));
+  }
+ }else for(const [i,c] of clients.entries()){
   const traces=firstTraces[i],visits=traces.filter(f=>f.row[7]==='withdrawing'&&f.row[8]===seq);
   assert.ok(visits.some(f=>f.rig&&f.activity==='Leaving the disturbance'&&f.tag?.includes('Mr. Calloway')&&f.walk>.15&&f.xyz[0]>first[1]+.4));
   assert.ok(visits.every(f=>f.row[9]===1&&f.row[10]==='recent-disturbance'&&f.xyz[0]>=-9.05&&f.xyz[0]<=-5.95&&Math.abs(f.xyz[2]-54)<.01));
@@ -158,6 +177,19 @@ try{
   for(const f of visits){assert.deepEqual(clients[1-i].rows.get(f.revision),f.row);assert.ok(distance(f.xyz,f.root)<.05)}
   console.log('actual first chosen withdrawal',JSON.stringify({touch:c.touch,visits}));
  }
+ // The same accepted revision that drove the visible body also controls
+ // the actual passive conversation. No fabricated NPC action or chat send.
+ const interrupted=firstTraces[1].filter(f=>f.rig&&f.revision>first[6]&&f.state===(rollback?'startled':'withdrawing')&&f.chat?.open&&f.chat.paused&&f.chat.inputDisabled&&f.chat.sendDisabled&&f.chat.provokeHidden&&f.chat.draft===draft&&f.chat.noticeVisible);
+ assert.ok(interrupted.length,'actual passive chat paused during rendered response');
+ const notice=interrupted.find(f=>rollback?f.chat.notice.includes('was startled'):f.row[5]===1&&f.chat.notice.includes('is stepping away to take some space'));
+ assert.ok(notice,'the exact accepted reaction describes actual reason '+JSON.stringify(interrupted.map(f=>({state:f.state,notice:f.chat.notice,row:f.row}))));
+ assert.match(notice.chat.notice,/Conversation paused · your draft is kept/);
+ assert.deepEqual(observer.chatRequests,[]);
+ console.log('passive chat exact accepted reaction notice',JSON.stringify({row:notice.row,activity:notice.activity,chat:notice.chat}));
+ await observer.p.waitForFunction(draft=>{const q=document.querySelector('#npcChat'),i=q?.querySelector('input');return q&&!q.hidden&&q.dataset.sharedPaused==='false'&&i?.value===draft&&!i.disabled&&!q.querySelector('button[type=submit]').disabled&&q.querySelector('.npcc-shared-pause').hidden;},draft,{timeout:15000});
+ // Close natively and let routine continue; no slow screenshot before the next live action window.
+ await sheet.getByRole('button',{name:'Close chat'}).click();await sheet.waitFor({state:'hidden'});
+ if(!rollback){
  const second=await input(actor,2,seq),secondSeq=seq+1;
  await Promise.all(clients.map(c=>afterSecond(c,second[6])));
  for(const [i,c] of clients.entries()){
@@ -177,9 +209,28 @@ try{
   assert.deepEqual(c.errors,[]);
   console.log('actual second stationary response and normal recovery',JSON.stringify({touch:c.touch,still,later:later.slice(-6),after}));
  }
- assert.equal(actor.requests.filter(m=>m.op==='resident-confront').length,2);
- assert.equal(actor.events.filter(m=>m.why==='resident-confront'&&m.id===actor.welcomes.at(-1).id).length,2);
+ }
+ const expected=rollback?1:2;
+ assert.equal(actor.requests.filter(m=>m.op==='resident-confront').length,expected);
+ assert.equal(actor.events.filter(m=>m.why==='resident-confront'&&m.id===actor.welcomes.at(-1).id).length,expected);
  assert.equal(observer.requests.filter(m=>m.op==='resident-confront').length,0);
+ // A fresh ordinary browser reconnect must restore this exact existing
+ // resident, not spawn a second actor or reset the peer's event.
+ const previous=observer.welcomes.length,priorSeq=Math.max(...actor.civic.map(c=>c.lastSeq));
+ await observer.p.reload({waitUntil:'domcontentloaded',timeout:wait});
+ await observer.p.waitForFunction(()=>window.__ready&&window.__cityCitizens?.ready&&window.__citySharedResidents?.length===2&&
+    window.__cityCitizens.agents.filter(a=>a.named?.id==='calloway'&&a.authorityBound&&!a.hidden).length===1&&
+    getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:wait});
+ assert.equal(observer.welcomes.length,previous+1);
+ const rejoined=await observer.p.evaluate(()=>{const a=window.__cityCitizens.agents.find(a=>a.named?.id==='calloway');return {ids:window.__citySharedResidents.map(r=>r[0]),count:window.__cityCitizens.agents.filter(a=>a.named?.id==='calloway').length,active:window.__cityWanted.active,position:window.__city.P.pos.toArray(),row:window.__citySharedResidents.find(r=>r[0]==='calloway'),revision:a.sharedResidentRevision,xyz:[a.x,a.y,a.z]};});
+ assert.deepEqual(rejoined.ids,['calloway','dex']);assert.equal(rejoined.count,1);assert.equal(rejoined.active,false);assert.ok(distance(rejoined.position,observer.before.pos)<.25);
+ const latestDeadline=Date.now()+3000;
+ while(Date.now()<latestDeadline&&!actor.rows.has(rejoined.revision))await delay(30);
+ assert.deepEqual(actor.rows.get(rejoined.revision),observer.rows.get(rejoined.revision),'newly rejoined render uses the same authoritative row as the active peer');
+ assert.ok(observer.rows.has(rejoined.revision)&&rejoined.revision>=observer.welcomes.at(-1).residents[0][6]);
+ assert.ok(observer.welcomes.at(-1).civic?.lastSeq>=priorSeq);assert.deepEqual(observer.chatRequests,[]);
+ for(const c of clients)assert.deepEqual(c.errors,[]);
+ console.log('same canonical resident rejoined, no duplicate or player relocation',JSON.stringify(rejoined));
  if(shots)for(const c of clients)await c.p.screenshot({path:shots+'/calloway-recovered-'+(c.touch?'phone':'desktop')+'.png'});
 }catch(e){
  for(const c of clients){console.log('native withdrawal diagnostic',JSON.stringify({touch:c.touch,errors:c.errors,receipts:c.receipts.slice(-80),trace:await c.p.evaluate(()=>window.__withdrawFrames).catch(()=>null),requests:c.requests,events:c.events,civic:c.civic.slice(-4)}));if(shots)await c.p.screenshot({path:shots+'/withdrawal-failed-'+(c.touch?'phone':'desktop')+'.png'}).catch(()=>{})}

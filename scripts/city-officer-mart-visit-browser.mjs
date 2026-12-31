@@ -85,8 +85,8 @@ async function open(touch){
  await p.evaluate(()=>{delete window.__martAimProof;});
 
  await p.evaluate(async ({counter,end,far,capture})=>{
-  const T=await import('three'),{shopOccludes}=await import('/js/walk-in-shop-core.mjs'),layout=window.__cityLife.shops.find(s=>s.id==='mart').layout;
-  const trace=window.__martTrace=[],city=window.__city,composer=city.comp,render=composer.render,captures=new Map();
+  const T=await import('three'),{shopOccludes}=await import('/js/walk-in-shop-core.mjs'),{martVisitRow}=await import('/js/city-officer-mart-visit-core.mjs'),layout=window.__cityLife.shops.find(s=>s.id==='mart').layout;
+  const trace=window.__martTrace=[],city=window.__city,composer=city.comp,render=composer.render,captures=new Map();let observedArrival=null;
   const bodyVisible=q=>{
    const cam=city.C.position,budget=window.__cityCitizens.stats?.budget;
    if(budget?.nearR!==14||Math.hypot(q.x-cam.x,q.z-cam.z)>=budget.nearR)return false;
@@ -97,16 +97,29 @@ async function open(touch){
   // the most recent bound simulation pose is still walking. Both receipts
   // must advance monotonically on the same trip, never a reverse or stale row.
   const walking=q=>q?.rig&&q.approachVisible&&q.gait>.1&&q.distance>far&&q.distance<end-.3&&!q.active&&q.root&&Math.hypot(q.root[0]-q.x,q.root[2]-q.z)<.1&&q.tag?.includes('Walking to the mart')&&q.boundReceipt?.[6]===q.revision&&q.boundReceipt[8]==='aion-north-mart'&&q.boundReceipt[9]==='walk'&&q.boundReceipt[11]===1&&q.receipt?.[6]>=q.revision&&q.receipt[8]==='aion-north-mart'&&q.receipt[11]===1&&q.receipt[10]>=q.boundReceipt[10]&&((q.receipt[9]==='walk'&&q.receipt[5]===1)||(q.receipt[9]==='counter'&&q.receipt[5]===0&&q.receipt[6]>q.revision&&q.receipt[10]===end))&&q.distance<=q.boundReceipt[10]+.01;
-  // A server arrival receipt changes the activity label before a slow
-  // renderer's bounded walking pose reaches the destination. Only the same
-  // completed frame that proves receipt, rig, actual position and passive
-  // state can satisfy the native arrival assertion.
-  const qualified=(q,rev)=>q.revision===rev&&q.rig&&q.tag?.includes('At the mart counter')&&
-   q.receipt?.[6]===rev&&q.receipt[8]==='aion-north-mart'&&q.receipt[9]==='counter'&&q.receipt[5]===0&&q.receipt[10]===end&&q.receipt[11]===1&&
-   Math.hypot(q.x-counter.x,q.z-counter.z)<.5&&q.root&&Math.hypot(q.root[0]-q.x,q.root[2]-q.z)<.1&&!q.active;
-  window.__martReadCounter=rev=>{
-   const frame=trace.find(q=>qualified(q,rev));
-   return frame?{counter:frame,trace:trace.slice()}:null;
+  // The fixed real six-second counter pause cannot be made longer just
+  // because a software renderer is behind. The server's first reverse walk
+  // row deliberately remains at the same exact endpoint. A completed drawn
+  // frame there is valid only after a real earlier drawn/tagged counter
+  // receipt and while bound to that genuine initial departure endpoint.
+  // Never accept an ordinary later return pose or infer that it reached the
+  // counter from the wire receipt alone.
+  const sameRow=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((x,i)=>x===b[i]);
+  const isArrival=r=>!!martVisitRow(r)&&r[9]==='counter'&&r[5]===0&&r[10]===end&&r[11]===1;
+  const taggedArrival=(q,arrived)=>isArrival(arrived)&&q?.rig&&!q.active&&q.tag?.includes('At the mart counter')&&q.revision===arrived[6]&&sameRow(q.receipt,arrived)&&sameRow(q.boundReceipt,arrived);
+  const firstDeparture=(r,arrived)=>!!martVisitRow(r)&&r[6]>arrived[6]&&r[9]==='walk'&&r[5]===1&&r[10]===end&&r[11]===-1;
+  const qualified=(q,arrived,anchor)=>{
+   if(!anchor||!taggedArrival(anchor,arrived)||!q?.rig||!q.counterVisible||q.active||
+      Math.hypot(q.x-counter.x,q.z-counter.z)>=.5||!q.root||Math.hypot(q.root[0]-q.x,q.root[2]-q.z)>=.1||q.completedAt<anchor.completedAt)return false;
+   if(taggedArrival(q,arrived))return true;
+   const bound=q.boundReceipt,latest=q.receipt;
+   return q.completedAt>anchor.completedAt&&q.distance===end&&Math.hypot(q.x-counter.x,q.z-counter.z)<.1&&q.tag?.includes('Returning to plaza beat')&&q.revision===bound?.[6]&&firstDeparture(bound,arrived)&&
+    !!martVisitRow(latest)&&latest[6]>=bound[6]&&latest[9]==='walk'&&latest[5]===1&&latest[11]===-1&&latest[10]<=bound[10]&&latest[10]>=end-5.5;
+  };
+  window.__martReadCounter=arrived=>{
+   const anchor=trace.find(q=>taggedArrival(q,arrived));
+   const frame=trace.find(q=>qualified(q,arrived,anchor));
+   return frame?{counter:frame,arrivalFrame:anchor,trace:trace.slice()}:null;
   };
   window.__martCounterCapture=rev=>captures.get(rev)||null;
   composer.render=function(...args){
@@ -117,12 +130,14 @@ async function open(touch){
     const receipt=window.__citySharedResidents?.find(r=>r[0]==='rowan-hale');
     const q={at:window.__cityCitizens.socialFrameAt,completedAt:performance.now(),revision:a.sharedResidentRevision,x:a.x,z:a.z,distance:a.westVisualDistance,gait:a.walkWeight||0,tag:a.tag?.textContent,rig:!!mesh&&drawn&&a.slot.root.visible,root:a.slot?.root.position.toArray(),active:!!window.__cityWanted?.active,localCross:window.__traffic?.sharedNorthCrossing||null,receipt:receipt?.slice()||null,boundReceipt:a.westReceipt?.row.slice()||null};
     if(q.rig&&q.distance>far&&q.distance<end-.3)q.approachVisible=bodyVisible(q);
+    if(q.rig&&Math.hypot(q.x-counter.x,q.z-counter.z)<.5)q.counterVisible=bodyVisible(q);
+    if(!observedArrival&&isArrival(q.receipt)&&taggedArrival(q,q.receipt))observedArrival=q;
     const previous=trace.at(-1);trace.push(q);
     // Save the actual matching compositor frame, not a later screenshot
     // after the fixed server-side counter pause has ended. Asynchronous
     // bitmap copy keeps the gameplay frame and authority clock untouched.
     const approachFrame=walking(previous)&&walking(q)&&q.completedAt>previous.completedAt&&q.distance>previous.distance+.02;
-    const captureKey=qualified(q,q.revision)?q.revision:approachFrame?'approach':null;
+    const captureKey=observedArrival&&qualified(q,observedArrival.receipt,observedArrival)?q.revision:approachFrame?'approach':null;
     if(capture&&captureKey!==null&&!captures.has(captureKey)){
      const source=city.R.domElement;
      captures.set(captureKey,createImageBitmap(source).then(bitmap=>{
@@ -184,16 +199,32 @@ try{
   await Promise.all(views.map(async v=>{
    let snapshot;
    try{
-    snapshot=await v.p.waitForFunction(rev=>window.__martReadCounter?.(rev),arrived[6],{timeout:12000}).then(h=>h.jsonValue());
+    snapshot=await v.p.waitForFunction(row=>window.__martReadCounter?.(row),arrived,{timeout:12000}).then(h=>h.jsonValue());
    }catch(e){console.log('counter native diagnostic',JSON.stringify({touch:v.touch,trace:await v.p.evaluate(()=>({player:window.__city.P.pos.toArray(),camera:window.__city.C.position.toArray(),rows:window.__martTrace.slice(-80)}))}));if(shots)await v.p.screenshot({path:shots+'/'+(v.touch?'phone':'desktop')+'-counter-failed.png'}).catch(()=>{});throw e;}
-   const {trace,counter}=snapshot;
+   const {trace,counter,arrivalFrame}=snapshot;
    const firstTagged=trace.find(q=>q.revision===arrived[6]&&q.rig&&q.tag?.includes('At the mart counter'));
    const gap=q=>Math.hypot(q.x-MART_LOCATION.counter.x,q.z-MART_LOCATION.counter.z);
    A.ok(firstTagged&&trace.every((q,i)=>!i||q.completedAt>=trace[i-1].completedAt),'actual completed native trace chronological');
-   A.ok(gap(counter)<.5);A.ok(counter.root&&Math.hypot(counter.root[0]-counter.x,counter.root[2]-counter.z)<.1);A.ok(!counter.active);
-   A.deepEqual(counter.receipt,arrived,'exact authority still at counter in the matching rendered frame');
-   console.log('actual counter visual arrival gap',JSON.stringify({touch:v.touch,first:gap(firstTagged),matched:gap(counter),firstAt:firstTagged.completedAt,matchedAt:counter.completedAt,revision:counter.revision}));
+   A.ok(gap(counter)<.5);A.ok(counter.root&&Math.hypot(counter.root[0]-counter.x,counter.root[2]-counter.z)<.1);A.ok(counter.rig&&counter.counterVisible&&!counter.active,'actual drawn, unobstructed body at counter');
+   A.ok(arrivalFrame.rig&&!arrivalFrame.active&&arrivalFrame.tag?.includes('At the mart counter')&&arrivalFrame.revision===arrived[6]&&arrivalFrame.completedAt<=counter.completedAt,'real completed tagged counter observation before endpoint proof');
+   A.deepEqual(arrivalFrame.receipt,arrived);A.deepEqual(arrivalFrame.boundReceipt,arrived);
    A.deepEqual(v.rows.get(arrived[6]),arrived);
+   const delayed=counter.revision!==arrived[6];
+   if(!delayed){
+    A.deepEqual(counter.receipt,arrived,'exact authority still at counter in the matching rendered frame');
+    A.deepEqual(counter.boundReceipt,arrived);
+   }else{
+    const bound=martVisitRow(counter.boundReceipt),latest=martVisitRow(counter.receipt);
+    A.ok(counter.distance===MART_END&&gap(counter)<.1,'delayed rig genuinely reached the exact route endpoint');
+    A.ok(bound&&latest&&counter.revision===bound[6]&&bound[6]>arrived[6]&&bound[9]==='walk'&&bound[5]===1&&bound[10]===MART_END&&bound[11]===-1&&counter.tag?.includes('Returning to plaza beat')&&counter.completedAt>arrivalFrame.completedAt);
+    A.ok(latest[6]>=bound[6]&&latest[9]==='walk'&&latest[5]===1&&latest[11]===-1&&latest[10]<=MART_END&&latest[10]>=MART_END-5.5);
+    for(const c of [...observers,v]){
+     A.deepEqual(c.rows.get(bound[6]),bound);A.deepEqual(c.rows.get(latest[6]),latest);
+     const firstReverse=[...c.rows.values()].find(r=>r[6]>arrived[6]&&martVisitRow(r)&&r[11]===-1);
+     A.deepEqual(firstReverse,bound,'exact initial reverse endpoint, never any later route row');
+    }
+   }
+   console.log('actual counter visual arrival gap',JSON.stringify({touch:v.touch,first:gap(firstTagged),matched:gap(counter),firstAt:firstTagged.completedAt,matchedAt:counter.completedAt,arrivalRevision:arrived[6],revision:counter.revision,delayed}));
    const visibleApproach=q=>q?.rig&&q.approachVisible&&q.gait>.1&&q.distance>MART_FAR&&q.distance<MART_END-.3&&!q.active&&q.root&&Math.hypot(q.root[0]-q.x,q.root[2]-q.z)<.1&&q.tag?.includes('Walking to the mart')&&q.boundReceipt?.[6]===q.revision&&q.boundReceipt[8]==='aion-north-mart'&&q.boundReceipt[9]==='walk'&&q.boundReceipt[11]===1&&q.receipt?.[6]>=q.revision&&q.receipt[8]==='aion-north-mart'&&q.receipt[11]===1&&q.receipt[10]>=q.boundReceipt[10]&&((q.receipt[9]==='walk'&&q.receipt[5]===1)||(q.receipt[9]==='counter'&&q.receipt[5]===0&&q.receipt[6]>q.revision&&q.receipt[10]===MART_END))&&q.distance<=q.boundReceipt[10]+.01&&q.completedAt<counter.completedAt;
    const approaches=trace.filter(visibleApproach);
    const consecutive=trace.findIndex((q,i)=>i>0&&visibleApproach(trace[i-1])&&visibleApproach(q)&&q.completedAt>trace[i-1].completedAt&&q.distance>trace[i-1].distance+.02);

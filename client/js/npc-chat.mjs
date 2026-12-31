@@ -399,12 +399,16 @@ export function syncSharedNpcChat(agent,row) {
   if(!row){closeNpcChat({preserveDraft:true});return;}
   const available=sharedResidentChatAvailable(current.id,agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled);
   const pause=!available;
-  if(sharedPaused===pause){if(renderBio()){renderStarters();repositionChatGear();}renderSupport();renderAffect();return;}
+  const notice=pause?current.name+(row[7]==='withdrawing'
+    ? (row[5]===1?' is stepping away to take some space.':' is taking space for a moment.')
+    : row[7]==='startled'?' was startled.':' is unavailable for a moment.')+' Conversation paused · your draft is kept.':'';
+  const noticeChanged=sharedPauseStatus.textContent!==notice;
+  if(noticeChanged)sharedPauseStatus.textContent=notice;
+  if(sharedPaused===pause){if(renderBio()||noticeChanged){renderStarters();repositionChatGear();}renderSupport();renderAffect();return;}
   if(pause)stopNpcVoice();
   sharedPaused=pause;sheet.dataset.sharedPaused=String(pause);
   const input=sheet.querySelector('input');
   input.disabled=pause;sheet.querySelector('button[type=submit]').disabled=pause||busy;
-  sharedPauseStatus.textContent=pause?current.name+' was startled. Conversation paused · your draft is kept.':'';
   sharedPauseStatus.hidden=!pause;
   resetConfrontation();
   confrontation.hidden=pause||!window.__cityWanted?.canProvoke(current);

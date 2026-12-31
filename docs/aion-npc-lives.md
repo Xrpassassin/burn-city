@@ -102,7 +102,7 @@ Tests: `npm run test:npc-shared` checks account quorum and deduplication, separa
 
 The public BURN City host may default on the bounded Calloway/Dex shared routines only when its existing XRPL citywide authority is admitted. Room visitors receive the same two checked-route actors and bounded civic cause receipts without a feature-specific query. Both remain in the existing world; decisions are role/need/accepted-game-event based, and passive players are not opted into INFAMOUS. Existing officer, social pair, courier, and durable AION store remain individually opt-in; explicitly enabled older previews retain their prior timing unless the routine flag is explicitly enabled. Setting `CITY_SHARED_RESIDENT=0`, `CITY_SHARED_RESIDENT_ROUTINE=0` or `CITY_CIVIC_SIM=0` independently disables the corresponding feature, with no new behavior on other chains. Preview/local hosts do not gain the production defaults. With persistence unset, learned routine evidence remains room/process-local; this is not a cross-restart memory rollout. The normal civic precinct graphics/expanded UI remain separate from the routine's shared actor receipts. Actual deployment must be verified by its public welcome, since explicit server flags may override these defaults.
 
-### Shared role-specific confrontation response (optional preview)
+### Shared role-specific confrontation response
 
 `CITY_SHARED_RESIDENT_WITHDRAWAL=1` adds a bounded choice for the existing
 downtown executive Mr. Calloway **only** when authoritative citywide
@@ -115,5 +115,9 @@ The actual routine progress, fatigue and completed visits survive his
 reaction, so returning to ordinary activity does not relocate him.
 Dex retains his own existing reaction. No new targets, player damage,
 financial actions, local authority or geometry are introduced.
-The server flag is off unless explicitly enabled; setting it to `0`
-restores the original reaction behavior.
+This choice defaults on only with the normal deployed XRPL shared resident
+routine and civic bridge. Explicit older preview configurations retain their
+prior choice unless the flag is explicitly enabled; setting
+`CITY_SHARED_RESIDENT_WITHDRAWAL=0` restores the original reaction behavior.
+A passive visitor who already has a chat open sees the actual accepted
+departure/hold reason, keeps their draft and cannot send while paused.

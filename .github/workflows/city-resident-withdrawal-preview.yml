@@ -8,6 +8,9 @@ on:
       - 'server/city.js'
       - 'client/js/citizens*.mjs'
       - 'client/js/city-wanted.mjs'
+      - 'client/js/npc-chat.mjs'
+      - 'scripts/city-resident-default-preview-server.cjs'
+      - 'scripts/city-resident-default-rollback-rooms.mjs'
       - 'client/js/npc-life-core.mjs'
       - 'scripts/city-resident-withdrawal-browser.mjs'
   workflow_dispatch:
@@ -15,6 +18,10 @@ permissions:
   contents: read
 jobs:
   actual-conditional-withdrawal:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [default, rollback, explicit-preview]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -22,22 +29,35 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test server/city-residents-routine.test.js server/city-residents.test.js server/city-resident-social.test.js client/js/citizens-core.test.mjs client/js/city-social-preview.test.mjs
+      - run: node --test server/city-residents-policy.test.js server/city-residents-routine.test.js server/city-residents.test.js server/city-resident-social.test.js client/js/citizens-core.test.mjs client/js/city-social-preview.test.mjs
       - run: npm ci --ignore-scripts
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps --only-shell chromium
       - name: Actual two-player city reactions and recovery
+        env:
+          REACTION_MODE: ${{ matrix.mode }}
         run: |
           out=$(mktemp -d)
-          DATA_DIR="$out" PORT=8387 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_RESIDENT_ROUTINE=1 CITY_SHARED_RESIDENT_WITHDRAWAL=1 CITY_CIVIC_SIM=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs > /tmp/aion-withdrawal.log 2>&1 &
+          flags=()
+          fixture=scripts/city-resident-default-preview-server.cjs
+          if [[ "$REACTION_MODE" == explicit-preview ]]; then
+            flags+=(CITY_SHARED_RESIDENT=1 CITY_SHARED_RESIDENT_ROUTINE=1 CITY_SHARED_RESIDENT_WITHDRAWAL=1 CITY_CIVIC_SIM=1)
+            fixture=scripts/city-preview-server.cjs
+          elif [[ "$REACTION_MODE" == rollback ]]; then
+            flags+=(CITY_SHARED_RESIDENT_WITHDRAWAL=0)
+            export WITHDRAW_ROLLBACK=1
+          fi
+          env "${flags[@]}" DATA_DIR="$out" PORT=8387 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 BURN_UNIVERSE_PILOT=1 node "$fixture" > /tmp/aion-withdrawal.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true; rm -rf "$out"' EXIT
           for i in {1..40}; do curl -fsS http://127.0.0.1:8387/health && break; sleep .3; done
+          node scripts/city-resident-default-rollback-rooms.mjs http://127.0.0.1:8387 default
           WITHDRAW_SHOTS=withdrawal-output node scripts/city-resident-withdrawal-browser.mjs http://127.0.0.1:8387
+          test ! -e "$out/npc-city-routines.db"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: aion-resident-reaction-native
+          name: aion-resident-reaction-native-${{ matrix.mode }}
           path: withdrawal-output/
           if-no-files-found: ignore
       - if: failure()

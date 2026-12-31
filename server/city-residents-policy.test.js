@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {namedResidentPolicy}=require('./city-residents-policy');
+const {namedResidentPolicy,namedResidentWithdrawalPolicy}=require('./city-residents-policy');
 const {infamousEnabled,infamousStreetsEnabled}=require('./city-wanted');
 const prod={FLY_APP_NAME:'burn-city-game',DRY_RUN:'false'};
 const plan=(env,room='xrpl')=>namedResidentPolicy(room,infamousEnabled(room,env)&&infamousStreetsEnabled(env),env);
@@ -31,5 +31,24 @@ test('legacy local previews and their old timings stay unchanged',()=>{
  for(const flag of ['CITY_SHARED_RESIDENT_OFFICER','CITY_SHARED_RESIDENT_SOCIAL','CITY_SHARED_RESIDENT_DECISIONS','CITY_SHARED_RESIDENT_HELP','CITY_SHARED_TRAFFIC']){
   assert.deepEqual(plan({...prod,[flag]:'1'}),{residents:true,routine:false,civic:false},flag);
   assert.deepEqual(plan({...prod,[flag]:'1',CITY_SHARED_RESIDENT_ROUTINE:'1'}),on,flag+' explicit routine');
+ }
+});
+
+test('conditional executive withdrawal defaults only on the existing public XRPL routine and civic path',()=>{
+ const withdrawal=(env,room='xrpl')=>namedResidentWithdrawalPolicy(room,infamousEnabled(room,env)&&infamousStreetsEnabled(env),env);
+ assert.equal(withdrawal(prod),true);
+ assert.equal(withdrawal({...prod,DRY_RUN:'true'}),false);
+ assert.equal(withdrawal({...prod,DRY_RUN:'true',CITY_INFAMOUS:'1',CITY_INFAMOUS_STREETS:'1'}),true);
+ for(const flag of ['CITY_INFAMOUS','CITY_INFAMOUS_STREETS','CITY_SHARED_RESIDENT','CITY_SHARED_RESIDENT_ROUTINE','CITY_CIVIC_SIM','CITY_SHARED_RESIDENT_WITHDRAWAL','NPC_SHARED_MEMORY'])
+  assert.equal(withdrawal({...prod,[flag]:'0'}),false,flag);
+ for(const room of ['solana','sui','ethereum','base','avalanche','bnb'])
+  assert.equal(withdrawal({...prod,CITY_SHARED_RESIDENT_WITHDRAWAL:'1'},room),false,room);
+ const local={CITY_INFAMOUS:'1',CITY_INFAMOUS_STREETS:'1',CITY_SHARED_RESIDENT:'1',CITY_SHARED_RESIDENT_ROUTINE:'1',CITY_CIVIC_SIM:'1'};
+ assert.equal(withdrawal(local),false);
+ assert.equal(withdrawal({...local,CITY_SHARED_RESIDENT_WITHDRAWAL:'1'}),true);
+ for(const legacy of ['CITY_SHARED_RESIDENT_OFFICER','CITY_SHARED_RESIDENT_SOCIAL','CITY_SHARED_RESIDENT_DECISIONS','CITY_SHARED_RESIDENT_HELP','CITY_SHARED_TRAFFIC']){
+  const env={...prod,[legacy]:'1',CITY_SHARED_RESIDENT_ROUTINE:'1'};
+  assert.equal(withdrawal(env),false,legacy);
+  assert.equal(withdrawal({...env,CITY_SHARED_RESIDENT_WITHDRAWAL:'1'}),true,legacy+' explicit');
  }
 });

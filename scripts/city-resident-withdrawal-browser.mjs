@@ -128,21 +128,60 @@ async function input(o,which,seq=0){
 const joined=async o=>(await o.p.evaluate(()=>window.__withdrawFrames)).flatMap(f=>{
  const row=o.rows.get(f.revision);return row&&row[7]===f.state?[{...f,row}]:[];
 });
-async function afterFirst(o,seq){
- await o.p.waitForFunction(seq=>{
-  const a=window.__citySharedResidents?.find(r=>r[0]==='calloway'),f=window.__withdrawFrames;
-  return a?.[7]==='normal'&&a[1]===-6&&a[9]===1&&a[11]===seq&&
-   f.some(q=>q.rig&&q.state==='withdrawing'&&q.activity==='Leaving the disturbance'&&q.walk>.15&&q.xyz[0]>-8.1)&&
-   f.some(q=>q.rig&&q.revision===a[6]&&Math.abs(q.xyz[0]+6)<.2&&q.state==='normal');
- },seq,{timeout:20000});
+// A compositor frame can be slow under software rendering (particularly
+// two independent browser processes). Join its actual skinned mesh draw to
+// the received canonical revision, rather than testing a transient current
+// wire row or requiring a fixed x coordinate inside the walking phase.
+const firstMoving=(row,seq)=>row[7]==='withdrawing'&&row[8]===seq&&row[5]===1;
+function firstJourney(frames,first,seq){
+ const walks=frames.filter(f=>f.revision>first[6]&&firstMoving(f.row,seq)&&f.rig&&
+   f.activity==='Leaving the disturbance'&&f.tag?.includes('Mr. Calloway')&&f.walk>.15&&distance(f.xyz,f.root)<.05);
+ for(const [i,b] of walks.entries()){
+  if(b.xyz[0]<=first[1]+.4)continue;
+  // Two separate wire revisions AND two actual rendered positions prove
+  // motion; a later label/endpoint alone cannot satisfy the gate.
+  const a=walks.slice(0,i).find(q=>q.revision<b.revision&&q.at<b.at&&
+    q.row[1]<b.row[1]&&q.xyz[0]+.05<b.xyz[0]);
+  const arrived=frames.find(q=>q.revision>b.revision&&q.at>b.at&&q.rig&&
+    secondWindow(q.row,seq)&&Math.abs(q.xyz[0]+6)<.2&&distance(q.xyz,q.root)<.05);
+  if(a&&arrived)return {a,b,arrived};
+ }
+ return null;
 }
-async function afterSecond(o,preRev){
- await o.p.waitForFunction(preRev=>{
-  const a=window.__citySharedResidents?.find(r=>r[0]==='calloway'),f=window.__withdrawFrames;
-  return a?.[7]==='normal'&&a[1]<-7&&f.some(q=>q.rig&&q.revision>preRev&&q.state==='startled'&&q.activity==='Startled')&&
-   f.some(q=>q.rig&&q.revision>preRev&&q.state==='normal'&&q.xyz[0]<-7);
- },preRev,{timeout:20000});
+function stationaryJourney(frames,first){
+ const still=frames.filter(f=>f.revision>first[6]&&f.row[7]==='startled'&&f.rig&&
+  f.activity==='Startled'&&f.tag?.includes('Mr. Calloway')&&Math.abs(f.xyz[0]-first[1])<.25);
+ for(const startled of still){
+  const recovered=frames.find(q=>q.revision>startled.revision&&q.at>startled.at&&q.rig&&
+    q.row[7]==='normal'&&q.row[1]<-7&&q.xyz[0]<-7&&distance(q.xyz,q.root)<.05);
+  if(recovered)return {startled,recovered};
+ }
+ return null;
 }
+async function waitJourney(o,label,receiptReady,evidence){
+ const deadline=performance.now()+20000;
+ let proof;
+ // Do not poll compositor state until the matching actual canonical phase
+ // has completed. Retained frames and receipts survive moving past the
+ // transient phase between browser evaluation and WebSocket delivery.
+ while(performance.now()<deadline){
+  if(receiptReady([...o.rows.values()])){
+   proof=evidence(await joined(o));
+   if(proof){console.log('actual joined render journey',JSON.stringify({label,touch:o.touch,proof}));return;}
+  }
+  await delay(125);
+ }
+ assert.fail(label+' requires ordered rendered movement/recovery and matching received revisions ('+(o.touch?'phone':'desktop')+')');
+}
+async function afterFirst(o,first,seq){
+ return waitJourney(o,'first withdrawal',rows=>rows.filter(r=>firstMoving(r,seq)).length>=2&&
+  rows.some(r=>secondWindow(r,seq)),frames=>firstJourney(frames,first,seq));
+}
+async function afterSecond(o,first){
+ return waitJourney(o,'stationary reaction',rows=>rows.some(r=>r[6]>first[6]&&r[7]==='startled'&&
+  rows.some(q=>q[6]>r[6]&&q[7]==='normal'&&q[1]<-7)),frames=>stationaryJourney(frames,first));
+}
+
 try{
  const actor=await open(true);
  const frozen=await actor.c.newCDPSession(actor.p);let observer;
@@ -159,7 +198,7 @@ try{
  await activate(actor);await Promise.all(clients.map(arm));await readSetup(actor);
  const base=Math.max(0,...actor.civic.map(c=>c.lastSeq));assert.equal(base,0);
  const first=await input(actor,1),seq=base+1;
- await Promise.all(clients.map(c=>rollback?afterSecond(c,first[6]):afterFirst(c,seq)));
+ await Promise.all(clients.map(c=>rollback?afterSecond(c,first):afterFirst(c,first,seq)));
  const firstTraces=await Promise.all(clients.map(joined));
  if(rollback){
   for(const c of clients){
@@ -191,7 +230,7 @@ try{
  await sheet.getByRole('button',{name:'Close chat'}).click();await sheet.waitFor({state:'hidden'});
  if(!rollback){
  const second=await input(actor,2,seq),secondSeq=seq+1;
- await Promise.all(clients.map(c=>afterSecond(c,second[6])));
+ await Promise.all(clients.map(c=>afterSecond(c,second)));
  for(const [i,c] of clients.entries()){
   const traces=await joined(c),later=traces.filter(f=>f.revision>second[6]),still=later.filter(f=>f.row[7]==='startled');
   assert.ok(still.some(f=>f.rig&&f.activity==='Startled'&&f.tag?.includes('Mr. Calloway')&&Math.abs(f.xyz[0]-second[1])<.25));

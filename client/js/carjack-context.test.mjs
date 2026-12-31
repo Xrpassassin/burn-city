@@ -121,3 +121,44 @@ test('version-matched prompt uses the selected stop, rounded like the wire reque
     delete S.holdPlan;delete root.ECO;delete root.__cityScene;delete root.__cityWanted;
   }
 });
+
+test('unsupported nearest traffic does not mask a reachable supported car or parked car',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const {buildFightLayout}=await import('./city-layout-core.mjs');
+  const text=readFileSync(new URL('../data.js',import.meta.url),'utf8');
+  const eco=JSON.parse(text.slice(text.indexOf('{'),text.lastIndexOf('}')+1));
+  const full=buildFightLayout(eco);
+  root.ECO=eco;root.__cityScene='xrpl';root.__cityWanted={layoutV:full.v};
+  // Two stopped parallel cars along the actual committed street edge:
+  // their predicted stop is the current pose, not an artificial teleport.
+  const unsupported={...car,x:46.1};
+  const valid={...car,x:43.5,z:.25};
+  const far={...car,x:43.5,z:30};
+  let probes=[];
+  try {
+    S.cars=[unsupported,valid,far];
+    S.holdPlan=a=>{probes.push(a);return {x:a.x,z:a.z,yaw:a.yaw};};
+    pos.set(47.1,0,.25);
+    assert.equal(api.nearest()?.kind,'traffic','a supported runner-up remains reachable');
+    assert.deepEqual(probes,[unsupported,valid],'road projection is bounded to potentially selected in-reach cars');
+    on();
+    assert.equal(button().hidden,false);
+    const priorHold=S.hold;
+    try {
+      S.hold=a=>{assert.equal(a,valid);return {...S.holdPlan(a),yaw:0};};
+      key();assert.equal(send.length,1);assert.equal(send[0].x,valid.x);
+      api.event({t:'cj',op:'denied',rq:send[0].rq,why:'taken'});
+      send.length=0;
+    } finally { S.hold=priorHold; }
+    S.cars=[unsupported,far];
+    api.rows([['j9',0,44.5,pos.z,0,1,0,1]]);
+    assert.equal(api.nearest()?.kind,'parked','a supported parked car remains reachable');
+    on();
+    assert.equal(button().hidden,false);
+    key();
+    assert.deepEqual(send.map(m=>[m.op,m.id]),[['jack','j9']]);
+  } finally {
+    S.cars=[car];delete S.holdPlan;
+    delete root.ECO;delete root.__cityScene;delete root.__cityWanted;
+  }
+});

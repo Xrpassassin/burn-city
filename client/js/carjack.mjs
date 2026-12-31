@@ -145,14 +145,15 @@ export function createCarjack(c, { sim, loaners, onTraffic = () => {} } = {}) {
   function nearest() {
     if (!enabled() || !onFoot() || pending || scenes.some(s => s.mine && !s.done) || exits.some(e => e.mine && !e.done)) return null;
     const p = c.P.pos, S = sim();
-    const t = S ? K.nearestJackable(S.cars, p, car => car.lane?.kind === 'road' && !car.commit && !car.lc) : null;
+    // Exclude known unsupported stops before comparing distance, rather than
+    // letting a closer unusable traffic car hide another valid door or parked car.
+    const t = S ? K.nearestJackable(S.cars, p, car => car.lane?.kind === 'road' && !car.commit && !car.lc && !outsideRoad(S, car)) : null;
     let best = t ? { kind: 'traffic', car: t, d: Math.hypot(K.doorPoint(t).x - p.x, K.doorPoint(t).z - p.z) } : null;
     for (const car of cars.values()) {
       if (car.driver || !car.parked) continue;
       const d = Math.hypot(car.x - p.x, car.z - p.z);
       if (d < car.spec.len / 2 + 2 && (!best || d < best.d)) best = { kind: 'parked', car, d };
     }
-    if (best?.kind === 'traffic' && outsideRoad(S, best.car)) return null;
     return best;
   }
   function press(dbg) {

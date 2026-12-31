@@ -33,11 +33,20 @@ try{
     const K=await import('/js/carjack-core.mjs'),T=await import('/js/traffic-core.mjs'),L=await import('/js/city-layout-core.mjs');
     const f=L.buildFightLayout(window.ECO),S=window.__traffic.sim();
     const distance=(x,z)=>Math.min(...f.streets.map(s=>T.distToStreet(s,x,z)));
+    const eligible=a=>a.lane?.kind==='road'&&!a.commit&&!a.lc;
+    // This regression tests the unsupported-only approach. Prove the fixture
+    // has no supported alternative independently of the product selection;
+    // a closer rejected car must not obscure another valid door.
+    const supportedAt=pos=>S.cars.find(a=>{
+      if(!eligible(a)||!K.jackable(a,pos))return false;
+      const plan=S.holdPlan(a);
+      return !!plan&&distance(+plan.x.toFixed(2),+plan.z.toFixed(2))<6;
+    })?.i??null;
     window.__roadNativeProbe=()=>{
       const car=K.nearestJackable(S.cars,window.__city.P.pos,c=>c.lane?.kind==='road'&&!c.commit&&!c.lc),plan=car&&S.holdPlan(car);
       if(!plan)return null;
       const x=+plan.x.toFixed(2),z=+plan.z.toFixed(2);
-      return {id:car.i,v:car.v,x,z,distance:distance(x,z),near:window.__carjack.nearest(),shown:window.__carjack.buttonShown,active:window.__cityWanted.active,held:!!car.jackHeld};
+      return {id:car.i,v:car.v,x,z,distance:distance(x,z),alternative:supportedAt(window.__city.P.pos),near:window.__carjack.nearest(),shown:window.__carjack.buttonShown,active:window.__cityWanted.active,held:!!car.jackHeld};
     };
     // Fixed scenery coordinates do not guarantee live vehicle traffic. Choose an
     // existing actual qualifying ambient car; do not hold, spawn, freeze, move,
@@ -47,17 +56,18 @@ try{
       const c=window.__city;
       if(window.__cityWanted.active||window.__traffic.loaners.active||window.__carjack.state().pending)throw Error('passive fixture only');
       const natural=window.__roadNativeProbe();
-      if(natural?.distance>6.25&&natural.v<=6&&!natural.held)return {id:natural.id,kind:'already nearby',distance:natural.distance};
+      if(natural?.distance>6.25&&natural.v<=6&&!natural.held&&natural.alternative===null)return {id:natural.id,kind:'already nearby',distance:natural.distance};
       const choices=S.cars.filter(a=>a.on&&a.lane?.kind==='road'&&!a.commit&&!a.lc&&!a.jackHeld&&a.v<=7).map(a=>{
         const plan=S.holdPlan(a);if(!plan)return null;
         const x=+plan.x.toFixed(2),z=+plan.z.toFixed(2),d=distance(x,z),door=K.doorPoint(a);
         if(d<=7||c.groundAt(door.x,door.z,.45)>=.3||Math.hypot(door.x,door.z)>=300||c.colliders.some(o=>o.h>.05&&Math.hypot(door.x-o.x,door.z-o.z)<o.r+.45))return null;
-        return {a,door,d,x,z};
+        const lead=Math.min(1.2,a.v*.18),place={x:door.x+Math.sin(door.yaw)*lead,z:door.z+Math.cos(door.yaw)*lead};
+        if(supportedAt(place)!==null||K.nearestJackable(S.cars,place,eligible)!==a)return null;
+        return {a,door,d,x,z,place};
       }).filter(Boolean).sort((a,b)=>a.a.v-b.a.v||b.d-a.d);
       if(!choices.length)return null;
-      const {a,door,d,x,z}=choices[0],pos=c.P.pos;
-      const lead=Math.min(1.2,a.v*.18);
-      pos.set(door.x+Math.sin(door.yaw)*lead,0,door.z+Math.cos(door.yaw)*lead);c.P.vel.set(0,0,0);c.avatar.position.copy(pos);
+      const {a,door,d,x,z,place}=choices[0],pos=c.P.pos;
+      pos.set(place.x,0,place.z);c.P.vel.set(0,0,0);c.avatar.position.copy(pos);
       c.input.yp.yaw=Math.atan2(door.x-a.x,door.z-a.z);c.input.yp.pitch=.05;c.C.position.set(door.x,3,door.z);
       return {id:a.i,kind:'actual passive approach',distance:d,pose:pos.toArray(),car:{x:a.x,z:a.z,v:a.v},stop:[x,z]};
     };
@@ -78,12 +88,13 @@ try{
     const h=await p.waitForFunction(()=>window.__roadNativePlace(),null,{timeout:Math.max(1000,deadline-Date.now()),polling:150});
     const fixture=await h.jsonValue();await h.dispose();report.fixtures.push(fixture);
     try{
-      await p.waitForFunction(id=>{const s=window.__roadNativeProbe();return s&&s.id===id&&s.distance>6.25&&s.v<=7&&!s.held;},fixture.id,{timeout:6000,polling:50});
+      await p.waitForFunction(id=>{const s=window.__roadNativeProbe();return s&&s.id===id&&s.distance>6.25&&s.v<=7&&!s.held&&s.alternative===null;},fixture.id,{timeout:6000,polling:50});
       report.approach=await p.evaluate(()=>window.__roadNativeProbe());break;
     }catch(e){if(i===2||Date.now()>=deadline)throw e;}
   }
   assert.ok(report.approach,'actual unsupported target remained nearby before input');
   assert.ok(report.approach.distance>6.25&&!report.approach.active,'a real unsupported ambient braking point while passive');
+  assert.equal(report.approach.alternative,null,'no reachable supported door at the unsupported-only approach');
   assert.equal(report.approach.near,null,'ordinary contextual lookup excludes the known unsupported stop');
   assert.equal(report.approach.shown,false,'no misleading visible Jack prompt');
   // These are the previous genuine phone prompt centers from the independently
@@ -95,6 +106,7 @@ try{
   assert.ok(report.input?.trusted&&report.input.kind===(mobile?'touch':'KeyJ'),'ordinary real input');
   assert.ok(report.input.probe?.distance>6&&!report.input.probe.held,'an unsupported natural approach remains at actual input');
   assert.equal(report.input.probe.id,report.approach.id,'actual native input sees the same real traffic car');
+  assert.equal(report.input.probe.alternative,null,'no supported alternative at the actual native action');
   assert.equal(report.input.probe.near,null);assert.equal(report.input.probe.shown,false);
   report.final=await p.evaluate(()=>({state:window.__carjack.state(),wanted:window.__cityWanted.active,position:window.__city.P.pos.toArray()}));
   assert.equal(report.final.state.stats.requests,0,'no Jack request sent');

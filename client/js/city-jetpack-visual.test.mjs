@@ -24,3 +24,20 @@ test('existing smoke point sprites have a soft transparent edge',()=>{
  assert.ok(data[(8*16+8)*4+3]>200);assert.ok(mat.opacity<.55&&mat.size<.45);
  assert.equal(mat.depthWrite,false);
 });
+
+test('fitted angular casing retains existing nozzle and plume anchors and four shell batches',()=>{
+ const {pack,jetFlames}=createCityJetpackVisual(THREE);
+ const shell=pack.getObjectByName('city-jetpack-shell');
+ assert.equal(new Set(shell.children.map(m=>m.material)).size,4);
+ assert.ok(shell.children.every(m=>Object.keys(m.geometry.attributes).join(',')==='position,normal,uv'));
+ assert.ok(shell.children.filter(m=>m.geometry.type==='ExtrudeGeometry').length>=9);
+ const bounds=new THREE.Box3().setFromObject(shell);
+ assert.ok(bounds.min.x>=-.21&&bounds.max.x<=.21&&bounds.min.y>=1&&bounds.max.y<=1.53&&bounds.min.z>=.19&&bounds.max.z<=.405);
+ assert.deepEqual(jetFlames.map(f=>f.position.toArray()),[[-.125,.999,.31],[.125,.999,.31]]);
+ for(const f of jetFlames){
+  const nozzle=shell.children.find(m=>m.position.x===f.position.x&&m.position.y===1.01&&m.position.z===f.position.z);
+  assert.ok(nozzle,'dark nozzle exit stays aligned with plume');
+ }
+ const triangles=shell.children.reduce((n,m)=>n+(m.geometry.index?.count||m.geometry.attributes.position.count)/3,0);
+ assert.ok(triangles<=650,'casing geometry is bounded separately from the existing plume geometry');
+});

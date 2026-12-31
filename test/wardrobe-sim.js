@@ -23,7 +23,7 @@ async function main() {
     assert.equal(Wardrobe.state(account).selected, 'human');
   }
   const dad = 'rpUaH8G4H1o1np8YBDHZMHGYJwyoR6EgST';
-  assert.equal(Wardrobe.state(dad).exempt, false, 'no false free jetpack UI message');
+  assert.equal(Wardrobe.state(dad).exempt, true, 'restored complimentary jetpack UI message');
   assert.equal(Wardrobe.state(dad).owned.length, WARDROBE.length, 'existing free wardrobe retained');
   assert(Wardrobe.state(owner).owned.includes('hover-mage'));
   assert(Wardrobe.equip(owner, 'hover-mage'));

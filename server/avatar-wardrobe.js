@@ -30,8 +30,7 @@ function equipped(acct) {
   return canEquip(acct, model) ? model : BASIC_MODEL;
 }
 function state(acct) {
-  const wardrobeExempt = unlockExempt(acct);
-  const exempt = wardrobeExempt && Jetpack.allowsFreeCity(acct); // UI message refers specifically to a free jetpack.
+  const exempt = unlockExempt(acct); // UI message refers specifically to a free jetpack.
   return { signedIn: Boolean(acct), exempt, selected: equipped(acct), emotes: acct && Pay.hasItem(acct, MOONWALK.item) ? [MOONWALK.id] : [],
     owned: [...WARDROBE, OWNER_LOOK].filter(({ id }) => canEquip(acct, id)).map(({ id }) => id) };
 }

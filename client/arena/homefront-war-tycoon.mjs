@@ -74,7 +74,7 @@ export class TycoonWorkshop {
     const strip = document.createElement('div');
     strip.id = 'hf-workshop';
     strip.hidden = true;
-    strip.innerHTML = '<div id="hf-ws-head"><span id="hf-ws-title">WORKSHOP</span><span id="hf-ws-status"></span></div><div id="hf-ws-chips"></div><div id="hf-ws-actions"></div>';
+    strip.innerHTML = '<div id="hf-ws-head"><span id="hf-ws-title">WORKSHOP</span><span id="hf-ws-passive" hidden>PASSIVE · SAFE TO BUILD</span><span id="hf-ws-status"></span></div><div id="hf-ws-chips"></div><div id="hf-ws-actions"></div>';
     document.body.appendChild(strip);
     const chips = strip.querySelector('#hf-ws-chips');
     let lastCat = '';
@@ -114,8 +114,10 @@ export class TycoonWorkshop {
     const pill = document.createElement('button');
     pill.type = 'button';
     pill.id = 'hf-build-pill';
-    pill.textContent = 'BUILD';
     pill.hidden = true;
+    pill.setAttribute('aria-label', 'Build');
+    pill.addEventListener('pointerdown', e => e.stopPropagation());
+    pill.addEventListener('touchstart', e => e.stopPropagation(), { passive: true });
     pill.addEventListener('click', e => { e.stopPropagation(); this.toggle(); });
     document.body.appendChild(pill);
     this.strip = strip;
@@ -124,13 +126,89 @@ export class TycoonWorkshop {
 
   toggle() { this.setActive(!this.active); }
 
-  setActive(on) {
+  blockedByMode() {
+    const app = this.app;
+    if (app.droneActive) return 'drone';
+    if (app.inTruck || app.activeVehicleId || app.onArtillery) return 'vehicle';
+    return '';
+  }
+
+  isPassive() {
+    const app = this.app;
+    return !!(this.active && this.passive && app.deployed && !this.blockedByMode() && this.insideOwnPlot());
+  }
+
+  _sendMode(reason = '') {
+    const app = this.app;
+    this.modeSeq = (this.modeSeq || 0) + 1;
+    if (!app.ws || app.ws.readyState !== 1) return;
+    if (this.active) app._sendBuildPosition?.();
+    app.ws.send(JSON.stringify({
+      t: 'workshop_mode', active: !!this.active, seq: this.modeSeq,
+      mode: this.blockedByMode(), reason,
+    }));
+  }
+
+  onServerMode(m) {
+    const app = this.app;
+    if (m.id !== app.myId) {
+      if (!this.remoteBuilding) this.remoteBuilding = new Map();
+      if (m.active) this.remoteBuilding.set(m.id, true);
+      else this.remoteBuilding.delete(m.id);
+      const rp = app.remotePlayers?.get(m.id);
+      if (rp) app._setRemoteBuilding?.(rp, !!m.active);
+      return;
+    }
+    if (m.seq && m.seq !== this.modeSeq) return;
+    this.passive = !!(m.active && this.active && this.insideOwnPlot() && !this.blockedByMode());
+    if (!m.active && this.active) {
+      // The server ended or rejected protection; leave Workshop Mode too.
+      this.active = false;
+      this.moving = null;
+      app.world.setHologram(false);
+      app.world.setWorkshopHighlight(null);
+      if (m.reason === 'outside_own_plot') app.toast('WORKSHOP: STAND INSIDE YOUR OWN HOMEFRONT PLOT TO BUILD');
+    }
+    this._syncDom();
+    app.touch?.sync?.();
+  }
+
+  reconnect() {
+    this.passive = false;
+    this.remoteBuilding?.clear();
+    if (this.active) this._sendMode();
+    this._syncDom();
+  }
+
+  exitFor(reason) {
+    if (this.active) this.setActive(false, reason);
+  }
+
+  setActive(on, reason = '') {
     const app = this.app;
     if (on && !this.insideOwnPlot()) {
       app.toast('WORKSHOP: STAND INSIDE YOUR OWN HOMEFRONT PLOT TO BUILD');
       return;
     }
+    if (on && (this.blockedByMode() || app.downed)) {
+      app.toast('WORKSHOP: EXIT YOUR VEHICLE OR RECON DRONE TO BUILD');
+      return;
+    }
+    const changed = this.active !== !!on;
     this.active = !!on;
+    this.passive = false;
+    app.buildingPassive = false;
+    app.mouseDown = false;
+    app.adsDown = false;
+    app.autoFireLocked = false;
+    app._autoFireShotTarget = null;
+    if (app.touch?.state) {
+      app.touch.state.fire = false;
+      app.touch.state.ads = false;
+      document.getElementById('hf-t-fire')?.classList.remove('on');
+      document.getElementById('hf-t-ads')?.classList.remove('on');
+    }
+    app._closeTac?.();
     if (!this.active) {
       this.moving = null;
       app.world.setHologram(false);
@@ -139,8 +217,9 @@ export class TycoonWorkshop {
       app.toolActive = false;
       if (document.pointerLockElement) { try { document.exitPointerLock(); } catch {} }
       const it = WORKSHOP_CATALOG[this.itemIdx];
-      app.toast('WORKSHOP MODE · ' + it.label.toUpperCase() + ' · [1-9] CHOOSE · [R/Q] ROTATE · [G] SNAP · [X] SCRAP · [M] MOVE · [B] EXIT', 3600);
+      if (!app.touch?.enabled) app.toast('WORKSHOP MODE · ' + it.label.toUpperCase() + ' · [1-9] CHOOSE · [R/Q] ROTATE · [G] SNAP · [X] SCRAP · [M] MOVE · [B] EXIT', 2200);
     }
+    if (changed) this._sendMode(reason);
     this._syncDom();
     app.touch?.sync?.();
   }
@@ -169,7 +248,10 @@ export class TycoonWorkshop {
     const app = this.app;
     if (!app.deployed) return false;
     if (e.code === 'KeyB') {
-      if (this.active || this.insideOwnPlot()) { this.toggle(); return true; }
+      if (this.active || (this.insideOwnPlot() && !this.blockedByMode())) {
+        if (!e.repeat) this.toggle();
+        return true;
+      }
       return false;
     }
     if (!this.active) return false;
@@ -402,7 +484,16 @@ export class TycoonWorkshop {
 
   update(dt) {
     const app = this.app;
-    if (!app.deployed) { if (this.pill) this.pill.hidden = true; return; }
+    if (!app.deployed) {
+      if (this.active) this.setActive(false, 'exit');
+      if (this.pill) this.pill.hidden = true;
+      return;
+    }
+    if (this.active) {
+      if (!this.insideOwnPlot()) this.setActive(false, 'left_plot');
+      else if (this.blockedByMode()) this.setActive(false, this.blockedByMode());
+      else if (app.downed) this.setActive(false, 'downed');
+    }
     const wallNow = performance.now();
     const dwellDt = this.lastUpdateAt ? Math.min(1, Math.max(0, (wallNow - this.lastUpdateAt) / 1000)) : 0;
     this.lastUpdateAt = wallNow;
@@ -474,10 +565,28 @@ export class TycoonWorkshop {
     if (!this.strip) return;
     const app = this.app;
     const inPlot = this.insideOwnPlot();
-    if (this.active && !app.deployed) this.active = false;
+    if (this.active && !app.deployed) {
+      this.active = false;
+      this.passive = false;
+      this.moving = null;
+      app.world.setHologram(false);
+      app.world.setWorkshopHighlight(null);
+      this._sendMode('exit');
+    }
     this.strip.hidden = !this.active;
     document.body.classList.toggle('hf-workshop-on', this.active);
-    if (this.pill) this.pill.hidden = !(inPlot && !this.active && app.deployed && !app.campOpen);
+    app.buildingPassive = this.isPassive();
+    if (this.pill) {
+      this.pill.hidden = !(inPlot && !this.active && app.deployed && !app.campOpen && !this.blockedByMode());
+      const touch = !!app.touch?.enabled || document.documentElement.classList.contains('hf-touch-on');
+      const label = touch ? 'touch' : 'desktop';
+      if (this.pill.dataset.label !== label) {
+        this.pill.dataset.label = label;
+        this.pill.innerHTML = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.5 5.5 4-4 4 4-4 4"/><path d="m12 4 5 5-3 3-5-5z"/><path d="m11.5 9.5-8 8a1.8 1.8 0 0 0 2.5 2.5l8-8"/></svg><span>BUILD</span>' + (touch ? '' : '<kbd>B</kbd>');
+      }
+    }
+    const passiveEl = this.strip.querySelector('#hf-ws-passive');
+    if (passiveEl) passiveEl.hidden = !app.buildingPassive;
     if (!this.active) return;
     const sel = this.moving ? this.moving.type : WORKSHOP_CATALOG[this.itemIdx].id;
     this.strip.querySelectorAll('.hf-ws-chip').forEach(b => b.classList.toggle('sel', !this.moving && Number(b.dataset.idx) === this.itemIdx));

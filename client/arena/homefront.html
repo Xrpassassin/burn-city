@@ -805,6 +805,105 @@
   @media (orientation: landscape) {
     html.hf-touch-on #hf-build-pill { top: calc(62px + env(safe-area-inset-top)); left: auto; right: calc(58px + env(safe-area-inset-right)); transform: none; min-height: 36px; padding: 5px 14px; }
   }
+
+  /* One-tap settlement builder and strictly contextual breaching */
+  #hf-build-pill {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 48px; min-width: 116px; padding: 8px 18px;
+    border: 1.5px solid rgba(91, 231, 164, .92);
+    background: linear-gradient(135deg, rgba(12, 55, 39, .92), rgba(24, 38, 28, .92));
+    color: #f2fff7; font: 800 14px system-ui, sans-serif; letter-spacing: .12em;
+    box-shadow: 0 4px 16px rgba(0,0,0,.35), 0 0 0 1px rgba(255, 205, 112, .16);
+    touch-action: manipulation; user-select: none; -webkit-user-select: none;
+  }
+  #hf-build-pill svg { flex: 0 0 auto; color: #ffd27a; }
+  #hf-build-pill kbd { font: 700 11px ui-monospace, monospace; letter-spacing: 0; padding: 2px 6px; border-radius: 5px; border: 1px solid rgba(255,255,255,.28); color: #ffd27a; background: rgba(0,0,0,.2); }
+  #hf-build-pill:active { transform: translateX(-50%) scale(.96); }
+  html.hf-touch-on #hf-build-pill {
+    left: auto; right: calc(48px + env(safe-area-inset-right)); transform: none;
+    bottom: auto; top: calc(62px + env(safe-area-inset-top));
+    min-height: 46px; min-width: 108px; padding: 6px 16px;
+  }
+  html.hf-touch-on #hf-build-pill:active { transform: scale(.96); }
+  @media (orientation: landscape) and (max-height: 600px) {
+    html.hf-touch-on #hf-build-pill {
+      top: calc(62px + env(safe-area-inset-top)); bottom: auto;
+      right: calc(58px + env(safe-area-inset-right));
+      min-height: 44px;
+    }
+  }
+  #hf-t-breach[hidden], .hf-tbtn#hf-t-breach[hidden],
+  #hf-t-breach-tac[hidden], .hf-tbtn#hf-t-breach-tac[hidden],
+  #hf-t-build[hidden], .hf-tbtn#hf-t-build[hidden] { display: none !important; }
+  html:not(.hf-touch-on) #hf-t-breach, html:not(.hf-touch-on) #hf-t-breach-tac { display: none !important; }
+  #hf-breach-prompt {
+    position: fixed; left: 50%; top: calc(50% + 44px); transform: translateX(-50%);
+    z-index: 15; padding: 7px 14px; border-radius: 999px;
+    border: 1px solid rgba(255, 130, 100, .7); background: rgba(50, 18, 14, .82);
+    color: #ffe4d8; font: 800 12px system-ui, sans-serif; letter-spacing: .06em; white-space: nowrap;
+  }
+  #hf-breach-prompt[hidden] { display: none !important; }
+  #hf-ws-head { align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+  #hf-ws-passive {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 3px 10px; border-radius: 999px; white-space: nowrap;
+    background: #0b5d40; border: 1px solid #4ce0a0; color: #e9fff3;
+    font: 800 11px/1.4 system-ui, sans-serif; letter-spacing: .06em;
+  }
+  #hf-ws-passive[hidden] { display: none !important; }
+  @media (max-width: 600px) {
+    #hf-ws-head { display: grid; grid-template-columns: 1fr auto; }
+    #hf-ws-title { grid-column: 1; }
+    #hf-ws-status { grid-column: 2; text-align: right; }
+    #hf-ws-passive { grid-column: 1 / -1; grid-row: 2; justify-self: start; }
+  }
+
+  /* Portrait: keep BUILD below the compass. */
+  @media (orientation: portrait) {
+    html.hf-touch-on #hf-build-pill {
+      top: calc(108px + env(safe-area-inset-top));
+      bottom: auto;
+      right: calc(10px + env(safe-area-inset-right));
+    }
+  }
+  /* Compact landscape workshop leaves the placement hologram visible. */
+  @media (orientation: landscape) and (max-height: 500px) {
+    html.hf-touch-on body.hf-workshop-on #hf-workshop {
+      left: 50%;
+      width: calc(100vw - 2 * (124px + max(env(safe-area-inset-left), env(safe-area-inset-right))));
+      max-width: 680px;
+      padding: 6px 8px;
+      bottom: calc(8px + env(safe-area-inset-bottom));
+      border-radius: 12px;
+    }
+    html.hf-touch-on body.hf-workshop-on #hf-ws-head {
+      display: flex; flex-wrap: nowrap; align-items: center; gap: 6px;
+      padding: 0 2px 4px; font-size: 10px; letter-spacing: .04em;
+    }
+    html.hf-touch-on body.hf-workshop-on #hf-ws-title {
+      flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    html.hf-touch-on body.hf-workshop-on #hf-ws-status {
+      flex: 0 0 auto; white-space: nowrap; font-size: 10px;
+    }
+    html.hf-touch-on body.hf-workshop-on #hf-ws-passive {
+      font-size: 9px; padding: 2px 7px; letter-spacing: .03em;
+    }
+    html.hf-touch-on body.hf-workshop-on .hf-ws-cat { display: none; }
+    html.hf-touch-on body.hf-workshop-on #hf-ws-chips { padding-bottom: 4px; }
+    html.hf-touch-on body.hf-workshop-on .hf-ws-chip {
+      min-height: 36px; min-width: 0; flex-direction: row; align-items: center;
+      gap: 6px; padding: 4px 9px; font-size: 11px; white-space: nowrap;
+    }
+    html.hf-touch-on body.hf-workshop-on .hf-ws-chip small { margin-top: 0; }
+    html.hf-touch-on body.hf-workshop-on #hf-ws-actions {
+      display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px;
+    }
+    html.hf-touch-on body.hf-workshop-on .hf-ws-act {
+      min-width: 0; min-height: 40px; padding: 4px 2px; font-size: 10px; letter-spacing: .04em;
+    }
+    html.hf-touch-on body.hf-workshop-on #hf-touch-left-actions { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -827,6 +926,7 @@
 <div id="arty-hud"></div>
 <div id="toast-banner"></div>
 <div id="interact-prompt"></div>
+<button type="button" id="hf-breach-prompt" hidden></button>
 
 <div id="controls-card" class="hidden">
   <b>LIVE-ACTION CONTROLS [H]</b><br>

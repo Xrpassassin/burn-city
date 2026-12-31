@@ -503,6 +503,7 @@ function build() {
   A.flightMind=flightMind;
   A.api = { grp, planeGeo, mat, GATES, RW, TW, APRON };
   A.gates = GATES.length; A.ready = true;
+  dispatchEvent(new Event('bc:homefront-directory'));
 }
 
 (function wait() {

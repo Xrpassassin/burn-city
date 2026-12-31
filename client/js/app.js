@@ -102,7 +102,7 @@ const legacyStatusUrl=location.hostname==='xrpassassin.github.io'
  ? 'https://burn-city-game.fly.dev/api/experience-availability'
  : new URL('../api/experience-availability',import.meta.url);
 void fetch(legacyStatusUrl,{cache:'no-store'}).then(r=>r.ok?r.json():null).then(flags=>{
- if(flags)for(const mode of ['homefront','blacktide'])LEGACY_AVAILABILITY[mode]=flags[mode]===true;
+ if(flags){for(const mode of ['homefront','blacktide'])LEGACY_AVAILABILITY[mode]=flags[mode]===true;dispatchEvent(new Event('bc:homefront-directory'));}
 }).catch(()=>{});
 function showExperienceTransition(theme, icon, title, subtitle) {
  return new Promise(resolve => {
@@ -2619,6 +2619,30 @@ window.__walkTo=(x,z,face)=>{if(tlOn()||window.__estatesIslandLive?.active||wind
 // Estates Island live public traversal: renderer + bridge + existing third-person frame loop.
 const cityRevealed=()=>window.__ready&&getComputedStyle($('loader')).visibility==='hidden';
 void installEstatesIslandLive({THREE,scene:S,player:P,avatar,camera:C,cityRevealed,buildWalker:buildPlayerWalker,poseWalker,setWalkerModel,buildNftLook:NFT_PLAYER_AVATARS_ENABLED?buildNftChar:null,disposeNftLook:disposeNftChar,getYaw:()=>yp.yaw,setYaw:y=>{yp.yaw=y;avatar.rotation.y=y},getPitch:()=>yp.pitch,setPitch:p=>{yp.pitch=p},domElement:R.domElement,getMode:()=>mode,setMode,isInteractPressed:()=>Boolean(keys.KeyE),cityGate:ESTATE.islandEntrance,onStatus:event=>{if(event.state==='ready')window.__bcToast?.('Estates Island ready · public paths, permission-gated properties','#ffbd68');else if(event.state==='error')window.__bcToast?.('Estates Island could not load: '+event.message,'#ff7755')}}).catch(error=>{console.error('[Estates Island] live integration failed',error);window.__bcToast?.('Estates Island unavailable; see console for details','#ff7755')});
+
+// Directory shortcut to the real airport kiosk, not an alternate Homefront admission.
+function homefrontDirectoryGate(){
+ if(planet||!LEGACY_AVAILABILITY.homefront||window.__airport?.ready!==true)return null;
+ return pick.find(o=>o.userData?.kind==='experience'&&o.userData.experienceId==='zombies'&&o.userData.returnTo==='airport')||null;
+}
+window.__homefrontDirectory=Object.freeze({
+ get available(){return !!homefrontDirectoryGate()},
+ open(){
+  const gate=homefrontDirectoryGate();
+  if(!gate||!cityRevealed()||!['orbit','explore'].includes(mode)||
+   (mode==='explore'&&!P.onGround)||window.__cityWanted?.canLeaveForPractice===false||window.__cityWanted?.active||
+   tlOn()||privateCityLayer.active||chickenRunActive()||window.__estatesIslandLive?.active||window.__estateInteriorId||
+   window.__burnTowerOpen||window.__undercroft?.active||window.__exploreLock?.()||window.__wildsTravelLocked?.()||
+   window.__boat?.active||window.__skate?.active||window.__traffic?.loaners?.active||window.__fleetShip?.()||
+   window.__jetThrust||JET.on||JET.fly||WEB.a||WEB.mom.lengthSq()>.01||window.__npcChatOpen||document.querySelector('dialog[open]')||
+   (window.__citySpace?.state?.()?.stage||'parked')!=='parked')return false;
+  const u=gate.userData;
+  if(!window.__walkTo(u.returnX,u.returnZ,{x:gate.position.x,z:gate.position.z}))return false;
+  showInfo(u); // Same physical gate, availability and explicit boarding/return flow.
+  return true;
+ }
+});
+dispatchEvent(new Event('bc:homefront-directory'));
 
 window.__launchGolfPractice=()=>EXPERIENCE_REGISTRY.enter('golf-practice');
 window.__launchBlacktide=()=>{if(!LEGACY_AVAILABILITY.blacktide||document.body.classList.contains('wl-travel'))return false;try{sessionStorage.bc_ret=JSON.stringify({m:mode,p:[P.pos.x,P.pos.y,P.pos.z],c:[C.position.x,C.position.y,C.position.z],yaw:yp.yaw})}catch(_){}location.href='blacktide/';return true};

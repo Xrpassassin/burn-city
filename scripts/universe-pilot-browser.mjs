@@ -5,6 +5,8 @@ async function openUniverseFromMenu(page){await page.locator('#bcMoveGamesOpen')
 const require=createRequire((process.env.PLAYWRIGHT_DIR||process.cwd())+'/node_modules/');
 const {chromium}=require('playwright');
 const base=process.argv[2]||'http://127.0.0.1:8080';
+// This smoke explicitly verifies paused legacy modes, independent of server deployment defaults.
+const PAUSED_LEGACY=Object.freeze({homefront:false,blacktide:false,'eternal-grind':false});
 const fixture=chain=>{
  const native={id:chain==='base'?'ethereum':chain,name:({sui:'Sui',solana:'Solana'})[chain]||'Ethereum',symbol:({sui:'SUI',solana:'SOL'})[chain]||'ETH',marketCapUsd:1e10,liquidityUsd:3e7};
  const projects=Array.from({length:50},(_,i)=>({id:'token-'+i,name:'Fixture '+(i+1),symbol:'T'+(i+1),marketCapUsd:2e9-i*1e7,liquidityUsd:2e7-i*1e5}));
@@ -21,6 +23,7 @@ try {
   await context.route('**/*',r=>{
    const u=new URL(r.request().url());
    if(u.origin!==new URL(base).origin)return r.abort();
+   if(u.pathname==='/api/experience-availability')return r.fulfill({status:200,json:PAUSED_LEGACY});
    if(u.pathname==='/api/universe/routes'){
     let city='';
     try{city=new URL(r.request().headers().referer||'').searchParams.get('city')||'';}catch{}
@@ -34,7 +37,10 @@ try {
   const page=await context.newPage();page.on('pageerror',err=>console.warn('page:',err.message));
   const common='/?q=low&noenv=1&synccompile=1&noaegis=1&noguide=1&hubtest=1&live=0';
   const query=common+'&universe=pilot&universeWave=2';
-  await page.goto(base+query,{waitUntil:'domcontentloaded'});
+  const availability=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/experience-availability');
+  const [pausedResponse]=await Promise.all([availability,page.goto(base+query,{waitUntil:'domcontentloaded'})]);
+  assert.equal(pausedResponse.status(),200);
+  assert.deepEqual(await pausedResponse.json(),PAUSED_LEGACY,'explicit paused legacy fixture');
   await page.waitForFunction(()=>window.__ready&&window.__universePreview&&document.querySelector('#loader.done'),{},{timeout:120000});
   const panel=page.locator('#universe-preview');
   await openUniverseFromMenu(page);

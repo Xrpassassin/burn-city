@@ -10,6 +10,7 @@ on:
       - 'scripts/mine-visual-defaults-browser.mjs'
       - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/mine-direct-native.mjs'
+      - 'scripts/mine-classic-layout.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
       - 'client/js/mine-entrance*.mjs'
       - 'client/js/mine-rock-facade*.mjs'
@@ -30,6 +31,7 @@ on:
       - 'scripts/mine-visual-defaults-browser.mjs'
       - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/mine-direct-native.mjs'
+      - 'scripts/mine-classic-layout.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
       - 'client/js/mine-entrance*.mjs'
       - 'client/js/mine-rock-facade*.mjs'
@@ -52,6 +54,7 @@ jobs:
         run: |
           node --check client/mine/mine.mjs
           node --check scripts/ember-mine-browser.mjs
+          node --check scripts/mine-classic-layout.mjs
           node --check scripts/mine-dig-feedback-browser.mjs
           node client/mine/core.test.mjs
           node client/mine/direct-control.test.mjs

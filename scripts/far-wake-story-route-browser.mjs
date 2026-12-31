@@ -62,7 +62,20 @@ try{
     await page.locator('#bcPadBtn').waitFor({state:'visible',timeout:60000});
     if(mobile)await press('#bcPadBtn');else await page.keyboard.press('m');
     await page.locator('#bcPad:not([hidden])').waitFor();
-    if((await page.locator('[data-tab=quests]').getAttribute('aria-selected'))!=='true')await press('#bcPad [data-tab=quests]');
+    const quests=page.locator('#bcPad [data-tab=quests]');
+    if(await quests.getAttribute('aria-selected')!=='true'){
+      // Hold through a live Map refresh. A replacement tab can lose the native click.
+      const el=await quests.elementHandle(),box=await el.boundingBox();
+      const x=box.x+box.width/2,y=box.y+box.height/2;
+      const cdp=mobile?await ctx.newCDPSession(page):null;
+      if(cdp)await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]});
+      else {await page.mouse.move(x,y);await page.mouse.down();}
+      await page.evaluate(async()=>{for(let i=0;i<12;i++)await new Promise(requestAnimationFrame);});
+      if(cdp){await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();}
+      else await page.mouse.up();
+      assert.ok(await el.evaluate(b=>b.isConnected),'original Quests tab survives refresh');
+      await page.locator('#bcPad [data-tab=quests][aria-selected=true]').waitFor({timeout:5000});
+    }
     await page.locator('#bcPad .q').first().waitFor();
   }
   async function verifyPlot(label,id){

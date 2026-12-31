@@ -61,9 +61,11 @@ export function jackable(car, p) {
 export function nearestJackable(cars, p, extra = () => true) {
   let best = null, bd = Infinity;
   for (const car of cars) {
-    if (!extra(car) || !jackable(car, p)) continue;
+    if (!jackable(car, p)) continue;
     const d = doorPoint(car), dd = Math.hypot(p.x - d.x, p.z - d.z);
-    if (dd < bd) { bd = dd; best = car; }
+    // Run a potentially more expensive caller predicate only for an in-reach
+    // candidate which could improve our current choice.
+    if (dd < bd && extra(car)) { bd = dd; best = car; }
   }
   return best;
 }

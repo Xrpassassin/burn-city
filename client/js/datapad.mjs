@@ -111,7 +111,7 @@ export function getDatapad() {
     if (force || html !== lastTrack) { lastTrack = html; trackEl.innerHTML = html; trackEl.hidden = !html; }
   }
   const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
-  function tabBtn(id, label) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.dataset.tab = id; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(tab === id)); b.addEventListener('click', () => { tab = id; render(); }); return b; }
+  function tabBtn(id, label) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.dataset.tab = id; b.setAttribute('role', 'tab'); b.addEventListener('click', () => { tab = id; render(); }); return b; }
   function render() {
     if (root.hidden || !ctx) return;
     title.textContent = 'BURN·PAD · ' + (ctx.title || area()?.name || '');
@@ -123,7 +123,9 @@ export function getDatapad() {
       if (key === questKey) return;
       questKey = key;
     } else questKey = null;
-    tabsEl.replaceChildren(tabBtn('map', 'MAP'), tabBtn('quests', 'QUESTS'), tabBtn('stats', 'STATS'));
+    // Refresh live content without detaching a focused or pressed tab.
+    if (!tabsEl.childElementCount) tabsEl.append(tabBtn('map', 'MAP'), tabBtn('quests', 'QUESTS'), tabBtn('stats', 'STATS'));
+    for (const b of tabsEl.children) b.setAttribute('aria-selected', String(tab === b.dataset.tab));
     body.replaceChildren();
     if (tab === 'map') renderMap(); else if (tab === 'quests') renderQuests(); else renderStats();
   }

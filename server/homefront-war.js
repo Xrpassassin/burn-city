@@ -12,6 +12,26 @@ const WAR_DURATION_MS = 72 * 3600 * 1000;
 const MAX_FORTIFICATIONS = 64;
 const MAX_CRATERS = 40;
 const MAX_ZOMBIES = 32;
+
+// ── Calm early pacing + settlement-development threat scaling ──
+const SPAWN_GRACE_MS = 40000;          // calm spawn-in window on join / respawn
+const SAFE_PERIMETER_EXTRA = 32;       // zombies are kept this far outside the plot boundary during grace
+const GRACE_SPAWN_FACTOR = 0.3;        // spawn chance multiplier while every online player is in grace
+const THREAT_LEVELS = Object.freeze([
+  { devLevel: 0, label: 'CALM',   speedMult: 0.62, spawnIntervalMs: 4600, nearbyCap: 4,  attackMult: 0.55 },
+  { devLevel: 1, label: 'LOW',    speedMult: 0.75, spawnIntervalMs: 3400, nearbyCap: 6,  attackMult: 0.70 },
+  { devLevel: 2, label: 'RISING', speedMult: 0.88, spawnIntervalMs: 2500, nearbyCap: 8,  attackMult: 0.82 },
+  { devLevel: 3, label: 'HIGH',   speedMult: 0.95, spawnIntervalMs: 1700, nearbyCap: 11, attackMult: 0.95 },
+  { devLevel: 4, label: 'HIGH',   speedMult: 1.05, spawnIntervalMs: 1100, nearbyCap: 14, attackMult: 1.05 },
+  { devLevel: 5, label: 'SIEGE',  speedMult: 1.12, spawnIntervalMs: 650,  nearbyCap: 18, attackMult: 1.15 },
+]);
+const SURVIVOR_ROLE_ACTIVITY = Object.freeze({
+  guard: 'Patrolling',
+  medic: 'Tending Med Bay',
+  scavenger: 'Hauling Scrap',
+  crafter: 'Working Armory',
+  artillery: 'Manning Watchtower',
+});
 const MAX_TRUCK_CRATES = 4;
 const MAX_LOOT_BAGS = 16;
 
@@ -372,6 +392,10 @@ function createHomefrontWar({ dataDir } = {}) {
   let fortSeq = 1;
   let playerSeq = 1;
   let lastCampTickAt = Date.now();
+  const graceUntilByOwner = new Map();   // ownerKey -> timestamp when the calm spawn-in window ends
+  const spawnCreditByOwner = new Map();  // ownerKey -> fractional settlement spawn credit
+  const survivorFx = [];                 // transient survivor task effects, flushed in each snap
+  let survivorFxSeq = 1;
 
   const players = new Map();
   const zombies = new Map();
@@ -702,10 +726,339 @@ function createHomefrontWar({ dataDir } = {}) {
     return z;
   }
 
+
+  // ── Settlement development → infected threat ──
+  function settlementPlot(st) {
+    return findPlot(st.activePlotId || st.plotId) || HOMEFRONT_PLOTS[0];
+  }
+
+  function ownedPlotForts(st) {
+    const pl = settlementPlot(st);
+    return (state.fortifications || []).filter(f => (f.ownerKey || f.owner) === st.owner && (!f.plotId || f.plotId === pl.id));
+  }
+
+  function computeSettlementDev(st) {
+    normalizeSettlement(st);
+    const tycoonTiers = Object.values(st.tycoonUpgrades || {}).reduce((a, v) => a + (Number(v) || 0), 0);
+    const forts = ownedPlotForts(st);
+    // The 4 preset starter pieces (gate, 2 sandbags, floodlight) don't count as development.
+    const builtForts = forts.filter(f => f.workshop).length;
+    const upgradedForts = forts.filter(f => (f.tier || 1) > 1).length;
+    const turrets = forts.filter(f => f.type === 'turret').length;
+    const extraSurvivors = Math.max(0, (st.survivors || []).length - 3);
+    const score = tycoonTiers + builtForts + upgradedForts + turrets + extraSurvivors;
+    let devLevel = 0;
+    if (score >= 16) devLevel = 5;
+    else if (score >= 11) devLevel = 4;
+    else if (score >= 7) devLevel = 3;
+    else if (score >= 4) devLevel = 2;
+    else if (score >= 1) devLevel = 1;
+    return { devLevel, score, tycoonTiers, builtForts, turrets, survivors: (st.survivors || []).length };
+  }
+
+  function threatFor(st, now = Date.now()) {
+    const dev = computeSettlementDev(st);
+    const t = THREAT_LEVELS[dev.devLevel];
+    const graceUntil = graceUntilByOwner.get(st.owner) || 0;
+    return {
+      devLevel: dev.devLevel,
+      devScore: dev.score,
+      threatLabel: t.label,
+      speedMult: t.speedMult,
+      spawnIntervalMs: t.spawnIntervalMs,
+      nearbyCap: t.nearbyCap,
+      attackMult: t.attackMult,
+      graceUntil,
+      graceActive: graceUntil > now,
+      graceRemainingMs: Math.max(0, graceUntil - now),
+    };
+  }
+
+  function activeSettlements() {
+    const out = [];
+    for (const st of Object.values(state.settlements || {})) {
+      if (!st || st.isAiRival || st.owner === 'rival-syndicate') continue;
+      if (!st.activePlotId) continue;
+      out.push(st);
+    }
+    return out;
+  }
+
+  function pushZombieOutsidePerimeter(z, pl, extra = SAFE_PERIMETER_EXTRA) {
+    const R = pl.radius + extra;
+    const dx = z.x - pl.x, dz = z.z - pl.z;
+    const d = Math.hypot(dx, dz);
+    if (d >= R) return false;
+    const nx = d < 0.01 ? 1 : dx / d;
+    const nz = d < 0.01 ? 0 : dz / d;
+    z.x = clamp(pl.x + nx * (R + 0.5), -155, 165);
+    z.z = clamp(pl.z + nz * (R + 0.5), -110, 110);
+    if (Math.hypot(z.x - pl.x, z.z - pl.z) < R) {
+      z.x = clamp(pl.x - nx * (R + 0.5), -155, 165);
+      z.z = clamp(pl.z - nz * (R + 0.5), -110, 110);
+    }
+    return true;
+  }
+
+  function keepAwayFromPlotCore(z) {
+    for (const st of activeSettlements()) {
+      const pl = settlementPlot(st);
+      pushZombieOutsidePerimeter(z, pl, 14);
+    }
+  }
+
+  // ── Survivor anchoring + role tasks ──
+  const SURVIVOR_HOME_OFFSETS = [[8, -3], [1, 6], [-3, -2], [5, 5], [-6, 2], [-7, -6], [3, 8], [7, 7]];
+
+  function anchorSurvivorsToPlot(st) {
+    const pl = settlementPlot(st);
+    let moved = false;
+    (st.survivors || []).forEach((sv, idx) => {
+      const far = !Number.isFinite(sv.x) || !Number.isFinite(sv.z) || dist2(sv.x, sv.z, pl.x, pl.z) > (pl.radius + 1) * (pl.radius + 1);
+      if (sv.plotId !== pl.id || far) {
+        const [odx, odz] = SURVIVOR_HOME_OFFSETS[idx % SURVIVOR_HOME_OFFSETS.length];
+        const w = plotLocalToWorld(pl, odx, odz, 0);
+        sv.x = w.x; sv.z = w.z;
+        sv.plotId = pl.id;
+        sv.wp = 0;
+        sv.phase = 'go';
+        moved = true;
+      }
+      if (!sv.activity) sv.activity = SURVIVOR_ROLE_ACTIVITY[sv.role] || 'On Duty';
+      if (typeof sv.yaw !== 'number') sv.yaw = 0;
+    });
+    return moved;
+  }
+
+  function beginSpawnGrace(ownerKey, now = Date.now()) {
+    const key = normalizeSettlementOwner(ownerKey);
+    if (key === 'rival-syndicate') return null;
+    const st = getSettlement(key);
+    const pl = settlementPlot(st);
+    graceUntilByOwner.set(key, now + SPAWN_GRACE_MS);
+    let pushed = 0;
+    for (const z of zombies.values()) if (pushZombieOutsidePerimeter(z, pl)) pushed++;
+    anchorSurvivorsToPlot(st);
+    return { plot: pl, pushed, graceUntil: now + SPAWN_GRACE_MS };
+  }
+
+  function pushFx(fx) {
+    survivorFx.push({ seq: survivorFxSeq++, ...fx });
+    if (survivorFx.length > 40) survivorFx.splice(0, survivorFx.length - 40);
+  }
+
+  function stepSurvivor(sv, tx, tz, speed, dt) {
+    const dx = tx - sv.x, dz = tz - sv.z;
+    const d = Math.hypot(dx, dz);
+    if (d <= 0.45) { sv.moving = false; return true; }
+    const step = Math.min(d, speed * dt);
+    sv.x += (dx / d) * step;
+    sv.z += (dz / d) * step;
+    sv.yaw = +Math.atan2(dx, dz).toFixed(2);
+    sv.moving = d - step > 0.45;
+    return d - step <= 0.45;
+  }
+
+  function clampSurvivorToPlot(sv, pl) {
+    const dx = sv.x - pl.x, dz = sv.z - pl.z;
+    const d = Math.hypot(dx, dz);
+    const maxR = pl.radius - 1.6;
+    if (d > maxR) {
+      sv.x = pl.x + (dx / d) * maxR;
+      sv.z = pl.z + (dz / d) * maxR;
+    }
+    sv.x = +sv.x.toFixed(2);
+    sv.z = +sv.z.toFixed(2);
+  }
+
+  function nearestZombieTo(x, z, range) {
+    let best = null, bestD2 = range * range;
+    for (const zz of zombies.values()) {
+      const d2 = dist2(x, z, zz.x, zz.z);
+      if (d2 < bestD2) { bestD2 = d2; best = zz; }
+    }
+    return best;
+  }
+
+  function survivorDamageZombie(sv, st, z, dmg, kind) {
+    z.hp -= dmg;
+    let killed = false;
+    if (z.hp <= 0) {
+      killed = true;
+      zombies.delete(z.id);
+      state.kills += 1;
+      scheduleSave();
+    }
+    sv.yaw = +Math.atan2(z.x - sv.x, z.z - sv.z).toFixed(2);
+    pushFx({ kind, owner: st.owner, sid: sv.id, x: sv.x, z: sv.z, tx: +z.x.toFixed(1), tz: +z.z.toFixed(1), zid: z.id, dmg, killed, hp: Math.max(0, z.hp) });
+  }
+
+  function dwell(sv, now, ms) {
+    if (!sv.workUntil) { sv.workUntil = now + ms; return false; }
+    if (now >= sv.workUntil) { sv.workUntil = 0; return true; }
+    return false;
+  }
+
+  function tickSurvivors(now, dt) {
+    for (const st of activeSettlements()) {
+      anchorSurvivorsToPlot(st);
+      const pl = settlementPlot(st);
+      const W = (dx, dz) => plotLocalToWorld(pl, dx, dz, 0);
+      const ownerPlayers = [...players.values()].filter(p => p.ownerKey === st.owner);
+      for (const sv of st.survivors || []) {
+        if (sv.roleKey !== sv.role) {
+          sv.roleKey = sv.role;
+          sv.wp = 0;
+          sv.phase = 'go';
+          sv.carrying = false;
+          sv.workUntil = 0;
+          sv.activity = SURVIVOR_ROLE_ACTIVITY[sv.role] || 'On Duty';
+        }
+        sv.nextShotAt = sv.nextShotAt || 0;
+        const role = sv.role;
+        if (role === 'guard') {
+          const target = nearestZombieTo(sv.x, sv.z, 30);
+          const posts = [[0, 13.5], [12.5, 5], [12.5, -6], [0, -13.5], [-12.5, -6], [-12.5, 5]];
+          if (target) {
+            sv.activity = 'Engaging Infected';
+            sv.yaw = +Math.atan2(target.x - sv.x, target.z - sv.z).toFixed(2);
+            sv.moving = false;
+            if (now >= sv.nextShotAt) {
+              sv.nextShotAt = now + 1500;
+              survivorDamageZombie(sv, st, target, 14, 'guard_fire');
+            }
+          } else {
+            sv.activity = 'Patrolling';
+            const [dx, dz] = posts[(sv.wp || 0) % posts.length];
+            const t = W(dx, dz);
+            if (stepSurvivor(sv, t.x, t.z, 1.7, dt)) sv.wp = ((sv.wp || 0) + 1) % posts.length;
+          }
+        } else if (role === 'medic') {
+          const hurt = ownerPlayers.find(p => !p.downed && ((typeof p.hp === 'number' && p.hp < 92) || p.bleeding)
+            && dist2(p.x, p.z, pl.x, pl.z) <= (pl.radius + 10) * (pl.radius + 10));
+          if (hurt) {
+            sv.activity = 'Treating Wounded';
+            const arrived = stepSurvivor(sv, hurt.x, hurt.z, 2.6, dt);
+            if ((arrived || dist2(sv.x, sv.z, hurt.x, hurt.z) < 12) && now >= (sv.nextHealAt || 0)) {
+              sv.nextHealAt = now + 2000;
+              hurt.hp = Math.min(100, (hurt.hp || 0) + 6);
+              hurt.bleeding = false;
+              pushFx({ kind: 'medic_heal', owner: st.owner, sid: sv.id, pid: hurt.id, x: sv.x, z: sv.z, heal: 6, hp: hurt.hp });
+            }
+          } else {
+            const posts = [[TYCOON_PADS.medbay.dx - 1.6, TYCOON_PADS.medbay.dz + 1.8], [3.2, 2.4]];
+            const [dx, dz] = posts[(sv.wp || 0) % posts.length];
+            const t = W(dx, dz);
+            sv.activity = 'Tending Med Bay';
+            if (stepSurvivor(sv, t.x, t.z, 1.3, dt) && dwell(sv, now, 3500)) sv.wp = ((sv.wp || 0) + 1) % posts.length;
+          }
+        } else if (role === 'scavenger') {
+          const nodes = [[13.5, -8], [-13, 9.5]];
+          const bin = [TYCOON_COLLECTOR.dx - 1.5, TYCOON_COLLECTOR.dz + 1.6];
+          if (sv.phase !== 'return') sv.phase = 'collect';
+          if (sv.phase === 'collect') {
+            const [dx, dz] = nodes[(sv.wp || 0) % nodes.length];
+            const t = W(dx, dz);
+            sv.activity = 'Searching Scrap';
+            sv.carrying = false;
+            if (stepSurvivor(sv, t.x, t.z, 1.6, dt) && dwell(sv, now, 2500)) { sv.phase = 'return'; sv.carrying = true; }
+          } else {
+            const t = W(bin[0], bin[1]);
+            sv.activity = 'Hauling Scrap';
+            sv.carrying = true;
+            if (stepSurvivor(sv, t.x, t.z, 1.5, dt)) {
+              const gain = 3;
+              st.stash.materials = Math.min(999, (st.stash.materials || 0) + gain);
+              state.stockpiles.frontMaterials = Math.min(999, (state.stockpiles.frontMaterials || 0) + gain);
+              sv.carrying = false;
+              sv.phase = 'collect';
+              sv.wp = ((sv.wp || 0) + 1) % nodes.length;
+              sv.activity = 'Depositing Scrap';
+              pushFx({ kind: 'scav_deposit', owner: st.owner, sid: sv.id, x: sv.x, z: sv.z, mat: gain });
+              scheduleSave();
+            }
+          }
+        } else if (role === 'crafter') {
+          const damaged = ownedPlotForts(st).filter(f => f.hp < f.maxHp).sort((a, b) => (a.hp / a.maxHp) - (b.hp / b.maxHp))[0];
+          if (damaged) {
+            sv.activity = damaged.type === 'gate' ? 'Repairing Gate' : 'Repairing Wall';
+            if (stepSurvivor(sv, damaged.x, damaged.z, 1.7, dt) || dist2(sv.x, sv.z, damaged.x, damaged.z) < 6) {
+              sv.moving = false;
+              sv.yaw = +Math.atan2(damaged.x - sv.x, damaged.z - sv.z).toFixed(2);
+              if (now >= (sv.nextRepairAt || 0)) {
+                sv.nextRepairAt = now + 2000;
+                damaged.hp = Math.min(damaged.maxHp, damaged.hp + 18);
+                pushFx({ kind: 'crafter_repair', owner: st.owner, sid: sv.id, x: sv.x, z: sv.z, fortId: damaged.id, fx: damaged.x, fz: damaged.z, hp: damaged.hp, maxHp: damaged.maxHp });
+              }
+            }
+          } else {
+            const posts = [[TYCOON_PADS.armory.dx, TYCOON_PADS.armory.dz + 2.0], [TYCOON_PADS.armory.dx + 3.2, TYCOON_PADS.armory.dz + 3.4]];
+            const [dx, dz] = posts[(sv.wp || 0) % posts.length];
+            const t = W(dx, dz);
+            sv.activity = 'Working Armory';
+            if (stepSurvivor(sv, t.x, t.z, 1.2, dt) && dwell(sv, now, 4000)) {
+              sv.wp = ((sv.wp || 0) + 1) % posts.length;
+              st.stash.ammo = Math.min(999, (st.stash.ammo || 0) + 2);
+            }
+          }
+        } else if (role === 'artillery') {
+          const post = W(TYCOON_PADS.watchtower.dx - 2.2, TYCOON_PADS.watchtower.dz + 1.2);
+          const arrived = stepSurvivor(sv, post.x, post.z, 1.6, dt);
+          const target = nearestZombieTo(pl.x, pl.z, pl.radius + 34);
+          if (target) {
+            sv.yaw = +Math.atan2(target.x - sv.x, target.z - sv.z).toFixed(2);
+            sv.activity = 'Firing Support';
+            if (arrived && now >= sv.nextShotAt) {
+              sv.nextShotAt = now + 3800;
+              survivorDamageZombie(sv, st, target, 46, 'gunner_fire');
+            }
+          } else {
+            sv.activity = 'Manning Watchtower';
+          }
+        } else {
+          sv.activity = 'On Duty';
+        }
+        clampSurvivorToPlot(sv, pl);
+      }
+    }
+  }
+
+  function spawnThreatZombie(now) {
+    const online = new Set([...players.values()].map(p => p.ownerKey));
+    for (const st of activeSettlements()) {
+      if (!online.has(st.owner)) continue;
+      const th = threatFor(st, now);
+      const pl = settlementPlot(st);
+      let credit = (spawnCreditByOwner.get(st.owner) || 0) + 500 / th.spawnIntervalMs;
+      if (th.graceActive) credit -= (500 / th.spawnIntervalMs) * (1 - GRACE_SPAWN_FACTOR);
+      const nearR = pl.radius + 48;
+      const nearby = [...zombies.values()].filter(z => dist2(z.x, z.z, pl.x, pl.z) <= nearR * nearR).length;
+      const cap = th.graceActive ? Math.min(th.nearbyCap, 3) : th.nearbyCap;
+      if (credit >= 1) {
+        if (nearby < cap && zombies.size < MAX_ZOMBIES) {
+          const ang = Math.random() * Math.PI * 2;
+          const rad = pl.radius + SAFE_PERIMETER_EXTRA + 4 + Math.random() * 10;
+          const z = spawnZombieNear({ x: pl.x + Math.cos(ang) * rad, z: pl.z + Math.sin(ang) * rad });
+          if (z) {
+            pushZombieOutsidePerimeter(z, pl, th.graceActive ? SAFE_PERIMETER_EXTRA : 12);
+            keepAwayFromPlotCore(z);
+          }
+          credit -= 1;
+        } else {
+          credit = 1;
+        }
+      }
+      spawnCreditByOwner.set(st.owner, Math.max(0, credit));
+    }
+  }
+
   function seedInitialZombies() {
     const contested = state.sectors.filter(s => s.owner !== 'human');
     const targets = contested.length ? contested : [state.sectors[3], state.sectors[4]];
-    for (let i = 0; i < 16; i++) spawnZombieNear(targets[i % targets.length]);
+    for (let i = 0; i < 16; i++) {
+      const z = spawnZombieNear(targets[i % targets.length]);
+      if (z) keepAwayFromPlotCore(z);
+    }
   }
   let lastTycoonSupplyAt = 0;
   let lastTycoonBroadcastAt = 0;
@@ -861,7 +1214,10 @@ function createHomefrontWar({ dataDir } = {}) {
     const now = Date.now();
     const st = getSettlement(ownerKey);
     st.defenseRating = computeDefenseRating(st);
+    if (!st.isAiRival) anchorSurvivorsToPlot(st);
+    const threat = threatFor(st, now);
     return {
+      threat,
       warNumber: state.warNumber,
       startedAt: state.startedAt,
       endsAt: state.endsAt,
@@ -899,7 +1255,8 @@ function createHomefrontWar({ dataDir } = {}) {
       fortifications: state.fortifications,
       destroyedRoofs: state.destroyedRoofs,
       craters: state.craters,
-      settlement: st,
+      settlement: { ...st, devLevel: threat.devLevel, threatLabel: threat.threatLabel, threat },
+      survivorsByOwner: activeSettlements().map(o => ({ owner: o.owner, survivors: publicSurvivors(o) })),
       lootBags: state.lootBags || [],
       worldLoot: (state.worldLoot || []).filter(l => !l.takenAt || now - l.takenAt > 90000),
       nests: (state.nests || []).map(n => {
@@ -921,6 +1278,14 @@ function createHomefrontWar({ dataDir } = {}) {
         yaw: +z.yaw.toFixed(2), hp: z.hp, maxHp: z.maxHp, spotted: z.spottedUntil > now,
       })),
     };
+  }
+
+  function publicSurvivors(st) {
+    return (st.survivors || []).map(sv => ({
+      id: sv.id, role: sv.role, x: +Number(sv.x).toFixed(2), z: +Number(sv.z).toFixed(2),
+      yaw: +(sv.yaw || 0).toFixed(2), activity: sv.activity || SURVIVOR_ROLE_ACTIVITY[sv.role] || 'On Duty',
+      carrying: !!sv.carrying, moving: !!sv.moving,
+    }));
   }
 
   function checkWarRollover(now = Date.now()) {
@@ -1239,6 +1604,14 @@ function createHomefrontWar({ dataDir } = {}) {
       return { ok: true, revives: state.revives };
     }
 
+    if (type === 'spawn_grace') {
+      const key = normalizeSettlementOwner(action.owner || actor);
+      const g = beginSpawnGrace(key, now);
+      if (!g) return { ok: false, error: 'not_found' };
+      const st = getSettlement(key);
+      return { ok: true, graceUntil: g.graceUntil, pushed: g.pushed, plot: { id: g.plot.id, x: g.plot.x, z: g.plot.z }, threat: threatFor(st, now), settlement: st };
+    }
+
     if (type === 'recruit_survivor') {
       const st = getSettlement(action.owner || actor);
       const sid = String(action.survivorId || '');
@@ -1253,9 +1626,15 @@ function createHomefrontWar({ dataDir } = {}) {
         trait: stranded.trait || 'Survivor',
         role,
         hp: 100,
-        x: -114 + (Math.random() - 0.5) * 14,
-        z: (Math.random() - 0.5) * 16,
+        x: 0,
+        z: 0,
       };
+      {
+        const rpl = settlementPlot(st);
+        const rw = plotLocalToWorld(rpl, (Math.random() - 0.5) * 8, 3 + Math.random() * 4, 0);
+        recruited.x = rw.x; recruited.z = rw.z; recruited.plotId = rpl.id;
+        recruited.activity = SURVIVOR_ROLE_ACTIVITY[role] || 'On Duty';
+      }
       st.survivors.push(recruited);
       st.defenseRating = computeDefenseRating(st);
       scheduleSave();
@@ -1271,6 +1650,8 @@ function createHomefrontWar({ dataDir } = {}) {
       const sv = st.survivors.find(s => s.id === sid);
       if (!sv) return { ok: false, error: 'not_found' };
       sv.role = role;
+      sv.roleKey = null; // forces the survivor tick to adopt the new role's activity & waypoint immediately
+      sv.activity = SURVIVOR_ROLE_ACTIVITY[role] || 'On Duty';
       st.defenseRating = computeDefenseRating(st);
       scheduleSave();
       return { ok: true, survivor: sv, settlement: st };
@@ -1755,6 +2136,20 @@ function createHomefrontWar({ dataDir } = {}) {
     return { ok: false, error: 'unknown_action' };
   }
 
+  function isGraceActiveSafe(ownerKey, now) {
+    return (graceUntilByOwner.get(ownerKey) || 0) > now;
+  }
+  function graceSlow(z, now) {
+    for (const p of players.values()) {
+      if (!isGraceActiveSafe(p.ownerKey, now)) continue;
+      const gst = state.settlements && state.settlements[p.ownerKey];
+      if (!gst) continue;
+      const gpl = settlementPlot(gst);
+      if (dist2(z.x, z.z, gpl.x, gpl.z) < (gpl.radius + 70) * (gpl.radius + 70)) return 0.7;
+    }
+    return 1;
+  }
+
   function tick(now = Date.now()) {
     checkWarRollover(now);
 
@@ -1764,14 +2159,24 @@ function createHomefrontWar({ dataDir } = {}) {
 
     const bloodMoon = (state.bloodMoonUntil || 0) > now;
     const targetZombies = bloodMoon ? 26 : 20;
-    if (players.size > 0 && zombies.size < targetZombies) {
+    const onlineOwners = [...new Set([...players.values()].map(p => p.ownerKey))].filter(k => k !== 'rival-syndicate');
+    const onlineThreats = onlineOwners.map(k => threatFor(getSettlement(k), now));
+    const topThreat = onlineThreats.length ? onlineThreats.reduce((a, b) => (b.devLevel > a.devLevel ? b : a)) : THREAT_LEVELS[0];
+    const allInGrace = onlineThreats.length > 0 && onlineThreats.every(t => t.graceActive);
+    const ambientCap = Math.min(targetZombies, Math.max(6, topThreat.nearbyCap + 4));
+    const ambientChance = Math.min(1, 1400 / topThreat.spawnIntervalMs) * (allInGrace ? GRACE_SPAWN_FACTOR : 1);
+    if (players.size > 0 && zombies.size < ambientCap && Math.random() < ambientChance) {
       const spawnSectors = state.sectors.filter(s => s.owner !== 'human');
       const pick = bloodMoon
         ? { x: -84, z: (Math.random() - 0.5) * 32 }
         : (spawnSectors.length ? spawnSectors[Math.floor(Math.random() * spawnSectors.length)] : state.sectors[4]);
       const z = spawnZombieNear(pick);
+      if (z) keepAwayFromPlotCore(z);
       if (z && bloodMoon) { z.alertX = -110; z.alertZ = 0; z.alertUntil = now + 35000; }
     }
+    if (players.size > 0) spawnThreatZombie(now);
+
+    tickSurvivors(now, 0.5);
 
     // Periodic settlement production (Garden Plot, Ammo Workbench, Scavenger & Crafter survivors)
     if (now - lastCampTickAt >= 15000) {
@@ -1956,11 +2361,54 @@ function createHomefrontWar({ dataDir } = {}) {
           break;
         }
       }
-      if (d > 1.8 && !blockedByGate) {
-        const spd = z.speed * nightSpeedMult;
-        z.x = clamp(z.x + (dx / d) * spd * dt, -155, 165);
-        z.z = clamp(z.z + (dz / d) * spd * dt, -110, 110);
-        z.yaw = Math.atan2(dx, dz);
+      // Development-scaled speed: use the threat of the chased player's settlement (or nearest active settlement).
+      let threatSt = null;
+      if (bestD2 !== Infinity) {
+        let bd = Infinity;
+        for (const p of pList) {
+          const dd = dist2(z.x, z.z, p.x, p.z);
+          if (dd < bd) { bd = dd; threatSt = state.settlements && state.settlements[p.ownerKey]; }
+        }
+      }
+      if (!threatSt) {
+        let bd = Infinity;
+        for (const st of activeSettlements()) {
+          const pl = settlementPlot(st);
+          const dd = dist2(z.x, z.z, pl.x, pl.z);
+          if (dd < bd) { bd = dd; threatSt = st; }
+        }
+      }
+      const devSpeedMult = threatSt && !threatSt.isAiRival ? THREAT_LEVELS[computeSettlementDev(threatSt).devLevel].speedMult : 1;
+      // Calm spawn-in window: hold zombies outside the safe perimeter of a freshly spawned player's plot.
+      let heldByGrace = false;
+      for (const p of pList) {
+        if (!isGraceActiveSafe(p.ownerKey, now)) continue;
+        const gst = state.settlements && state.settlements[p.ownerKey];
+        if (!gst) continue;
+        const gpl = settlementPlot(gst);
+        const R = gpl.radius + SAFE_PERIMETER_EXTRA;
+        if (dist2(z.x, z.z, gpl.x, gpl.z) < (R + 3) * (R + 3) || dist2(tx, tz, gpl.x, gpl.z) < R * R) {
+          if (dist2(tx, tz, gpl.x, gpl.z) < R * R) {
+            // Wander along the perimeter instead of pressing into the camp.
+            const a = Math.atan2(z.z - gpl.z, z.x - gpl.x) + 0.35;
+            tx = gpl.x + Math.cos(a) * (R + 4);
+            tz = gpl.z + Math.sin(a) * (R + 4);
+          }
+          if (dist2(z.x, z.z, gpl.x, gpl.z) < R * R) { pushZombieOutsidePerimeter(z, gpl); heldByGrace = true; }
+        }
+      }
+      const ndx = tx - z.x, ndz = tz - z.z;
+      const nd = Math.hypot(ndx, ndz) || 1;
+      if (nd > 1.8 && !blockedByGate && !heldByGrace) {
+        const spd = z.speed * nightSpeedMult * devSpeedMult * (graceSlow(z, now));
+        z.x = clamp(z.x + (ndx / nd) * spd * dt, -155, 165);
+        z.z = clamp(z.z + (ndz / nd) * spd * dt, -110, 110);
+        z.yaw = Math.atan2(ndx, ndz);
+        for (const p of pList) {
+          if (!isGraceActiveSafe(p.ownerKey, now)) continue;
+          const gst = state.settlements && state.settlements[p.ownerKey];
+          if (gst) pushZombieOutsidePerimeter(z, settlementPlot(gst));
+        }
       }
     }
 
@@ -1987,7 +2435,15 @@ function createHomefrontWar({ dataDir } = {}) {
         tr: [+state.truck.x.toFixed(1), +state.truck.z.toFixed(1), +state.truck.rotY.toFixed(2), state.truck.driverId, state.truck.crates],
         z: [...zombies.values()].map(z => [z.id, z.type[0], +z.x.toFixed(1), +z.z.toFixed(1), +z.yaw.toFixed(2), z.hp, z.spottedUntil > now ? 1 : 0]),
         p: [...players.values()].map(p => [p.id, p.cls[0], +p.x.toFixed(1), +p.y.toFixed(1), +p.z.toFixed(1), +p.yaw.toFixed(2), p.downed ? 1 : 0, p.carrying ? p.carrying[0] : '']),
+        sv: activeSettlements().map(o => [o.owner, publicSurvivors(o)]),
+        th: [...new Set([...players.values()].map(p => p.ownerKey))].map(k => {
+          const t = threatFor(getSettlement(k), now);
+          return [k, t.devLevel, t.threatLabel, t.speedMult, t.attackMult, t.graceActive ? Math.ceil(t.graceRemainingMs / 1000) : 0];
+        }),
+        fx: survivorFx.splice(0, survivorFx.length),
       });
+    } else if (survivorFx.length) {
+      survivorFx.length = 0;
     }
   }
 
@@ -2014,6 +2470,11 @@ function createHomefrontWar({ dataDir } = {}) {
     if (ownerKey !== 'rival-syndicate') {
       const stJoin = getSettlement(ownerKey);
       if (!stJoin.activePlotId) claimPlotForOwner(ownerKey);
+      const g = beginSpawnGrace(ownerKey, Date.now());
+      if (g) {
+        const spawn = plotLocalToWorld(g.plot, 0, 4, 0);
+        p.x = spawn.x; p.z = spawn.z;
+      }
     }
     try { ws.send(JSON.stringify({ t: 'init', id, war: publicState(ownerKey) })); } catch {}
 
@@ -2031,6 +2492,8 @@ function createHomefrontWar({ dataDir } = {}) {
         if (m.cls && ['rifleman', 'engineer', 'scout', 'medic'].includes(m.cls)) p.cls = m.cls;
         if (typeof m.downed === 'boolean') p.downed = m.downed;
         if (typeof m.crouch === 'boolean') p.crouching = m.crouch;
+        if (Number.isFinite(m.hp)) p.hp = clamp(m.hp, 0, 100);
+        if (typeof m.bleeding === 'boolean') p.bleeding = m.bleeding;
         if (Number.isFinite(m.night)) p.nightFactor = clamp(m.night, 0, 1);
         if (m.carrying === null || m.carrying === 'supply' || m.carrying === 'shell') p.carrying = m.carrying;
       } else if (m.t === 'shot') {
@@ -2094,7 +2557,7 @@ function createHomefrontWar({ dataDir } = {}) {
 
   return {
     start, stop, flush, tick, attachWs, handleHttp, applyAction, publicState, claimPlotForOwner, releasePlotForOwner,
-    getState: () => state,
+    getState: () => state, beginSpawnGrace, threatFor: (ownerKey, now) => threatFor(getSettlement(ownerKey), now),
     FORT_COSTS, FORT_HP, FORT_TIER_MULT, FORT_UPGRADE_COSTS, VEHICLE_COSTS, ATTACHMENTS, SURVIVOR_ROLES, DESTRUCTIBLE_ROOFS, WAR_DURATION_MS,
     TYCOON_PADS, WORKSHOP_ITEMS,
   };

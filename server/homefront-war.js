@@ -48,6 +48,39 @@ const FORT_TIER_NAMES = Object.freeze({ 1: 'Wood / Sandbag', 2: 'Scrap Metal', 3
 const FORT_UPGRADE_COSTS = Object.freeze({ 2: 35, 3: 65 });
 const FORT_REPAIR_COST = 10;
 
+// ── Roblox-Tycoon base upgrade pads (plot-local offsets) ──
+const TYCOON_PADS = Object.freeze({
+  extractor:  { name: 'SCRAP EXTRACTOR',               dx: -9,  dz: -4, costs: [35, 70, 120] },
+  generator:  { name: 'POWER GENERATOR',               dx: -4,  dz: -9, costs: [45, 85, 140] },
+  armory:     { name: 'ARMORY & AMMO PRESS',           dx: 2,   dz: -9, costs: [40, 80, 130] },
+  medbay:     { name: 'MED BAY & HYDROPONICS',         dx: 9,   dz: -5, costs: [40, 80, 130] },
+  watchtower: { name: 'WATCHTOWER & PERIMETER GRID',   dx: 10,  dz: 3,  costs: [50, 95, 150] },
+  vehicle:    { name: 'VEHICLE ASSEMBLY PAD',          dx: -10, dz: 7,  costs: [55, 100, 160] },
+});
+const TYCOON_COLLECTOR = Object.freeze({ dx: -9, dz: 0.5 });
+const TYCOON_MAX_TIER = 3;
+const TYCOON_COLLECTOR_CAP = 250;
+const TYCOON_EXTRACT_RATE = Object.freeze([0, 0.35, 0.7, 1.15]);
+
+// ── Fallout 4 Workshop free-placement catalog (any class, own plot only) ──
+const WORKSHOP_ITEMS = Object.freeze({
+  barricade:     { cost: 18, hp: 220, label: 'Wood Barricade' },
+  scrapwall:     { cost: 28, hp: 320, label: 'Scrap Metal Wall' },
+  bunkerwall:    { cost: 42, hp: 460, label: 'Concrete Bunker Wall' },
+  gate:          { cost: 45, hp: 460, label: 'Fortified Gate' },
+  watchplatform: { cost: 50, hp: 320, label: 'Watchtower Platform' },
+  sandbag:       { cost: 25, hp: 260, label: 'Sandbag Emplacement' },
+  turret:        { cost: 75, hp: 280, label: 'Auto-Turret' },
+  floodlight:    { cost: 35, hp: 160, label: 'Floodlight Pole' },
+  wire:          { cost: 20, hp: 180, label: 'Barbed Wire Strip' },
+  stashbox:      { cost: 22, hp: 180, label: 'Supply Crate / Stash Box' },
+  workbench:     { cost: 55, hp: 240, label: 'Ammo Workbench' },
+  garden:        { cost: 40, hp: 180, label: 'Garden Plot' },
+  campfire:      { cost: 16, hp: 140, label: 'Campfire / Burn Barrel' },
+  floor:         { cost: 12, hp: 200, label: 'Wooden Floor / Foundation' },
+});
+const WORKSHOP_REFUND_RATE = 0.75;
+
 const ATTACHMENTS = Object.freeze(['suppressor', 'ext_mag', 'optic']);
 const SURVIVOR_ROLES = Object.freeze(['guard', 'scavenger', 'medic', 'crafter', 'artillery']);
 
@@ -202,6 +235,13 @@ function normalizeSettlement(st) {
   if (st.activePlotId === undefined) st.activePlotId = st.plotId || null;
   if (!st.plotId) st.plotId = st.activePlotId || 'plot-1';
   if (!Array.isArray(st.savedForts)) st.savedForts = null;
+  if (!st.tycoonUpgrades || typeof st.tycoonUpgrades !== 'object') st.tycoonUpgrades = {};
+  for (const k of Object.keys(TYCOON_PADS)) {
+    const v = Math.floor(Number(st.tycoonUpgrades[k]) || 0);
+    st.tycoonUpgrades[k] = clamp(v, 0, TYCOON_MAX_TIER);
+  }
+  if (typeof st.tycoonCollector !== 'number' || !Number.isFinite(st.tycoonCollector)) st.tycoonCollector = 0;
+  if (typeof st.tycoonCollectorAt !== 'number' || !Number.isFinite(st.tycoonCollectorAt)) st.tycoonCollectorAt = 0;
   if (typeof st.lastSiphonedAt !== 'number') st.lastSiphonedAt = 0;
   const defaultTraits = { guard: 'Sharpshooter', medic: 'Field Medic', scavenger: 'Scavenger', crafter: 'Quartermaster', artillery: 'Gunner' };
   for (const sv of (st.survivors || [])) {
@@ -527,6 +567,8 @@ function createHomefrontWar({ dataDir } = {}) {
         maxHp: f.maxHp,
         ammo: f.ammo,
         open: !!f.open,
+        workshop: !!f.workshop,
+        paid: typeof f.paid === 'number' ? f.paid : undefined,
       };
     });
     st.savedForts = localList;
@@ -561,6 +603,8 @@ function createHomefrontWar({ dataDir } = {}) {
       };
       if (tpl.type === 'turret') fort.ammo = typeof tpl.ammo === 'number' ? tpl.ammo : 60;
       if (tpl.type === 'gate') fort.open = !!tpl.open;
+      if (tpl.workshop) fort.workshop = true;
+      if (typeof tpl.paid === 'number') fort.paid = tpl.paid;
       state.fortifications.push(fort);
       spawned.push(fort);
     }
@@ -663,6 +707,153 @@ function createHomefrontWar({ dataDir } = {}) {
     const targets = contested.length ? contested : [state.sectors[3], state.sectors[4]];
     for (let i = 0; i < 16; i++) spawnZombieNear(targets[i % targets.length]);
   }
+  let lastTycoonSupplyAt = 0;
+  let lastTycoonBroadcastAt = 0;
+
+  function accrueTycoonCollectors(now = Date.now()) {
+    for (const st of Object.values(state.settlements || {})) {
+      if (!st) continue;
+      normalizeSettlement(st);
+      const tier = st.tycoonUpgrades.extractor || 0;
+      if (!st.tycoonCollectorAt) { st.tycoonCollectorAt = now; continue; }
+      const last = st.tycoonCollectorAt;
+      const dt = Math.max(0, (now - last) / 1000);
+      st.tycoonCollectorAt = now;
+      if (tier <= 0 || dt <= 0) continue;
+      const gen = st.tycoonUpgrades.generator || 0;
+      const rate = TYCOON_EXTRACT_RATE[tier] * (1 + 0.2 * gen);
+      const before = st.tycoonCollector || 0;
+      st.tycoonCollector = Math.min(TYCOON_COLLECTOR_CAP, before + rate * dt);
+      if (Math.floor(st.tycoonCollector) !== Math.floor(before)) scheduleSave();
+    }
+  }
+
+  function ownerPlot(ownerKey) {
+    const st = getSettlement(ownerKey);
+    if ((!st.activePlotId || !findPlot(st.activePlotId)) && st.owner !== 'rival-syndicate') claimPlotForOwner(st.owner);
+    return { st, pl: findPlot(st.activePlotId) };
+  }
+
+  function tycoonSnapshot(st) {
+    return { tycoonUpgrades: { ...st.tycoonUpgrades }, tycoonCollector: Math.floor(st.tycoonCollector || 0) };
+  }
+
+  function applyTycoonWorkshopAction(type, action, actor, now) {
+    const key = normalizeSettlementOwner(action.owner || action.ownerKey || actor);
+    const { st, pl } = ownerPlot(key);
+    if (!pl) return { ok: false, error: 'no_plot' };
+    accrueTycoonCollectors(now);
+    const mats = () => state.stockpiles.frontMaterials;
+
+    if (type === 'tycoon_buy') {
+      const pad = String(action.pad || '');
+      const def = TYCOON_PADS[pad];
+      if (!def) return { ok: false, error: 'invalid_pad' };
+      const tier = st.tycoonUpgrades[pad] || 0;
+      if (tier >= TYCOON_MAX_TIER) return { ok: false, error: 'max_tier', pad, tier };
+      const cost = def.costs[tier];
+      if (mats() < cost) return { ok: false, error: 'insufficient_materials', needed: cost, have: mats(), pad };
+      state.stockpiles.frontMaterials -= cost;
+      st.tycoonUpgrades[pad] = tier + 1;
+      scheduleSave();
+      broadcast({ t: 'tycoon_update', ownerKey: st.owner, ...tycoonSnapshot(st), stockpiles: state.stockpiles });
+      return { ok: true, pad, tier: tier + 1, cost, name: def.name, stockpiles: state.stockpiles, settlement: st, ...tycoonSnapshot(st) };
+    }
+
+    if (type === 'tycoon_collect') {
+      const amount = Math.floor(st.tycoonCollector || 0);
+      if ((st.tycoonUpgrades.extractor || 0) <= 0) return { ok: false, error: 'extractor_not_built' };
+      if (amount <= 0) return { ok: false, error: 'collector_empty', collected: 0 };
+      st.tycoonCollector = +((st.tycoonCollector || 0) - amount).toFixed(2);
+      state.stockpiles.frontMaterials = Math.min(999, state.stockpiles.frontMaterials + amount);
+      scheduleSave();
+      broadcast({ t: 'tycoon_update', ownerKey: st.owner, ...tycoonSnapshot(st), stockpiles: state.stockpiles });
+      return { ok: true, collected: amount, stockpiles: state.stockpiles, settlement: st, ...tycoonSnapshot(st) };
+    }
+
+    const owned = () => state.fortifications.filter(f => (f.ownerKey || f.owner) === st.owner && f.plotId === pl.id);
+    const insidePlot = (x, z) => dist2(x, z, pl.x, pl.z) <= (pl.radius - 1.0) * (pl.radius - 1.0);
+    const overlaps = (x, z, ftype, ignoreId) => {
+      if (ftype === 'floor') return false;
+      for (const f of owned()) {
+        if (f.id === ignoreId || f.type === 'floor') continue;
+        if (dist2(x, z, f.x, f.z) < 1.5 * 1.5) return true;
+      }
+      for (const d of [...Object.values(TYCOON_PADS), TYCOON_COLLECTOR]) {
+        const w = plotLocalToWorld(pl, d.dx, d.dz, 0);
+        if (dist2(x, z, w.x, w.z) < 1.8 * 1.8) return true;
+      }
+      return false;
+    };
+    const findOwned = (id) => owned().find(f => f.id === String(id || ''));
+    const normRot = (v) => +((((Number(v) || 0) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)).toFixed(3);
+
+    if (type === 'workshop_place') {
+      const item = String(action.item || action.fortType || '');
+      const def = WORKSHOP_ITEMS[item];
+      if (!def) return { ok: false, error: 'invalid_item' };
+      if (state.fortifications.length >= MAX_FORTIFICATIONS) return { ok: false, error: 'fort_limit' };
+      const x = Number(action.x), z = Number(action.z);
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return { ok: false, error: 'bad_position' };
+      if (!insidePlot(x, z)) return { ok: false, error: 'out_of_bounds' };
+      if (overlaps(x, z, item, null)) return { ok: false, error: 'overlapping' };
+      if (mats() < def.cost) return { ok: false, error: 'insufficient_materials', needed: def.cost, have: mats() };
+      state.stockpiles.frontMaterials -= def.cost;
+      const fort = {
+        id: 'w-' + (fortSeq++) + '-' + crypto.randomBytes(2).toString('hex'),
+        type: item,
+        tier: 1,
+        x: +x.toFixed(2),
+        z: +z.toFixed(2),
+        rotY: normRot(action.rotY),
+        hp: def.hp,
+        maxHp: def.hp,
+        owner: st.owner,
+        ownerKey: st.owner,
+        plotId: pl.id,
+        workshop: true,
+        paid: def.cost,
+        builtAt: now,
+      };
+      if (item === 'turret') fort.ammo = 60;
+      if (item === 'gate') fort.open = false;
+      state.fortifications.push(fort);
+      savePlotFortsToAccount(st.owner);
+      broadcast({ t: 'fort_add', fort, stockpiles: state.stockpiles });
+      return { ok: true, fort, cost: def.cost, stockpiles: state.stockpiles };
+    }
+
+    if (type === 'workshop_move') {
+      const fort = findOwned(action.fortId);
+      if (!fort) return { ok: false, error: 'not_found' };
+      const x = action.x === undefined ? fort.x : Number(action.x);
+      const z = action.z === undefined ? fort.z : Number(action.z);
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return { ok: false, error: 'bad_position' };
+      if (!insidePlot(x, z)) return { ok: false, error: 'out_of_bounds' };
+      if (overlaps(x, z, fort.type, fort.id)) return { ok: false, error: 'overlapping' };
+      fort.x = +x.toFixed(2);
+      fort.z = +z.toFixed(2);
+      if (action.rotY !== undefined) fort.rotY = normRot(action.rotY);
+      savePlotFortsToAccount(st.owner);
+      broadcast({ t: 'fort_update', fort });
+      return { ok: true, fort };
+    }
+
+    if (type === 'workshop_scrap') {
+      const fort = findOwned(action.fortId);
+      if (!fort) return { ok: false, error: 'not_found' };
+      const base = typeof fort.paid === 'number' ? fort.paid : (WORKSHOP_ITEMS[fort.type]?.cost ?? FORT_COSTS[fort.type] ?? 20);
+      const tierBonus = ((fort.tier || 1) - 1) * 20;
+      const refund = Math.floor((base + tierBonus) * WORKSHOP_REFUND_RATE);
+      state.fortifications = state.fortifications.filter(f => f.id !== fort.id);
+      state.stockpiles.frontMaterials = Math.min(999, state.stockpiles.frontMaterials + refund);
+      savePlotFortsToAccount(st.owner);
+      broadcast({ t: 'forts_sync', fortifications: state.fortifications, stockpiles: state.stockpiles });
+      return { ok: true, removedFortId: fort.id, refund, stockpiles: state.stockpiles };
+    }
+    return { ok: false, error: 'bad_action' };
+  }
+
   seedInitialZombies();
   ensureRivalOutpost();
 
@@ -1309,12 +1500,19 @@ function createHomefrontWar({ dataDir } = {}) {
       const vType = String(action.vehicleType || '');
       const cost = VEHICLE_COSTS[vType];
       if (cost === undefined || vType === 'truck') return { ok: false, error: 'invalid_vehicle' };
-      const unlocked = st.unlockedBlueprints || ['truck', 'bike'];
+      const tierVeh = (st.tycoonUpgrades && st.tycoonUpgrades.vehicle) || 0;
+      const unlocked = [...(st.unlockedBlueprints || ['truck', 'bike'])];
+      if (tierVeh >= 1) unlocked.push('bike');
+      if (tierVeh >= 2) unlocked.push('car');
+      if (tierVeh >= 3) unlocked.push('tank', 'aircraft');
       if (!unlocked.includes(vType)) return { ok: false, error: 'blueprint_locked', vehicleType: vType };
-      if (state.stockpiles.frontMaterials < cost) return { ok: false, error: 'insufficient_materials', needed: cost, have: state.stockpiles.frontMaterials };
+      const vehTier = (st.tycoonUpgrades && st.tycoonUpgrades.vehicle) || 0;
+      const finalVehCost = Math.max(0, cost - Math.round(cost * 0.08 * vehTier));
+      if (state.stockpiles.frontMaterials < finalVehCost) return { ok: false, error: 'insufficient_materials', needed: finalVehCost, have: state.stockpiles.frontMaterials };
       if (!state.vehicles) state.vehicles = [];
       if (state.vehicles.length >= 10) state.vehicles.shift();
-      state.stockpiles.frontMaterials -= cost;
+      state.stockpiles.frontMaterials -= finalVehCost;
+      st.lastVehicleBuiltAt = now;
       const maxHp = vType === 'tank' ? 500 : vType === 'car' ? 280 : vType === 'aircraft' ? 240 : 140;
       const veh = {
         id: 'v-' + vType + '-' + crypto.randomBytes(2).toString('hex'),
@@ -1416,6 +1614,10 @@ function createHomefrontWar({ dataDir } = {}) {
     }
 
 
+
+    if (type === 'tycoon_buy' || type === 'tycoon_collect' || type === 'workshop_place' || type === 'workshop_move' || type === 'workshop_scrap') {
+      return applyTycoonWorkshopAction(type, action, actor, now);
+    }
 
     if (type === 'claim_plot') {
       const key = String(action.owner || actor || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'default';
@@ -1598,9 +1800,51 @@ function createHomefrontWar({ dataDir } = {}) {
       }
     }
 
+    // Tycoon base production: Scrap Extractor fills the Collector Bin; Armory & Med Bay stock supplies
+    accrueTycoonCollectors(now);
+    if (now - lastTycoonSupplyAt >= 15000) {
+      lastTycoonSupplyAt = now;
+      for (const st of Object.values(state.settlements || {})) {
+        normalizeSettlement(st);
+        const up = st.tycoonUpgrades;
+        if (!st.activePlotId) continue;
+        if (up.armory > 0) st.stash.ammo = Math.min(999, (st.stash.ammo || 0) + up.armory * 6);
+        if (up.medbay > 0) {
+          st.stash.bandages = Math.min(99, (st.stash.bandages || 0) + up.medbay);
+          st.food = Math.min(100, (st.food || 0) + up.medbay * 2);
+          st.water = Math.min(100, (st.water || 0) + up.medbay * 2);
+          const pl = findPlot(st.activePlotId);
+          if (pl) {
+            const mb = plotLocalToWorld(pl, TYCOON_PADS.medbay.dx, TYCOON_PADS.medbay.dz, 0);
+            for (const p of players.values()) {
+              if (p.ownerKey === st.owner && !p.downed && dist2(p.x, p.z, mb.x, mb.z) <= 25) {
+                p.hp = Math.min(100, (p.hp || 100) + 4 * up.medbay);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (players.size > 0 && now - lastTycoonBroadcastAt >= 2000) {
+      lastTycoonBroadcastAt = now;
+      for (const p of players.values()) {
+        const st = state.settlements && state.settlements[p.ownerKey];
+        if (!st || !st.tycoonUpgrades || !(st.tycoonUpgrades.extractor > 0)) continue;
+        try {
+          p.ws.send(JSON.stringify({ t: 'tycoon_update', ownerKey: st.owner, ...tycoonSnapshot(st) }));
+        } catch {}
+      }
+    }
+
     // Auto-Turret defense fire!
     for (const f of state.fortifications) {
       if (f.type !== 'turret' || f.hp <= 0 || (f.ammo || 0) <= 0) continue;
+      {
+        const ownerSt = f.ownerKey && state.settlements ? state.settlements[f.ownerKey] : null;
+        const genTier = ownerSt && ownerSt.tycoonUpgrades ? (ownerSt.tycoonUpgrades.generator || 0) : 0;
+        f.poweredTurretTier = genTier;
+      }
       let nearest = null;
       let bestD2 = 28 * 28;
       for (const z of zombies.values()) {
@@ -1608,8 +1852,16 @@ function createHomefrontWar({ dataDir } = {}) {
         if (d2 < bestD2) { bestD2 = d2; nearest = z; }
       }
       if (nearest) {
-        const dmg = 24 + ((f.tier || 1) - 1) * 10;
-        f.ammo = Math.max(0, (f.ammo || 60) - 1);
+        let burst = 1;
+        if (f.poweredTurretTier > 0) {
+          f.powerCharge = (f.powerCharge || 0) + 0.25 * f.poweredTurretTier;
+          if (f.powerCharge >= 1 && f.ammo >= 2) {
+            f.powerCharge -= 1;
+            burst = 2;
+          }
+        }
+        const dmg = (24 + ((f.tier || 1) - 1) * 10) * burst;
+        f.ammo = Math.max(0, (f.ammo || 60) - burst);
         f.rotY = +Math.atan2(nearest.x - f.x, nearest.z - f.z).toFixed(2);
         nearest.hp -= dmg;
         let killed = false;
@@ -1759,6 +2011,10 @@ function createHomefrontWar({ dataDir } = {}) {
       hp: 100, downed: false, carrying: null, lastSeen: Date.now(),
     };
     players.set(id, p);
+    if (ownerKey !== 'rival-syndicate') {
+      const stJoin = getSettlement(ownerKey);
+      if (!stJoin.activePlotId) claimPlotForOwner(ownerKey);
+    }
     try { ws.send(JSON.stringify({ t: 'init', id, war: publicState(ownerKey) })); } catch {}
 
     ws.on('message', raw => {
@@ -1840,6 +2096,7 @@ function createHomefrontWar({ dataDir } = {}) {
     start, stop, flush, tick, attachWs, handleHttp, applyAction, publicState, claimPlotForOwner, releasePlotForOwner,
     getState: () => state,
     FORT_COSTS, FORT_HP, FORT_TIER_MULT, FORT_UPGRADE_COSTS, VEHICLE_COSTS, ATTACHMENTS, SURVIVOR_ROLES, DESTRUCTIBLE_ROOFS, WAR_DURATION_MS,
+    TYCOON_PADS, WORKSHOP_ITEMS,
   };
 }
 
@@ -1850,6 +2107,8 @@ module.exports = {
   FORT_TIER_MULT,
   FORT_UPGRADE_COSTS,
   VEHICLE_COSTS,
+  TYCOON_PADS,
+  WORKSHOP_ITEMS,
   ATTACHMENTS,
   SURVIVOR_ROLES,
   DESTRUCTIBLE_ROOFS,

@@ -66,6 +66,7 @@ export function createWarTouchControls(app) {
         ${btn('hf-t-tool', 'TOOL')}
         ${btn('hf-t-siege', 'SIEGE')}
         ${btn('hf-t-breach-tac', 'BREACH')}
+        ${btn('hf-t-build', 'BUILD')}
       </div>
     </div>
     <div id="hf-joy" aria-label="Movement joystick"><i id="hf-knob"></i></div>
@@ -296,6 +297,7 @@ export function createWarTouchControls(app) {
   tap(root.querySelector('#hf-t-drone'), () => app.toggleReconDrone?.());
   tap(root.querySelector('#hf-t-breach'), () => app.plantBreachCharge?.());
   tap(root.querySelector('#hf-t-breach-tac'), () => app.plantBreachCharge?.());
+  tap(root.querySelector('#hf-t-build'), () => app.tycoon?.toggle());
   // Tapping the world closes the TAC drawer.
   canvas?.addEventListener('pointerdown', () => { if (state.tacOpen) setTac(false); });
 

@@ -20,7 +20,7 @@ const read=()=>p.evaluate(()=>{const e=document.querySelector('#skGear'),card=e?
 try{
  await p.goto(origin+'/?mode=explore&pos=205,-614,0&q=low&noenv=1&noguide=1&live=0&noaegis=1&notrack=1&synccompile=1&skybox=0&space=0&spacetest=1&spacegame=0&gof=0&spacemmo=0',{waitUntil:'domcontentloaded'});
  await p.waitForFunction(()=>window.__ready&&window.__skate&&window.__skateGear&&document.querySelector('#loader.done')&&window.__city.P.onGround,null,{timeout:150000});
- if(touch)await press('#gbSkate');else await p.keyboard.press('b');
+ if(touch){if(!await p.locator('#gbSkate').isVisible())await press('#gbTravelOpen');await press('#gbSkate');}else await p.keyboard.press('b');
  await p.waitForFunction(()=>window.__skate.active&&window.__skate.board?.visible&&document.getElementById('skGearBtn').getClientRects().length);
  if(touch)await press('#skGearBtn');else await p.keyboard.press('g');
  await p.waitForFunction(()=>!!window.__skateGear.ui()&&document.querySelector('#skGear .sg-view').width>1);

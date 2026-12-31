@@ -1970,16 +1970,68 @@ let RAILS=null;function railPts(){if(RAILS)return RAILS;RAILS=[];for(const n of 
 const JET={on:false,f:1,thr:false,fly:false,v:new THREE.Vector3()};
 const jetBtn=document.createElement('button');jetBtn.id='jetBtn';jetBtn.textContent='🚀 Jet';jetBtn.style.cssText=webBtn.style.cssText.replace('400px','452px');document.body.append(jetBtn);
 const jetBar=document.createElement('div');jetBar.style.cssText='position:fixed;right:12px;bottom:calc(504px + env(safe-area-inset-bottom));z-index:31;width:84px;height:7px;border-radius:4px;background:#ffffff22;display:none;overflow:hidden';jetBar.innerHTML='<i style="display:block;height:100%;width:100%;background:linear-gradient(90deg,#ff5a1f,#ffd27a)"></i>';document.body.append(jetBar);
-// phones: one gear column (board / web shooters / jetpack) under the top bar, clear of the joystick, the USE pad and the trick buttons
+// Phones: tuck optional movement gear out of the world view until asked.
+// An already active mode remains a direct, one-touch off/dismount action.
 if(MOBILE){const st=document.createElement('style');st.textContent=`#gearBar{position:fixed;right:calc(10px + env(safe-area-inset-right));top:calc(env(safe-area-inset-top) + 128px);display:none;flex-direction:column;gap:8px;z-index:31}
 #gearBar.on{display:flex}#gearBar button{position:static!important;min-width:76px;height:44px;padding:0 10px;font:700 14px system-ui;border-radius:12px;border:1px solid #ffffff66;background:#0b1220e0;color:#fff;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 #gearBar button.on{background:#ff7a18!important;color:#140600!important;border-color:#ffd2a8}
-@media (max-height:520px){#gearBar{flex-direction:row;top:calc(env(safe-area-inset-top) + 58px);right:auto;left:50%;transform:translateX(-50%)}}`;document.head.append(st);
- const gb=document.createElement('div');gb.id='gearBar';const sk=document.createElement('button');sk.id='gbSkate';sk.textContent='🛹 Board';sk.setAttribute('aria-label','Skateboard');
+@media (max-height:520px){#gearBar{flex-direction:row;top:calc(env(safe-area-inset-top) + 58px);right:auto;left:50%;transform:translateX(-50%)}}
+#gearBar.travel-compact{width:max-content;max-width:calc(100vw - 24px);align-items:stretch}
+#gearBar.travel-compact:not(.travel-open)>button:not(.on):not(#gbTravelOpen),#gearBar.travel-compact.travel-active:not(.travel-open)>#gbTravelOpen{display:none!important}
+#gearBar.travel-compact #gbTravelOpen{min-width:72px!important;height:44px!important;padding:0 9px!important;justify-content:center;font-size:13px!important}
+#gearBar.travel-compact.on.travel-open{display:grid;grid-template-columns:repeat(2,96px);grid-template-areas:'board toggle' 'jet web';gap:6px}
+#gearBar.travel-compact.on.travel-open>button{width:96px!important;min-width:96px!important;height:44px!important;padding:0 9px!important}
+#gearBar.travel-compact.travel-open #gbTravelOpen{grid-area:toggle}
+#gearBar.travel-compact.travel-open #gbSkate{grid-area:board}
+#gearBar.travel-compact.travel-open #webBtn{grid-area:web}
+#gearBar.travel-compact.travel-open #jetBtn{grid-area:jet}
+@media(max-height:500px) and (orientation:landscape){
+ #gearBar.travel-compact.on.travel-open{grid-template-columns:none;grid-template-areas:none;grid-auto-flow:column;grid-auto-columns:82px}
+ #gearBar.travel-compact.on.travel-open>button{grid-area:auto!important;width:82px!important;min-width:82px!important;padding:0 6px!important;font-size:12px!important;gap:3px}
+ #gearBar.travel-compact.on.travel-open .bc-ico{width:16px;height:16px;margin-right:3px}
+}
+/* During an active pursuit, keep the transient picker within the original
+   96px edge column; the adjacent INFAMOUS readout remains clear. */
+body.touch:has(.bc-wanted-panel[data-active="true"][data-roam="true"]:not([hidden])) #gearBar.travel-compact.on.travel-open{grid-template-columns:repeat(2,44px);grid-template-areas:'board toggle' 'jet web';gap:6px}
+body.touch:has(.bc-wanted-panel[data-active="true"][data-roam="true"]:not([hidden])) #gearBar.travel-compact.on.travel-open>button{width:44px!important;min-width:44px!important;height:44px!important;padding:0 2px!important;justify-content:center;gap:0}
+body.touch:has(.bc-wanted-panel[data-active="true"][data-roam="true"]:not([hidden])) #gearBar.travel-compact.on.travel-open>button:not(#gbTravelOpen){font-size:0!important}
+body.touch:has(.bc-wanted-panel[data-active="true"][data-roam="true"]:not([hidden])) #gearBar.travel-compact.on.travel-open>#gbTravelOpen{width:44px!important;min-width:44px!important;font-size:11px!important}
+body.touch:has(.bc-wanted-panel[data-active="true"][data-roam="true"]:not([hidden])) #gearBar.travel-compact.on.travel-open .bc-ico{width:22px;height:22px;margin:0}
+@media(max-height:500px) and (orientation:landscape){
+ body.touch:has(.bc-wanted-panel[data-active="true"][data-roam="true"]:not([hidden])) #gearBar.travel-compact.on.travel-open{grid-template-areas:'toggle board' 'web jet';grid-auto-flow:row}
+ body.touch:has(.bc-wanted-panel[data-active="true"][data-roam="true"]:not([hidden])) #gearBar.travel-compact.travel-open #gbTravelOpen{grid-area:toggle!important}
+ body.touch:has(.bc-wanted-panel[data-active="true"][data-roam="true"]:not([hidden])) #gearBar.travel-compact.travel-open #gbSkate{grid-area:board!important}
+ body.touch:has(.bc-wanted-panel[data-active="true"][data-roam="true"]:not([hidden])) #gearBar.travel-compact.travel-open #webBtn{grid-area:web!important}
+ body.touch:has(.bc-wanted-panel[data-active="true"][data-roam="true"]:not([hidden])) #gearBar.travel-compact.travel-open #jetBtn{grid-area:jet!important}
+}
+#gearBar.travel-compact button:focus-visible{outline:2px solid #ffd2a8;outline-offset:2px}
+body.wl-travel #gearBar.travel-compact{display:none!important}`;document.head.append(st);
+ const gb=document.createElement('div');gb.id='gearBar';gb.classList.add('travel-compact');
+ const opener=document.createElement('button');opener.id='gbTravelOpen';opener.type='button';opener.textContent='Ride ▾';opener.setAttribute('aria-label','Movement gear');opener.setAttribute('aria-expanded','false');opener.setAttribute('aria-controls','gbSkate webBtn jetBtn');
+ const sk=document.createElement('button');sk.id='gbSkate';sk.textContent='🛹 Board';sk.setAttribute('aria-label','Skateboard');sk.title='Skateboard';webBtn.setAttribute('aria-label','Web');webBtn.title='Web travel';jetBtn.setAttribute('aria-label','Jetpack');
  sk.onclick=e=>{e.stopPropagation();e.preventDefault();if(JET.on)jetBtn.click();if(WEB.on)webSet(false);window.__skate&&window.__skate.toggle()};
- gb.append(sk,webBtn,jetBtn);document.body.append(gb);
- const webOn=()=>webBtn.classList.toggle('on',WEB.on);webBtn.addEventListener('click',webOn);webOn();
- setInterval(()=>{const on=mode==='explore'&&!(window.__boat&&window.__boat.active)&&!window.__burnTowerOpen;gb.classList.toggle('on',on);sk.classList.toggle('on',!!(window.__skate&&window.__skate.active));webOn()},250)}
+ gb.append(opener,sk,webBtn,jetBtn);document.body.append(gb);
+ let expanded=false;const setExpanded=v=>{expanded=!!v;gb.classList.toggle('travel-open',expanded);opener.setAttribute('aria-expanded',String(expanded));opener.textContent=expanded?'Ride ▴':'Ride ▾'};
+ const syncGear=()=>{
+  const allowed=mode==='explore'&&!(window.__boat&&window.__boat.active)&&!window.__burnTowerOpen&&!window.__wildsTravelLocked?.();
+  const blocked=document.body.classList.contains('bcMenuOpen')||document.body.classList.contains('moreOpen')||document.body.classList.contains('uiHudOpen')||document.body.classList.contains('bc-estates-interior')||window.__npcChatOpen;
+  gb.classList.toggle('on',allowed);if((!allowed||blocked)&&expanded)setExpanded(false);
+  const skating=!!window.__skate?.active,web=WEB.on,jet=JET.on&&!!window.__jetOK;
+  sk.classList.toggle('on',skating);sk.setAttribute('aria-pressed',String(skating));webBtn.classList.toggle('on',web);jetBtn.classList.toggle('on',jet);
+  gb.classList.toggle('travel-active',skating||web||jet);
+ };
+ opener.addEventListener('click',e=>{e.stopPropagation();setExpanded(!expanded)});
+ // Preserve the original actions/availability; only dismiss the disclosure.
+ [sk,webBtn,jetBtn].forEach(b=>b.addEventListener('click',()=>{setExpanded(false);queueMicrotask(syncGear)}));
+ // Let outside buttons receive their actual click before layout can reflow.
+ // A world/joystick press can dismiss immediately because their hit areas
+ // are fixed and cannot jump when the right column shrinks.
+ const dismissOutside=e=>{if(expanded&&!gb.contains(e.target))setExpanded(false)};
+ addEventListener('click',dismissOutside,{capture:true,passive:true});
+ addEventListener('pointerdown',e=>{if(e.target===R.domElement||jEl.contains(e.target))dismissOutside(e)},{capture:true,passive:true});
+ gb.addEventListener('keydown',e=>{if(e.key==='Escape'&&expanded){e.preventDefault();e.stopPropagation();setExpanded(false);opener.focus({preventScroll:true})}});
+ syncGear();setInterval(syncGear,250)}
+
 jetBtn.onclick=e=>{if(e)e.stopPropagation();JET.on=!JET.on;if(JET.on&&WEB.on)webSet(false);if(JET.on&&window.__skate&&window.__skate.active)window.__skate.toggle(false);jetBtn.style.background=JET.on?'#7a2a08e0':'#0b1220e0';jetBtn.setAttribute('aria-pressed',JET.on);jetBtn.classList.toggle('on',JET.on)};jetBtn.title='Jetpack: Space up · C/Ctrl down · WASD steer';
 const jetVisual=createCityJetpackVisual(THREE),{pack}=jetVisual;avatar.add(pack);
 const SMN=40,smG=new THREE.BufferGeometry(),smP=new Float32Array(SMN*3),smV=new Float32Array(SMN*4);smG.setAttribute('position',new THREE.BufferAttribute(smP,3));const smoke=new THREE.Points(smG,createJetSmokeMaterial(THREE));smP.fill(-999);smoke.visible=false;smoke.frustumCulled=false;smoke.userData.estatesKeep=true;S.add(smoke);let smI=0;

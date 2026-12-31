@@ -21,7 +21,7 @@ try{
   const page=await ctx.newPage(), label=mobile?'phone':'desktop';
   const errors=[];page.on('pageerror',e=>errors.push(String(e)));
   const press=async loc=>{await loc.waitFor({state:'visible',timeout});if(mobile)await loc.tap({timeout});else await loc.click({timeout});};
-  const skate=async()=>{if(mobile)await press(page.locator('#gbSkate'));else await page.keyboard.press('b');};
+  const skate=async()=>{if(mobile){if(!await page.locator('#gbSkate').isVisible())await press(page.locator('#gbTravelOpen'));await press(page.locator('#gbSkate'));}else await page.keyboard.press('b');};
   const verifySkate=async active=>{
    await page.waitForFunction(active=>{
     const visible=id=>{const n=document.getElementById(id);return !!(n&&n.getClientRects().length&&getComputedStyle(n).display!=='none')};

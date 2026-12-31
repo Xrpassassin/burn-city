@@ -121,6 +121,10 @@ export class HomefrontWarApp {
     this.campOpen = false;
     this.campTab = 'stash';
     this.shake = 0;
+    this.damageFlash = 0;
+    this.flinchPitch = 0;
+    this.flinchRoll = 0;
+    this._hitCrosshairT = 0;
     this.flashlightOn = false;
     this.autoNightLightDone = false;
     this.noiseLevel = 0;
@@ -246,7 +250,8 @@ export class HomefrontWarApp {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.04;
+    if ('SRGBColorSpace' in THREE) this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     $('viewport').appendChild(this.renderer.domElement);
 
     const envMap = createOutdoorEnvMap(this.renderer);
@@ -1444,7 +1449,7 @@ export class HomefrontWarApp {
       this._spawnParticles(new THREE.Vector3(m.x, getTerrainHeight(m.x, m.z) + 0.5, m.z), 0xff6228, 22, 9, 0.38);
       if (Math.hypot(this.pos.x - m.x, this.pos.z - m.z) < (m.radius || 13)) {
         this.shake = Math.min(1, this.shake + 0.75);
-        this.hp = Math.max(0, this.hp - (m.dmg || 22));
+        this.hp = Math.max(0, this.hp - (m.dmg || 22)); this._triggerDamageFeedback(m.dmg || 22);
       }
     } else if (m.t === 'breach_planted' && m.charge) {
       const list = [...this.breachCharges.values()].map(e => e.data);
@@ -1932,19 +1937,48 @@ export class HomefrontWarApp {
         }
       }
     }
+    // Check shootable multi-paned glass windows along bullet ray
+    if (this.world?.shatterableWindows?.length) {
+      const winPos = new THREE.Vector3();
+      for (const win of this.world.shatterableWindows) {
+        if (!win.intact) continue;
+        win.group.getWorldPosition(winPos);
+        const toW = winPos.clone().sub(origin);
+        const proj = toW.dot(dir);
+        if (proj < 0.2 || proj > bestDist) continue;
+        const cl = origin.clone().addScaledVector(dir, proj);
+        if (cl.distanceTo(winPos) < Math.max(win.w, win.h) * 0.62) {
+          const wp = this.world.shatterWindow(win);
+          if (wp) {
+            this.audio.playGlassShatter?.();
+            this._spawnParticles(wp, 0xd8eefc, 16, 4.8, 0.11);
+            this._spawnParticles(wp, 0xa8c8dc, 8, 3.2, 0.08);
+          }
+        }
+      }
+    }
+
     if (hitBoss) {
       this.audio.hitZombie(hitBossWeak);
       this._spawnParticles(endPt, hitBossWeak ? 0xff7824 : 0x8c1414, hitBossWeak ? 16 : 9, 5.5, 0.24);
       this.sendAction({ type: 'boss_hit', damage, weakpoint: hitBossWeak, owner: this.ownerKey });
     } else if (hitZombie) {
       const dmg = Math.round(damage * (isHead ? CLASS_CONFIG[this.cls].headMult : 1));
+      const wasAlive = hitZombie.hp > 0;
       this.audio.hitZombie(isHead);
-      this._spawnParticles(endPt, 0x8c1414, isHead ? 14 : 8, 4.5); // dark-red ichor splatter
+      this._flashHitCrosshair();
+      // Distinct crimson blood-mist puff + darker blood droplets
+      this._spawnParticles(endPt, 0x9e0f0f, isHead ? 16 : 10, 4.2, 0.18);
+      this._spawnParticles(endPt, 0x610808, isHead ? 10 : 6, 2.8, 0.26);
       this.sendAction({ type: 'zombie_hit', id: hitZombie.id, dmg });
       hitZombie.hp -= dmg;
       hitZombie.staggerT = 0.28;
       hitZombie.x += dir.x * 0.45;
       hitZombie.z += dir.z * 0.45;
+      if (wasAlive && hitZombie.hp <= 0) {
+        this._showKillPrompt(isHead ? 'HEADSHOT +150' : 'KILLED +100', isHead);
+        this.audio.playKillConfirm?.(isHead);
+      }
     } else if (hitNest) {
       const dmg = Math.round(damage * 1.15);
       this.audio.hitZombie(true);
@@ -2232,12 +2266,58 @@ export class HomefrontWarApp {
     return new THREE.Vector3(Math.max(-155, Math.min(160, tx)), getTerrainHeight(tx, tz), Math.max(-105, Math.min(105, tz)));
   }
 
-  _spawnTracer(a, b, color = 0xffd252) {
-    const geo = new THREE.BufferGeometry().setFromPoints([a, b]);
-    const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95 });
-    const line = new THREE.Line(geo, mat);
-    this.scene.add(line);
-    this.tracers.push({ line, life: 0.09 });
+  _spawnTracer(a, b, color = 0xffe07a) {
+    // Glowing fast yellow/white tracer streak
+    const dir = b.clone().sub(a);
+    const totalLen = Math.max(0.5, dir.length());
+    const streakLen = Math.min(totalLen, 14);
+    const geo = new THREE.CylinderGeometry(0.014, 0.022, streakLen, 5, 1, true);
+    geo.rotateX(Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(a).addScaledVector(dir.clone().normalize(), streakLen * 0.5);
+    mesh.lookAt(b);
+    this.scene.add(mesh);
+    this.tracers.push({
+      line: mesh,
+      start: a.clone(),
+      end: b.clone(),
+      dir: dir.clone().normalize(),
+      totalLen,
+      streakLen,
+      age: 0,
+      life: Math.min(0.16, Math.max(0.075, totalLen / 240)),
+    });
+  }
+
+  _flashHitCrosshair() {
+    this._hitCrosshairT = 0.12;
+    $('crosshair')?.classList.add('hit');
+  }
+
+  _showKillPrompt(label = 'KILLED +100', headshot = false) {
+    const stack = $('kill-stack');
+    if (!stack) return;
+    const el = document.createElement('div');
+    el.className = 'kill-pop' + (headshot ? ' headshot' : '');
+    el.textContent = label;
+    stack.appendChild(el);
+    while (stack.children.length > 4) stack.removeChild(stack.firstChild);
+    setTimeout(() => el.remove(), 1900);
+  }
+
+  _triggerDamageFeedback(dmg = 12) {
+    const intensity = Math.min(1, 0.42 + dmg / 42);
+    this.damageFlash = Math.min(1, Math.max(this.damageFlash, intensity));
+    this.flinchPitch = Math.min(0.14, this.flinchPitch + 0.055 * intensity);
+    this.flinchRoll = (Math.random() < 0.5 ? -1 : 1) * (0.045 + 0.04 * intensity);
+    this.shake = Math.min(1, this.shake + 0.32 * intensity);
   }
 
   _spawnParticles(pos, colorHex, count = 10, speed = 5, scale = 0.22) {
@@ -2383,12 +2463,17 @@ export class HomefrontWarApp {
       this.grounded = true;
     }
 
-    const headBob = moving && this.grounded ? Math.sin(this.elapsed * (sprinting ? 13 : 9)) * (sprinting ? 0.08 : 0.04) : 0;
-    const sx = (Math.random() - 0.5) * this.shake * 0.4;
-    const sy = (Math.random() - 0.5) * this.shake * 0.4;
-    this.camera.position.set(this.pos.x + sx, this.pos.y + headBob + sy, this.pos.z);
+    const bobFreq = sprinting ? 12.6 : 8.4;
+    const bobAmp = moving && this.grounded ? (sprinting ? 0.088 : 0.046) * (this.adsDown ? 0.28 : 1.0) : 0;
+    const headBobY = Math.sin(this.elapsed * bobFreq) * bobAmp;
+    const headBobRoll = moving && this.grounded ? Math.cos(this.elapsed * bobFreq * 0.5) * (sprinting ? 0.014 : 0.005) * (this.adsDown ? 0.15 : 1.0) : 0;
+    this.flinchPitch *= Math.max(0, 1 - dt * 11);
+    this.flinchRoll *= Math.max(0, 1 - dt * 10);
+    const sx = (Math.random() - 0.5) * this.shake * 0.35;
+    const sy = (Math.random() - 0.5) * this.shake * 0.35;
+    this.camera.position.set(this.pos.x + sx, this.pos.y + headBobY + sy, this.pos.z);
     this.camera.rotation.order = 'YXZ';
-    this.camera.rotation.set(this.pitch + sy * 0.25, this.yaw + sx * 0.25, 0);
+    this.camera.rotation.set(this.pitch + this.flinchPitch + sy * 0.22, this.yaw + sx * 0.22, headBobRoll + this.flinchRoll);
     return { moving, sprinting };
   }
 
@@ -2448,7 +2533,7 @@ export class HomefrontWarApp {
       }
 
       if (this.deployed && !this.inTruck && !this.activeVehicleId && Math.hypot(this.pos.x - z.x, this.pos.z - z.z) < 2.1) {
-        this.hp = Math.max(0, this.hp - 14 * dt);
+        this.hp = Math.max(0, this.hp - 14 * dt); if (this.damageFlash < 0.35) this._triggerDamageFeedback(14);
         this.shake = Math.max(this.shake, 0.16);
         if (!this.bleeding && Math.random() < 0.35 * dt) {
           this.bleeding = true;
@@ -2528,9 +2613,19 @@ export class HomefrontWarApp {
     for (const sm of this.strandedMeshes.values()) sm.beacon.rotation.y += dt * 2.2;
 
     for (let i = this.tracers.length - 1; i >= 0; i--) {
-      this.tracers[i].life -= dt;
-      if (this.tracers[i].life <= 0) {
-        this.scene.remove(this.tracers[i].line);
+      const tr = this.tracers[i];
+      tr.age = (tr.age || 0) + dt;
+      tr.life -= dt;
+      if (tr.dir && tr.totalLen) {
+        const frac = Math.min(1, tr.age / Math.max(0.04, tr.age + tr.life));
+        const dist = frac * Math.max(0, tr.totalLen - tr.streakLen * 0.5);
+        tr.line.position.copy(tr.start).addScaledVector(tr.dir, dist + tr.streakLen * 0.5);
+        if (tr.line.material) tr.line.material.opacity = Math.max(0, 1 - frac * 0.85);
+      }
+      if (tr.life <= 0) {
+        this.scene.remove(tr.line);
+        tr.line.geometry?.dispose?.();
+        tr.line.material?.dispose?.();
         this.tracers.splice(i, 1);
       }
     }
@@ -2851,8 +2946,21 @@ export class HomefrontWarApp {
     }
 
     const cfg = CLASS_CONFIG[this.cls];
-    const targetFov = (this.deployed && this.adsDown && !this.reloading && !this.toolActive && !this.inTruck && !this.activeVehicleId && !this.onArtillery)
-      ? cfg.adsFov : 74;
+    const isAdsActive = !!(this.deployed && this.adsDown && !this.reloading && !this.toolActive && !this.inTruck && !this.activeVehicleId && !this.onArtillery);
+    const isScopedNow = isAdsActive && this.cls === 'scout';
+    const targetFov = isAdsActive ? cfg.adsFov : (this._lastSprinting ? 78 : 74);
+    $('crosshair')?.classList.toggle('ads', isAdsActive);
+    $('ads-vignette')?.classList.toggle('active', isAdsActive && !isScopedNow);
+    if (this._hitCrosshairT > 0) {
+      this._hitCrosshairT = Math.max(0, this._hitCrosshairT - dt);
+      if (this._hitCrosshairT === 0) $('crosshair')?.classList.remove('hit');
+    }
+    if (this.damageFlash > 0) {
+      this.damageFlash = Math.max(0, this.damageFlash - dt * 1.85);
+      const dv = $('damage-vignette');
+      if (dv) dv.style.opacity = this.damageFlash.toFixed(3);
+    }
+    this.world.updateShadowFocus(this.camera.position.x, this.camera.position.z);
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 12);
       this.camera.updateProjectionMatrix();
@@ -2865,6 +2973,7 @@ export class HomefrontWarApp {
       return { moving: false, sprinting: false };
     })();
 
+    this._lastSprinting = !!mv?.sprinting;
     this.tycoon?.update(dt);
     const showHolo = !this.tycoon?.active && this.deployed && this.cls === 'engineer' && this.toolActive && !this.inTruck && !this.activeVehicleId && !this.onArtillery && !this.carryingCrate;
     if (showHolo) {

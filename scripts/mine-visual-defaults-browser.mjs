@@ -33,12 +33,12 @@ try{for(const [name,w,h,mobile] of [['desktop',960,640,false],['phone',320,568,t
   return settle();
  };
  for(const [label,query,expected] of variants){
-  await page.goto(base+'/mine/?debug=1'+query,{waitUntil:'domcontentloaded'});
+  await page.goto(base+'/mine/?debug=1&controls=classic'+query,{waitUntil:'domcontentloaded'});
   await wait(page,()=>window.__mineDebug?.snapshot().frames>3&&window.__mineDebug.snapshot().draws>0);
   const initial=await snap(page),loadMs=await page.evaluate(()=>performance.now()),ms=await timings(page);
   assert.deepEqual(initial.visuals,expected);assert.equal(initial.renderTextures,expected.stone?1:0);assert.equal(initial.pickaxe?.tier??null,expected.pickaxe?0:null);assert.equal(initial.hubFit?.drawBudget??0,expected.hubfit?3:0);
   if(expected.pickaxe){const [x,y,X,Y]=initial.pickaxe.bounds;assert.ok(x>.25&&y>-.7&&X<.99&&Y<.5,'actual held tool stays beside reticle');}
-  const layout=await page.evaluate(()=>{const v=document.querySelector('#view').getBoundingClientRect();return [...document.querySelectorAll('button,#city-return')].map(el=>{const r=el.getBoundingClientRect();return {w:r.width,h:r.height,x:r.x,y:r.y,right:r.right,bottom:r.bottom,clear:r.right<=v.x+.5||r.x>=v.right-.5||r.bottom<=v.y+.5||r.y>=v.bottom-.5,hit:el.disabled||document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el};});});
+  const layout=await page.evaluate(()=>{const v=document.querySelector('#view').getBoundingClientRect();return [...document.querySelectorAll('button,#city-return')].filter(e=>e.getClientRects().length).map(el=>{const r=el.getBoundingClientRect();return {w:r.width,h:r.height,x:r.x,y:r.y,right:r.right,bottom:r.bottom,clear:r.right<=v.x+.5||r.x>=v.right-.5||r.bottom<=v.y+.5||r.y>=v.bottom-.5,hit:el.disabled||document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el};});});
   for(const r of layout)assert.ok(r.w>=43.9&&r.h>=43.9&&r.x>=-1&&r.y>=-1&&r.right<=w+1&&r.bottom<=h+1&&r.clear&&r.hit,JSON.stringify({name,label,r}));
   const image=await page.locator('#world').screenshot();if(shots)await page.screenshot({path:shots+'/'+name+'-'+label+'.png'});
   if(baseline){

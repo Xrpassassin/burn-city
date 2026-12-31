@@ -33,7 +33,7 @@ try{for(const [name,w,h,mobile] of [['desktop',960,640,false],['phone',320,568,t
   let baseline;
   for(const enabled of [false,true]){
    const tag=name+'-'+(enhanced?'ordinary':'legacy')+'-'+(enabled?'fit':'rollback');
-   await page.goto(base+'/mine/?debug=1'+(enhanced?'':'&stone=0&pickaxe=0')+(enabled?'':'&hubfit=0'),{waitUntil:'domcontentloaded'});
+   await page.goto(base+'/mine/?debug=1&controls=classic'+(enhanced?'':'&stone=0&pickaxe=0')+(enabled?'':'&hubfit=0'),{waitUntil:'domcontentloaded'});
    await wait(page,()=>window.__mineDebug?.snapshot().frames>3&&window.__mineDebug.snapshot().draws>0);
    const state=await snap(page),ms=await timings(page);
    assert.equal(state.hubFit?.drawBudget??0,enabled?3:0);assert.equal(state.hubFit?.triangles??0,enabled?984:0);

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {chromium} from 'playwright';
 import {HUB,RESET_MS} from '../client/mine/core.mjs';
+import {readClassicLayout,assertClassicLayout} from './mine-classic-layout.mjs';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8381').origin,shots=process.env.MINE_SHOTS;
 if(shots)mkdirSync(shots,{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH||undefined,args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
@@ -15,19 +16,7 @@ const snap=page=>page.evaluate(()=>window.__mineDebug.snapshot());
 const at=(s,x,d,z)=>assert.deepEqual(s.pos,{x,d,z});
 const target=(s,x,d,z,m)=>assert.deepEqual([s.target.x,s.target.d,s.target.z,s.target.material],[x,d,z,m]);
 async function layout(page,config){
- const [name,w,h]=config;
- const info=await page.evaluate(()=>{
-  const view=document.getElementById('view').getBoundingClientRect(),nodes=[...document.querySelectorAll('button,#city-return')];
-  const rect=e=>{const r=e.getBoundingClientRect();return {id:e.id,x:r.x,y:r.y,w:r.width,h:r.height,hit:e.disabled||document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e};};
-  const controls=nodes.map(rect);
-  return {view:{x:view.x,y:view.y,w:view.width,h:view.height},controls,scroll:[document.documentElement.scrollWidth,document.documentElement.scrollHeight]};
- });
- assert.ok(info.view.w>=150&&info.view.h>=120,'actual large unobstructed playable view');
- for(const r of info.controls){assert.ok(r.w>=43.9&&r.h>=43.9&&r.x>=-1&&r.y>=-1&&r.x+r.w<=w+1&&r.y+r.h<=h+1&&r.hit,name+' control '+JSON.stringify(r));
-  const v=info.view;assert.ok(r.x+r.w<=v.x+.5||r.x>=v.x+v.w-.5||r.y+r.h<=v.y+.5||r.y>=v.y+v.h-.5,'controls do not overlay world');}
- for(let i=0;i<info.controls.length;i++)for(let j=i+1;j<info.controls.length;j++){const a=info.controls[i],b=info.controls[j];assert.ok(a.x+a.w<=b.x+.5||a.x>=b.x+b.w-.5||a.y+a.h<=b.y+.5||a.y>=b.y+b.h-.5,'no control overlap');}
- assert.ok(info.scroll[0]<=w+1&&info.scroll[1]<=h+1,'all buttons reachable without scrolling');
- return info;
+ const [name,w,h]=config,info=await readClassicLayout(page);assertClassicLayout(info,w,h,name);return info;
 }
 async function test(config){
  const [name,w,h,mobile]=config,ctx=await browser.newContext({viewport:{width:w,height:h},deviceScaleFactor:1,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
@@ -88,7 +77,7 @@ async function test(config){
   return snap(page);
  }
  try{
-  await page.goto(base+'/mine/?debug=1',{waitUntil:'domcontentloaded',timeout:45000});
+  await page.goto(base+'/mine/?debug=1&controls=classic',{waitUntil:'domcontentloaded',timeout:45000});
   await wait(page,()=>window.__mineDebug?.snapshot().draws>0&&window.__mineDebug.snapshot().frames>2);
   assert.deepEqual(await page.evaluate(()=>({native:window.__mineFixtureClock.inspect().nativeScheduling,paused:window.__mineFixtureClock.inspect().paused})),{native:true,paused:false},'real native Mine frame/timer scheduling');
   let s=await snap(page);assert.deepEqual(s.pos,HUB);assert.deepEqual(s.visuals,{stone:true,pickaxe:true,hubfit:true});assert.ok(s.pickaxe?.tier===0&&s.renderTextures===1);assert.equal(s.faces,90);assert.equal(s.triangles,s.faces*2);assert.ok(s.meshChunks>0&&s.loadedChunks<=27&&s.hubFit?.drawBudget===3&&s.hubFit.triangles<=1000&&s.draws<=s.meshChunks+1+s.hubFit.drawBudget);assert.ok(s.remaining>RESET_MS-30000&&s.remaining<=RESET_MS);

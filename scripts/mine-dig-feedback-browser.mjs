@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {chromium} from 'playwright';
+import {readClassicLayout,assertClassicLayout} from './mine-classic-layout.mjs';
 const origin=new URL(process.argv[2]||'http://127.0.0.1:8381').origin,shots=process.env.MINE_FEEDBACK_SHOTS,before=process.env.MINE_FEEDBACK_BASELINE==='1';
 if(shots)mkdirSync(shots,{recursive:true});
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
@@ -19,14 +20,14 @@ try{for(const [name,w,h,mobile] of configs){
  });
  const p=await ctx.newPage(),faults=[];p.on('pageerror',e=>faults.push(e.message));p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))faults.push(m.text())});
  try{
-  await p.goto(origin+'/mine/?debug=1',{waitUntil:'domcontentloaded'});await p.waitForFunction(()=>window.__mineDebug?.snapshot().frames>3&&window.__mineDebug.snapshot().draws>0);
+  await p.goto(origin+'/mine/?debug=1&controls=classic',{waitUntil:'domcontentloaded'});await p.waitForFunction(()=>window.__mineDebug?.snapshot().frames>3&&window.__mineDebug.snapshot().draws>0);
   const read=()=>p.evaluate(()=>window.__mineDebug.snapshot()),press=async id=>mobile?p.locator('#'+id).tap():p.locator('#'+id).click();
   const layout=()=>p.evaluate(()=>{
    const rect=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}};const box=(id)=>rect(document.getElementById(id));
    const d=document.getElementById('dig'),style=getComputedStyle(d),ctx=document.createElement('canvas').getContext('2d');ctx.font=style.font;
    const labels=[...d.querySelectorAll('span')].filter(s=>getComputedStyle(s).display!=='none'),label=labels.length?labels.map(s=>s.textContent).join(''):d.textContent;
    const textRects=e=>{const range=document.createRange();range.selectNodeContents(e);return [...range.getClientRects()].map(r=>({x:r.x,y:r.y,w:r.width,h:r.height}));};
-   const controls=[...document.querySelectorAll('button,#city-return')].map(e=>{const r=rect(e);return {id:e.id,...r,hit:e.disabled||document.elementFromPoint(r.x+r.w/2,r.y+r.h/2)===e}});
+   const controls=[...document.querySelectorAll('button,#city-return')].filter(e=>e.getClientRects().length).map(e=>{const r=rect(e);return {id:e.id,...r,hit:e.disabled||document.elementFromPoint(r.x+r.w/2,r.y+r.h/2)===e}});
    const prog=document.getElementById('progress'),message=document.getElementById('message'),m=rect(message),r=rect(prog);
    const overlap=Math.max(0,Math.min(m.y+m.h,r.y+r.h)-Math.max(m.y,r.y));
    return {dig:{...rect(d),label,aria:d.getAttribute('aria-label'),textWidth:ctx.measureText(label).width,padding:parseFloat(style.paddingLeft)+parseFloat(style.paddingRight),clientW:d.clientWidth,rendered:labels.flatMap(textRects).length?labels.flatMap(textRects):textRects(d),hit:document.elementFromPoint(d.getBoundingClientRect().x+d.clientWidth/2,d.getBoundingClientRect().y+d.clientHeight/2)===d},view:box('view'),reticle:rect(document.querySelector('.reticle')),target:box('target'),progress:{...r,value:prog.value,visible:r.w>0&&r.h>0,overlap},message:{...m,text:message.textContent,rendered:textRects(message),scrollW:message.scrollWidth,clientW:message.clientWidth,scrollH:message.scrollHeight,clientH:message.clientHeight},controls,scroll:[document.documentElement.scrollWidth,document.documentElement.scrollHeight],nativeClock:window.__feedbackClock.native()};
@@ -48,13 +49,13 @@ try{for(const [name,w,h,mobile] of configs){
     const m=l.message;assert.ok(m.scrollW<=m.clientW+1&&m.scrollH<=m.clientH+1&&m.rendered.length&&m.rendered.every(t=>t.x>=m.x&&t.x+t.w<=m.x+m.w&&t.y>=m.y&&t.y+t.h<=m.y+m.h),'actual rendered status text not clipped');
    }
   }
-  const initial=await layout();fit(initial);if(!before)assert.equal(initial.progress.visible,false);await shot('idle');
+  const initial=await layout();fit(initial);if(!before)assertClassicLayout(await readClassicLayout(p),w,h,name+' idle');if(!before)assert.equal(initial.progress.visible,false);await shot('idle');
   await p.evaluate(()=>window.__feedbackClock.pause());
   try{
    // Short native hold, capture actual mid-extraction and release before the
    // unchanged 720ms iron deadline. No award for an incomplete hold.
    await start();await advance(360);await wait(()=>Math.abs(document.getElementById('progress').value-.5)<.02);
-   const mid=await layout(),pending=await read();fit(mid);assert.ok(pending.pending&&pending.edits===0&&pending.bag===0&&mid.progress.visible);
+   const mid=await layout(),pending=await read();fit(mid);if(!before)assertClassicLayout(await readClassicLayout(p),w,h,name+' active');assert.ok(pending.pending&&pending.edits===0&&pending.bag===0&&mid.progress.visible);
    if(before){assert.ok(mid.progress.overlap>0,'reproduce existing progress/status overlap');if(w<=568)assert.ok(mid.dig.textWidth>mid.dig.clientW-mid.dig.padding,'reproduce clipped hold text');}
    else{assert.equal(mid.progress.overlap,0);assert.ok(mid.progress.y+mid.progress.h+2<=mid.message.y,'progress and status separated');assert.ok(mid.progress.y>=mid.reticle.y+mid.reticle.h,'progress stays below aim');assert.match(mid.message.text,/Extracting Iron · keep holding/);}
    await shot('half-hold');await stop();await wait(()=>!window.__mineDebug.snapshot().pending&&document.getElementById('progress').value===0);

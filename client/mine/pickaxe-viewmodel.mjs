@@ -62,23 +62,23 @@ export function buildPickaxeGeometry(tier){return makeGeometry(tier);}
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
 // The mining engine supplies normalized progress. No timers, target or state
 // changes here; cancelling returns the viewmodel to rest immediately.
-export function pickaxePose(progress,active,reduced=false){
+export function pickaxePose(progress,active,reduced=false,direct=false){
  const p=active&&!reduced?clamp(Number.isFinite(progress)?progress:0,0,1):0;
  // A loading arc followed by a smooth downward working stroke.
  const stroke=p<.38?Math.sin(p/.38*Math.PI/2):Math.cos((p-.38)/.62*Math.PI);
- return {x:-.22+(active&&!reduced?.42*stroke:0),y:.24+.13*p,z:-.25+(active&&!reduced?.48*stroke:0),lift:active&&!reduced?.09*stroke:0};
+ return {x:-.22+(active&&!reduced?.42*stroke:0),y:.24+.13*p,z:-.25+(active&&!reduced?.48*stroke:0),lift:active&&!reduced?.09*stroke:0,reach:direct&&!reduced&&active?Math.sin(Math.max(0,(p-.28)/.72)*Math.PI/2):0,direct};
 }
 const v=new THREE.Vector3(),box=new THREE.Box3(),center=new THREE.Vector3(),size=new THREE.Vector3(),rotation=new THREE.Matrix4();
 // Fit the whole rotated object beside the reticle, in camera coordinates. A
 // shallow depth and conservative near-side margin keep it inside the view.
 export function fitPickaxe(mesh,aspect,fov,pose){
- const depth=.28,halfH=depth*Math.tan(fov*Math.PI/360),halfW=halfH*Math.max(.1,aspect);
+ const depth=pose.direct?.43:.28,halfH=depth*Math.tan(fov*Math.PI/360),halfW=halfH*Math.max(.1,aspect);
  mesh.rotation.set(pose.x,pose.y,pose.z);rotation.makeRotationFromEuler(mesh.rotation);
  box.copy(mesh.geometry.boundingBox).applyMatrix4(rotation);
  box.getCenter(center);box.getSize(size);
- const scale=Math.min(.50*halfW/size.x,.82*halfH/size.y,.045/size.z);
+ const scale=pose.direct?Math.min(.75*halfW/size.x,1.17*halfH/size.y,.13/size.z):Math.min(.50*halfW/size.x,.82*halfH/size.y,.045/size.z);
  mesh.scale.setScalar(scale);
- mesh.position.set(.60*halfW-center.x*scale,(-.12+pose.lift)*halfH-center.y*scale,-depth-center.z*scale);
+ mesh.position.set((.60-.42*(pose.reach||0))*halfW-center.x*scale,((pose.direct?-.38:-.12)+pose.lift+.12*(pose.reach||0))*halfH-center.y*scale,-depth-center.z*scale);
  return scale;
 }
 export function createMinePickaxe(scene,camera,{reduced=false}={}){
@@ -87,9 +87,9 @@ export function createMinePickaxe(scene,camera,{reduced=false}={}){
  const mesh=new THREE.Mesh(geometry[0],material);
  mesh.name='mine-pickaxe-viewmodel';mesh.frustumCulled=false;camera.add(mesh);scene.add(camera);
  let currentTier=0,pose=pickaxePose(0,false,reduced);
- function update(tier,progress,active){
+ function update(tier,progress,active,direct=false){
   if(Number.isInteger(tier)&&tier>=0&&tier<geometry.length&&tier!==currentTier){currentTier=tier;mesh.geometry=geometry[tier];}
-  pose=pickaxePose(progress,active,reduced);
+  pose=pickaxePose(progress,active,reduced,direct);
   fitPickaxe(mesh,camera.aspect,camera.fov,pose);
  }
  function read(){

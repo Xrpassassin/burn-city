@@ -11,6 +11,7 @@ on:
       - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/mine-direct-native.mjs'
       - 'scripts/mine-classic-layout.mjs'
+      - 'scripts/mine-classic-layout-native.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
       - 'client/js/mine-entrance*.mjs'
       - 'client/js/mine-rock-facade*.mjs'
@@ -32,6 +33,7 @@ on:
       - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/mine-direct-native.mjs'
       - 'scripts/mine-classic-layout.mjs'
+      - 'scripts/mine-classic-layout-native.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
       - 'client/js/mine-entrance*.mjs'
       - 'client/js/mine-rock-facade*.mjs'
@@ -55,6 +57,7 @@ jobs:
           node --check client/mine/mine.mjs
           node --check scripts/ember-mine-browser.mjs
           node --check scripts/mine-classic-layout.mjs
+          node --check scripts/mine-classic-layout-native.mjs
           node --check scripts/mine-dig-feedback-browser.mjs
           node client/mine/core.test.mjs
           node client/mine/direct-control.test.mjs
@@ -86,6 +89,8 @@ jobs:
           done
           tail -n 100 /tmp/ember-mine.log
           exit 1
+      - name: Compact classic labels across system fonts
+        run: node scripts/mine-classic-layout-native.mjs http://127.0.0.1:8381
       - name: Actual WebGL desktop and compact touch mine
         run: node scripts/ember-mine-browser.mjs
         env:

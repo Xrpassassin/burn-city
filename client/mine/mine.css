@@ -18,3 +18,11 @@
 @media(max-width:500px){.direct #control-hint{display:none}.direct .controls{grid-template-columns:98px repeat(3,minmax(0,1fr))}}
 
 @media(min-width:760px) and (pointer:fine){.direct header{display:grid;grid-template-columns:160px minmax(260px,1fr) minmax(240px,.8fr);align-items:center;gap:8px}.direct .title{flex-direction:column;align-items:flex-start}.direct .readouts{margin:0;gap:4px}.direct .readouts div{padding:3px 5px}.direct .refinery{grid-template-columns:1fr 1fr;gap:3px}.direct .refinery #tool{grid-column:1/-1}.direct .controls{grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:44px;gap:5px;max-width:600px}.direct #stick{display:none}.direct #rise{grid-column:1;grid-row:1}.direct #lower{grid-column:2;grid-row:1}.direct #dig{grid-column:3;grid-row:1}.direct #surface{grid-column:4;grid-row:1}}
+
+/* Classic compact controls must fit their full labels across system fonts.
+   A narrow landscape cell can break at the arrow/word space instead of
+   clipping a long one-line label. Preserve the old 44px touch targets and
+   leave the default first-person deck entirely unchanged. */
+@media (max-height:450px) and (min-width:500px), (max-width:360px){
+ #mine:not(.direct) .controls button{white-space:normal;overflow-wrap:anywhere;line-height:1.15;padding:2px 3px;text-align:center;min-width:44px;min-height:44px}
+}

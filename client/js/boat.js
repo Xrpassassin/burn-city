@@ -1,7 +1,8 @@
 // Lake motorboats: walk up to the boat dock, board, drive with walk controls (WASD / joystick), exit at a dock.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { emberHarborEnabled, paintDockTimber } from './dock-timber.mjs';
+import { emberHarborEnabled, paintDockTimber, motorboatPierEnabled, buildMotorboatPier, fishingPierMatteMaterial } from './dock-timber.mjs';
+import { POCKET_COURT_DAYLIGHT_GLSL } from './street-prop-art.mjs';
 import { boatById } from './fishing-rules.mjs';
 import { createFishingBoat } from './fishing-boat-models.mjs';
 const W = () => window.__city;
@@ -42,14 +43,22 @@ function syncFleetBoat() {
 }
 function build() {
   const c = W(), e = window.__estate, f = window.__fishWorld, base = f.shoreAt(-95), { dir, side } = f.dock, yaw = Math.atan2(dir.x, dir.z);
-  const g = [], harborArt=emberHarborEnabled(new URLSearchParams(location.search),window.__cityScene);
+  const g = [], query=new URLSearchParams(location.search), harborArt=emberHarborEnabled(query,window.__cityScene), motorboatArt=motorboatPierEnabled(query,window.__cityScene);
   const P=(w,h,d,x,y,z,role,index=0)=>{
     const geo=new THREE.BoxGeometry(w,h,d).translate(x,y,z);
     g.push(harborArt?paintDockTimber(THREE,geo,role,index):geo);
   };
-  for(let z=-2,i=0;z<16;z+=1.1,i++)P(3.6,.18,.9,0,1.1,z,'plank',i);
-  for(let z=0;z<16;z+=5)for(const x of [-1.6,1.6])P(.35,2.2,.35,x,.3,z,'pile');
-  const dm = new THREE.Mesh(mergeGeometries(g), new THREE.MeshLambertMaterial(harborArt?{color:0xffffff,vertexColors:true}:{color:0x7a5636})); dm.name='city-motorboat-pier';dm.position.copy(base).setY(0); dm.rotation.y = yaw; c.S.add(dm);
+  let deckGeo;
+  if(motorboatArt)deckGeo=buildMotorboatPier(THREE,mergeGeometries,c.TIER==='low');
+  else {
+    for(let z=-2,i=0;z<16;z+=1.1,i++)P(3.6,.18,.9,0,1.1,z,'plank',i);
+    for(let z=0;z<16;z+=5)for(const x of [-1.6,1.6])P(.35,2.2,.35,x,.3,z,'pile');
+    deckGeo=mergeGeometries(g);g.forEach(geo=>geo.dispose());
+  }
+  // Same scoped matte daylight grade as the public timber pier: no new
+  // light or emissive surface; retain the existing Lambert rollback.
+  const material=motorboatArt?fishingPierMatteMaterial(THREE,c.U,POCKET_COURT_DAYLIGHT_GLSL):new THREE.MeshLambertMaterial(harborArt?{color:0xffffff,vertexColors:true}:{color:0x7a5636});
+  const dm = new THREE.Mesh(deckGeo, material); dm.name='city-motorboat-pier';dm.position.copy(base).setY(0); dm.rotation.y = yaw; c.S.add(dm);
   docks = [{ base, tip: base.clone().addScaledVector(dir, 14) }, { base: f.dock.base, tip: f.dock.tip.clone().setY(0) }];
   B.privateDock = { base, dir, side, yaw }; B.dockPos = base;
   spawnFleetBoat(fleetProfile().selectedBoat || 'skiff');

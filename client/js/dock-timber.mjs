@@ -138,3 +138,55 @@ export function fishingPierMatteMaterial(THREE,U,daylightGrade){
  };
  return material;
 }
+
+// The existing private motorboat dock has a different, entirely open
+// boarding edge from the public fishing pier. Keep its original art-only
+// footprint and deck height; no rails or above-deck obstacles are added.
+export function motorboatPierEnabled(q,city){
+ return city==='xrpl'&&q.get('motorboatpier')!=='0'&&(!q.has('emberharbor')||q.get('motorboatpier')==='1');
+}
+export const MOTORBOAT_PIER_ENVELOPE=Object.freeze({minX:-1.8,maxX:1.8,minY:-.8,maxY:1.4,minZ:-2.45,maxZ:16.05});
+export function motorboatPierPlan(low=false){
+ const e=MOTORBOAT_PIER_ENVELOPE,planks=[],piles=[],framing=[],fasteners=[];
+ const count=low?70:80,span=(e.maxZ-e.minZ)/count;
+ // Narrow, real-scale boards and an understated continuous edge on either
+ // side. Trim is flush with deck, leaving the mooring approach entirely open.
+ for(let i=0;i<count;i++){
+  const a=e.minZ+i*span+(i? .004:0),b=e.minZ+(i+1)*span-(i<count-1?.004:0);
+  planks.push({w:3.4,h:.18,d:b-a,x:0,y:1.10,z:(a+b)/2,i,role:'plank'});
+  if(i%(low?3:2)===0)for(const x of [-1.54,1.54])fasteners.push({x,y:1.1905,z:(a+b)/2,i});
+ }
+ for(const x of [-1.75,1.75])framing.push({w:.1,h:.18,d:18.5,x,y:1.1,z:6.8,role:'edge'});
+ for(const x of [-1.6,1.6]){
+  for(const z of [0,5,10,15]){
+   piles.push({r:.175,h:2.13,x,y:.265,z,role:'pile'});
+   piles.push({r:.175,h:.07,x,y:1.365,z,role:'cap'});
+  }
+  framing.push({w:.23,h:.25,d:18.5,x,y:.895,z:6.8,role:'beam'});
+ }
+ for(const z of [0,5,10,15])framing.push({w:3.47,h:.18,d:.20,x:0,y:.835,z,role:'beam'});
+ return {planks,piles,framing,fasteners};
+}
+export function buildMotorboatPier(THREE,merge,low=false){
+ const plan=motorboatPierPlan(low),parts=[];
+ const tone={edge:0x786d5d,beam:0x65523e,pile:0x856d54,cap:0x6b716e,fastener:0x625e53};
+ const wet=new THREE.Color(0x424039),tint=new THREE.Color();
+ function add(g,role,i=0){
+  const p=g.attributes.position,n=g.attributes.normal,base=new THREE.Color(role==='plank'?DECK_TONES[i%DECK_TONES.length]:tone[role]);
+  const rgb=new Float32Array(p.count*3);
+  for(let k=0;k<p.count;k++){
+   const x=p.getX(k),y=p.getY(k),z=p.getZ(k),ny=n.getY(k);
+   tint.copy(base);let gain=ny>.5?1.07:ny<-.5?.58:.81;
+   if(role==='plank')gain*=.95+.07*pierHash(i,3)+.04*Math.sin(x*4.2+i*.81)+.021*Math.sin(z*19+x*.8);
+   if(role==='pile')tint.copy(wet).lerp(base,THREE.MathUtils.smoothstep(y,-.18,.68));
+   rgb.set([tint.r*gain,tint.g*gain,tint.b*gain],k*3);
+  }
+  g.setAttribute('color',new THREE.BufferAttribute(rgb,3));parts.push(g);
+ }
+ for(const o of plan.planks)add(new THREE.BoxGeometry(o.w,o.h,o.d,low?1:2,1,1).translate(o.x,o.y,o.z),o.role,o.i);
+ for(const o of plan.framing)add(new THREE.BoxGeometry(o.w,o.h,o.d).translate(o.x,o.y,o.z),o.role);
+ for(const o of plan.piles)add(new THREE.CylinderGeometry(o.r,o.r,o.h,low?8:10).translate(o.x,o.y,o.z),o.role);
+ for(const o of plan.fasteners)add(new THREE.PlaneGeometry(.024,.024).rotateX(-Math.PI/2).translate(o.x,o.y,o.z),'fastener',o.i);
+ try{const g=merge(parts);g.computeBoundingBox();g.computeBoundingSphere();return g;}
+ finally{parts.forEach(g=>g.dispose());}
+}

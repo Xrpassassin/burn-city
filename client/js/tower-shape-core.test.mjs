@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as TS from './tower-shape-core.mjs';
 import * as THREE from '../vendor/three/build/three.module.min.js';
+import { streetFxChunks } from './street-fx.mjs';
 
 const near = (a, b, e = .02) => Math.abs(a - b) <= e;
 
@@ -98,11 +99,11 @@ const vistaSource=sourceRange('const vistaDefines=', 'const E=');
 const sharedShaderSource=sourceRange('const NOISE=', '// ---------- layout');
 const materialSource=sourceRange('function bMat(', 'const stdCache=');
 const factorySource=sourceRange('const TDENS=', '// shared tier part materials');
-const makeFacadeFactories=new Function('THREE','TIER','EMBER_VISTA','EMBER_ARCHITECTURE','EMBER_STREET','U',
+const makeFacadeFactories=new Function('THREE','TIER','EMBER_VISTA','EMBER_ARCHITECTURE','EMBER_STREET','U','SFX',
   vistaSource+sharedShaderSource+materialSource+factorySource+'return {tierMat,grandMat};');
 for(const tier of ['low','high'])for(const [vista,architecture,street] of [[false,false,false],[true,false,false],[true,true,false],[true,true,true]]){
   const U={t:{value:0},day:{value:0},flash:{value:0},emberVista:{value:0}};
-  const {tierMat,grandMat}=makeFacadeFactories(THREE,tier,vista,architecture,street,U);
+  const {tierMat,grandMat}=makeFacadeFactories(THREE,tier,vista,architecture,street,U,streetFxChunks(tier,''));   // street-fx building-base chunk: one string per tier
   const standard=tierMat(0xff5a1a,2,0), grand=grandMat(0xff5a1a,2,0);
   const coreStandard=tierMat(0xff5a1a,2,1), coreGrand=grandMat(0xff5a1a,2,1);
   // These are separate material instances, but the same shader program

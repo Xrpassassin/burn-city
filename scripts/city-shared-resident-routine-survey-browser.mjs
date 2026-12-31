@@ -38,8 +38,21 @@ async function open(name,touch,rollback){
 
   console.log('boot',name,JSON.stringify(await p.evaluate(()=>({player:window.__city.P.pos.toArray(),row:window.__citySharedResidents.find(r=>r[0]==='dex'),near:window.__city.P.near?.label,agents:window.__cityCitizens.agents.filter(a=>a.named?.id==='dex').length}))));return v;
 }
-async function sample(client,kind){
- const res=await client.p.waitForFunction(kind=>{const row=window.__citySharedResidents?.find(r=>r[0]==='dex'),ag=window.__cityCitizens?.agents.filter(a=>a.named?.id==='dex');if(!row||ag?.length!==1)return false;const a=ag[0],s=a.slot,root=s?.root;
+async function sample(client,kind,onReady){
+ // A role-preference hold may end naturally in the time between a slow
+ // renderer's snapshot and its trusted input. Chat must start in a newly
+ // observed authoritative hold, not an arbitrary late frame of an old one.
+ // Inspect and return the actual sample in one browser round trip.
+ const res=await client.p.evaluate(kind=>new Promise((resolve,reject)=>{
+  let sawOutside=false,freshRevision=null,freshAt=0,timedOut=false;
+  const timeout=setTimeout(()=>{timedOut=true;reject(new Error('Timed out observing '+kind+' survey state'));},80000);
+  const inspect=()=>{const row=window.__citySharedResidents?.find(r=>r[0]==='dex'),ag=window.__cityCitizens?.agents.filter(a=>a.named?.id==='dex');if(!row||ag?.length!==1)return false;const a=ag[0],s=a.slot,root=s?.root;
+  if(kind==='chat-ready'){
+   const hold=row[5]===0&&row[3]===57.5&&row[7]==='normal'&&row[8]==='aion-routine'&&row[9]===1&&row[10]==='role-preference';
+   if(!hold){sawOutside=true;freshRevision=null;}
+   else if(sawOutside){sawOutside=false;freshRevision=row[6];freshAt=performance.now();}
+   if(freshRevision!==row[6]||performance.now()-freshAt>1800)return false;
+  }
   if(!root?.visible||!root.getObjectByProperty('isSkinnedMesh',true)||!a.authorityBound||a.hidden||a.sharedResidentRevision!==row[6]||window.__cityWanted.active||document.hidden)return false;
   const settled=row[5]===0&&row[3]===57.5&&row[7]==='normal'&&row[8]==='aion-routine'&&row[9]===1&&row[10]==='role-preference'&&Math.hypot(a.x-row[1],a.z-row[3])<.18&&a.v<.25&&a.walkWeight<.25;
   const map=root.getObjectByName('dex-field-map'),w=a.dexSurveyW||0;
@@ -50,8 +63,15 @@ async function sample(client,kind){
   if(kind==='chat-ready'&&(!settled||w<.55||!map?.visible||window.__city.P.near?.label!=='Talk to Dex'||!button||!use.classList.contains('hot')||!use.contains(document.elementFromPoint(button.x,button.y))))return false;
   const vp=b=>b.getWorldPosition(root.position.clone()).toArray(),meshCount=[];root.traverse(o=>{if(o.name==='dex-field-map')meshCount.push(o)});
   const worldPoint=b=>{const p=b.getWorldPosition(root.position.clone());p.project(window.__city.C);return p.toArray();};
-  return {kind,row,weight:w,map:map?{parent:map.parent.name,visible:map.visible,scale:map.scale.x,position:vp(map),screen:worldPoint(map),triangles:map.geometry.attributes.position.count/3,count:meshCount.length}:null,hand:vp(s.bones.handL),head:vp(s.bones.head),root:root.position.toArray(),player:window.__city.P.pos.toArray(),fp:window.__city.P.fp,near:window.__city.P.near?.label,rig:true,button:kind==='chat-ready'?button:null};
- },kind,{timeout:80000}).then(h=>h.jsonValue());
+  return {kind,row,weight:w,map:map?{parent:map.parent.name,visible:map.visible,scale:map.scale.x,position:vp(map),screen:worldPoint(map),triangles:map.geometry.attributes.position.count/3,count:meshCount.length}:null,hand:vp(s.bones.handL),head:vp(s.bones.head),root:root.position.toArray(),player:window.__city.P.pos.toArray(),fp:window.__city.P.fp,near:window.__city.P.near?.label,rig:true,button:kind==='chat-ready'?button:null,...(kind==='chat-ready'?{freshAge:performance.now()-freshAt}: {})};
+  };
+  const frame=()=>{if(timedOut)return;try{const value=inspect();if(value){clearTimeout(timeout);resolve(value);}else requestAnimationFrame(frame);}catch(e){clearTimeout(timeout);reject(e);}};
+  frame();
+ }),kind);
+ // Native CDP dispatch precedes Node-side sample assertions/logging. The
+ // independent capture listener below still requires the exact same row,
+ // genuine target, and actual visible map at the instant of trusted touch.
+ if(onReady)await onReady(res);
  assert.deepEqual(client.rows.get(res.row[6]),res.row,'actual network row');assert.ok(Math.hypot(res.root[0]-res.row[1],res.root[2]-res.row[3])<.45);
  console.log('native sample',client.name,JSON.stringify(res));
  if(res.map){assert.equal(res.map.count,1);assert.equal(res.map.triangles,164);assert.ok(Math.hypot(...res.map.position.map((p,i)=>p-res.hand[i]))<.09);assert.ok(Math.abs(res.map.screen[0])<=1&&Math.abs(res.map.screen[1])<=1&&Math.abs(res.map.screen[2])<=1,'map in actual camera frustum');}
@@ -86,16 +106,16 @@ try{
  await desktop.p.bringToFront();await sample(desktop,'walk');
  // Actual normal chat entry at the real NPC (open only, no model request).
  await phone.p.bringToFront();const dev=await phone.c.newCDPSession(phone.p);
- await phone.p.evaluate(()=>{window.__surveyTouches=[];document.addEventListener('touchstart',e=>{const a=window.__cityCitizens.agents.find(a=>a.named?.id==='dex'),row=window.__citySharedResidents?.find(r=>r[0]==='dex');if(e.target.closest('#tUse'))window.__surveyTouches.push({row,weight:a?.dexSurveyW||0,trusted:e.isTrusted,visible:!!a?.slot?.root.getObjectByName('dex-field-map')});},{capture:true,passive:true});});
+ await phone.p.evaluate(()=>{window.__surveyTouches=[];document.addEventListener('touchstart',e=>{const a=window.__cityCitizens.agents.find(a=>a.named?.id==='dex'),row=window.__citySharedResidents?.find(r=>r[0]==='dex'),map=a?.slot?.root.getObjectByName('dex-field-map'),touch=e.changedTouches[0],use=e.target.closest('#tUse');if(use)window.__surveyTouches.push({row,weight:a?.dexSurveyW||0,trusted:e.isTrusted,visible:!!map?.visible,hit:!!touch&&use.contains(document.elementFromPoint(touch.clientX,touch.clientY)),renderRevision:a?.sharedResidentRevision});},{capture:true,passive:true});});
  let chat,touchReceipt;const sheet=phone.p.getByRole('dialog',{name:'Chat with a citizen'});
  try{for(let attempt=0;attempt<2;attempt++){
-  chat=await sample(phone,'chat-ready');await dev.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...chat.button,id:1}]});await dev.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  chat=await sample(phone,'chat-ready',async ready=>{await dev.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...ready.button,id:1}]});await dev.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});});
   await sheet.waitFor({state:'visible',timeout:10000});assert.match(await sheet.innerText(),/Dex/);
   touchReceipt=await phone.p.evaluate(()=>window.__surveyTouches.at(-1));console.log('native survey chat input',JSON.stringify(touchReceipt));
-  if(touchReceipt?.trusted&&touchReceipt.visible&&touchReceipt.weight>.06&&same(touchReceipt.row,chat.row))break;
+  if(touchReceipt?.trusted&&touchReceipt.visible&&touchReceipt.hit&&touchReceipt.renderRevision===chat.row[6]&&touchReceipt.weight>.06&&same(touchReceipt.row,chat.row))break;
   await sheet.getByRole('button',{name:'Close chat'}).tap();await sheet.waitFor({state:'hidden'});
  }}finally{await dev.detach();}
- assert.ok(touchReceipt?.trusted&&touchReceipt.visible&&touchReceipt.weight>.06&&same(touchReceipt.row,chat.row),'trusted native touch while actual survey is rendered');
+ assert.ok(touchReceipt?.trusted&&touchReceipt.visible&&touchReceipt.hit&&touchReceipt.renderRevision===chat.row[6]&&touchReceipt.weight>.06&&same(touchReceipt.row,chat.row),'trusted native touch while actual survey is rendered');
  await phone.p.waitForFunction(()=>{const a=window.__cityCitizens.agents.find(a=>a.named?.id==='dex');return window.__npcChatOpen&&(a.dexSurveyW||0)===0&&!a.slot?.root.getObjectByName('dex-field-map')},null,{timeout:10000});
  if(dir)await phone.p.screenshot({path:dir+'/phone-chat-interrupted.png'});
  await sheet.getByRole('button',{name:'Close chat'}).tap();await sheet.waitFor({state:'hidden'});

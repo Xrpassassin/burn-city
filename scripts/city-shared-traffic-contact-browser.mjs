@@ -25,7 +25,7 @@ async function open(touch){
     connections.push(conn);ws.on('close',()=>conn.closed=Date.now());
     ws.on('framereceived',({payload})=>{try{
       const m=JSON.parse(payload),r=m.movingTraffic?.[0];
-      if(r?.[0]==='xrp-courier-1'&&Number.isInteger(r[4])){frames.set(r[4],r);conn.rows.set(r[4],r);}
+      if(r?.[0]==='xrp-courier-1'&&Number.isInteger(r[4])){frames.set(r[4],r);conn.rows.set(r[4],r);conn.lastTraffic={row:r,at:Date.now()};}
       if(m.t==='wanted'||m.t==='wanted-dialog')events.push(m);
       if(m.t==='w'){conn.welcome={id:m.id,room:m.room,revision:r?.[4],at:Date.now()};console.log('actual traffic welcome',JSON.stringify({touch,...conn.welcome}));}
     }catch{}});
@@ -75,8 +75,28 @@ async function enter(client){
  else await press(p.getByRole('button',{name:'Movement and games',exact:true}));
  await press(p.locator('[data-city-action="infamous"]'));
  await p.getByRole('dialog',{name:'Start INFAMOUS'}).waitFor();
+ // Wait as a passive observer for the real approaching courier, not a full
+ // extra lap after the server starts damaging the stationary actor. The
+ // south-ring approach slows naturally; sample an earlier, rolling segment
+ // while the native confirmation is already open. Do not freeze the vehicle,
+ // alter patrol timing, change position, or inject a game packet.
+ const prior=await read(p);assert.equal(prior.active,false);assert.ok(dist(prior.player,[0,0,42])<.25);
+ // The far approach need not be rendered behind the confirmation dialog:
+ // phase-align with a fresh actual server row on this actor's open socket.
+ // All existing prompt/visible-draw/receipt checks still apply at native E/USE.
+ const conn=client.connections.at(-1),beforeRev=conn.lastTraffic?.row[4]??0;
+ const until=Date.now()+120000;let approaching;
+ while(Date.now()<until){
+   const sample=conn.lastTraffic,r=sample?.row;
+   if(r&&r[4]>beforeRev&&Date.now()-sample.at<1000&&r[5]==='rolling'&&r[1]>=18&&r[1]<=35&&r[2]>0){approaching=sample;break;}
+   await new Promise(resolve=>setTimeout(resolve,75));
+ }
+ assert.ok(approaching,'fresh real approaching courier before activation: '+JSON.stringify({beforeRev,last:conn.lastTraffic,closed:conn.closed}));
+ console.log('passive approaching courier before native entry',JSON.stringify({touch,...approaching,player:prior.player}));
+ const enteredAt=client.events.length,actorId=conn.welcome.id;
  await press(p.getByRole('button',{name:'Become INFAMOUS',exact:true}));
  await p.waitForFunction(()=>window.__cityWanted.active,null,{timeout:30000,polling:100});
+ assert.ok(client.events.slice(enteredAt).some(e=>e.id===actorId&&e.active&&e.why==='street-start'),'actual server-accepted active entry');
  console.log('native entry',JSON.stringify({touch,state:await read(p)}));
 }
 async function stopped(client,minimum){
@@ -315,9 +335,13 @@ async function contact(actor,observer){
   }
  }
  const recovered=await read(p);assert.ok(dist(recovered.player,start.player)<.25);assert.equal((await read(other)).active,false);assert.ok(dist((await read(other)).player,bystander.player)<.25);
- const stand=p.getByRole('button',{name:'Stand down',exact:true});if(touch)await stand.tap();else await stand.click();
+ assert.equal(recovered.active,true,'actor still active to exercise native Stand down, not automatically cleared or busted: '+JSON.stringify(events.filter(e=>e.id===epoch.welcome.id).slice(-6)));
+ const beforeLeave=events.length,stand=p.getByRole('button',{name:'Stand down',exact:true});if(touch)await stand.tap();else await stand.click();
  await p.waitForFunction(action=>!window.__cityWanted.active&&window.__city.P.near?.label!==action,action,{timeout:30000,polling:100});assert.ok(dist((await read(p)).player,start.player)<.25);
- console.log('courier recovered and actor stands down in place',JSON.stringify({touch,recovered}));
+ const leave=events.slice(beforeLeave).find(e=>e.id===epoch.welcome.id&&!e.active&&e.why==='leave');
+ assert.ok(leave,'actual authoritative Stand down receipt, not a patrol expiry');
+ assert.ok(dist([leave.pos.x,leave.pos.y,leave.pos.z],start.player)<.25);
+ console.log('courier recovered and actor stands down in place',JSON.stringify({touch,recovered,leave}));
 }
 try{
  await open(false);await open(true);

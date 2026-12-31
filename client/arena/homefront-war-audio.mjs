@@ -220,4 +220,31 @@ export class WarAudio {
     this.engineOsc.frequency.setTargetAtTime(f, this.ctx.currentTime, 0.06);
     this.engineGain.gain.setTargetAtTime(0.16 + Math.min(0.14, Math.abs(speed) * 0.008), this.ctx.currentTime, 0.08);
   }
+
+  playGlassShatter() {
+    this.unlock();
+    if (!this.ctx || this.muted) return;
+    // Crisp burst of high-frequency glass crash + sparkling shard tinkles
+    this._noise(0.16, 4600, 1.4, 0.24);
+    this._noise(0.24, 6800, 2.2, 0.16);
+    const freqs = [2950, 3680, 4420, 5240, 6100];
+    freqs.forEach((f, idx) => {
+      setTimeout(() => {
+        if (!this.ctx || this.muted) return;
+        const j = f * (0.92 + Math.random() * 0.18);
+        this._tone('triangle', j, j * 0.82, 0.055 + Math.random() * 0.04, 0.075);
+      }, idx * 24 + Math.random() * 18);
+    });
+  }
+
+  playKillConfirm(headshot = false) {
+    this.unlock();
+    if (!this.ctx || this.muted) return;
+    if (headshot) {
+      this._tone('triangle', 1280, 1680, 0.07, 0.14);
+      setTimeout(() => this._tone('sine', 1860, 1520, 0.06, 0.10), 45);
+    } else {
+      this._tone('triangle', 840, 620, 0.055, 0.11);
+    }
+  }
 }

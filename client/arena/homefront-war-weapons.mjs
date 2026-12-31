@@ -87,6 +87,8 @@ export class FirstPersonRig {
     this.hammerSwing = 0;
     this.bandageT = 0;
     this.adsAmount = 0;
+    this.sprintAmount = 0;
+    this.recoilRoll = 0;
     this.bobT = 0;
     this.muzzleFlashT = 0;
 
@@ -329,13 +331,25 @@ export class FirstPersonRig {
         emissiveIntensity: 0.5,
       }),
       sleeve: new THREE.MeshStandardMaterial({
-        color: 0x4b5841,
+        color: 0x353b34,
         map: pbr.burlap.map,
         bumpMap: pbr.burlap.bumpMap,
-        bumpScale: 0.01,
-        roughness: 0.9,
+        bumpScale: 0.014,
+        roughness: 0.92,
       }),
-      glove: new THREE.MeshStandardMaterial({ color: 0x3b2c22, roughness: 0.82 }),
+      glove: new THREE.MeshStandardMaterial({
+        color: 0x1b1e22,
+        map: pbr.burlap.map,
+        bumpMap: pbr.burlap.bumpMap,
+        bumpScale: 0.009,
+        roughness: 0.68,
+        metalness: 0.08,
+      }),
+      glovePad: new THREE.MeshStandardMaterial({
+        color: 0x111316,
+        roughness: 0.56,
+        metalness: 0.16,
+      }),
       bandage: new THREE.MeshStandardMaterial({ color: 0xf4efe6, roughness: 0.92 }),
       redCross: new THREE.MeshStandardMaterial({ color: 0xc9302c, roughness: 0.7 }),
       crateSupply: new THREE.MeshStandardMaterial({
@@ -358,15 +372,25 @@ export class FirstPersonRig {
 
   _makeArm(m, side = 1) {
     const g = new THREE.Group();
-    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.052, 0.34, 8), m.sleeve);
+    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.043, 0.054, 0.36, 10), m.sleeve);
     forearm.rotation.x = Math.PI / 2;
-    forearm.position.set(0, 0, 0.16);
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.035, 8), m.glove);
+    forearm.position.set(0, 0, 0.17);
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.047, 0.042, 10), m.glovePad || m.glove);
     cuff.rotation.x = Math.PI / 2;
-    cuff.position.set(0, 0, 0.01);
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.064, 0.095), m.glove);
-    hand.position.set(0, 0.004, -0.025);
-    g.add(forearm, cuff, hand);
+    cuff.position.set(0, 0, 0.012);
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.016, 0.018), m.glovePad || m.glove);
+    strap.position.set(0, 0.018, 0.012);
+    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.070, 0.058, 0.088), m.glove);
+    palm.position.set(0, 0.004, -0.028);
+    const knuckles = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.022, 0.028), m.glovePad || m.glove);
+    knuckles.position.set(0, 0.028, -0.052);
+    const fingers = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.042, 0.038), m.glove);
+    fingers.position.set(-side * 0.006, -0.008, -0.074);
+    fingers.rotation.x = 0.42;
+    const thumb = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.026, 0.058), m.glove);
+    thumb.position.set(-side * 0.036, 0.022, -0.044);
+    thumb.rotation.set(0.18, side * 0.32, 0);
+    g.add(forearm, cuff, strap, palm, knuckles, fingers, thumb);
     g.position.set(side * 0.12, -0.09, 0.12);
     return g;
   }
@@ -374,25 +398,37 @@ export class FirstPersonRig {
 
   _buildMuzzleFlash() {
     this.muzzleGroup = new THREE.Group();
-    const flashMat = new THREE.MeshBasicMaterial({
-      color: 0xffe49e,
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xfff5c2,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.98,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.065, 0), flashMat);
-    core.scale.set(0.85, 0.85, 2.1);
-    const finA = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.18, 4), flashMat);
+    const flareMat = new THREE.MeshBasicMaterial({
+      color: 0xff9b26,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.062, 0), coreMat);
+    core.scale.set(0.95, 0.95, 2.4);
+    const finA = new THREE.Mesh(new THREE.ConeGeometry(0.062, 0.24, 5), flareMat);
     finA.rotation.x = -Math.PI / 2;
-    finA.position.z = -0.07;
-    const finB = new THREE.Mesh(new THREE.PlaneGeometry(0.19, 0.04), flashMat);
-    const finC = new THREE.Mesh(new THREE.PlaneGeometry(0.04, 0.19), flashMat);
-    this.muzzleGroup.add(core, finA, finB, finC);
+    finA.position.z = -0.09;
+    const finB = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.048), flareMat);
+    const finC = new THREE.Mesh(new THREE.PlaneGeometry(0.048, 0.26), flareMat);
+    const finD = new THREE.Mesh(new THREE.PlaneGeometry(0.20, 0.036), coreMat);
+    finD.rotation.z = Math.PI / 4;
+    const finE = new THREE.Mesh(new THREE.PlaneGeometry(0.20, 0.036), coreMat);
+    finE.rotation.z = -Math.PI / 4;
+    this.muzzleGroup.add(core, finA, finB, finC, finD, finE);
     this.muzzleGroup.position.set(0, 0.038, -0.78);
     this.muzzleGroup.visible = false;
 
-    this.muzzleLight = new THREE.PointLight(0xffbe55, 0, 20, 2);
+    this.muzzleLight = new THREE.PointLight(0xffb442, 0, 26, 1.8);
     this.muzzleLight.position.set(0, 0.06, -0.82);
     this.root.add(this.muzzleGroup, this.muzzleLight);
   }
@@ -640,7 +676,8 @@ export class FirstPersonRig {
 
   triggerFire() {
     this.recoilKick = 1.0;
-    this.muzzleFlashT = 0.058;
+    this.recoilRoll = (Math.random() - 0.5) * 0.065;
+    this.muzzleFlashT = 0.068;
     const m = this.models[this.activeMode];
     if (m && this.muzzleGroup) {
       const mz = m.userData.muzzleZ || -0.72;
@@ -674,34 +711,44 @@ export class FirstPersonRig {
     const m = this.models[this.activeMode];
     if (!m) return;
 
-    this.recoilKick = Math.max(0, this.recoilKick - dt * 6.5);
+    this.recoilKick = Math.max(0, this.recoilKick - dt * 8.2);
+    this.recoilRoll *= Math.max(0, 1 - dt * 12);
     this.hammerSwing = Math.max(0, this.hammerSwing - dt * 3.8);
     if (this.muzzleFlashT > 0) {
       this.muzzleFlashT = Math.max(0, this.muzzleFlashT - dt);
-      const frac = this.muzzleFlashT / 0.058;
-      if (this.muzzleLight) this.muzzleLight.intensity = frac * (this.attachments?.suppressor ? 0.9 : 3.8);
+      const frac = this.muzzleFlashT / 0.068;
+      if (this.muzzleLight) this.muzzleLight.intensity = frac * (this.attachments?.suppressor ? 1.1 : 5.2);
       if (this.muzzleGroup) {
+        const mz = m.userData.muzzleZ || -0.72;
+        this.muzzleGroup.position.set(m.position.x, m.position.y + 0.036, m.position.z + mz);
         this.muzzleGroup.visible = this.muzzleFlashT > 0;
-        const sc = 0.65 + frac * 0.55;
+        const sc = 0.72 + frac * 0.68;
         this.muzzleGroup.scale.set(sc, sc, sc);
       }
     }
 
     const targetAds = (isAds && !this.reloading && m.userData.adsPos) ? 1 : 0;
-    this.adsAmount += (targetAds - this.adsAmount) * Math.min(1, dt * 12);
+    this.adsAmount += (targetAds - this.adsAmount) * Math.min(1, dt * 16);
 
-    this.bobT += dt * (isMoving ? (4.5 + moveSpeed * 0.45) : 1.4);
-    const bobScale = (1 - this.adsAmount * 0.85) * (isMoving ? 1 : 0.16);
-    const bobX = Math.cos(this.bobT) * 0.011 * bobScale;
-    const bobY = Math.abs(Math.sin(this.bobT)) * 0.013 * bobScale;
+    const targetSprint = (opts.sprinting && isMoving && !isAds && !this.reloading) ? 1 : 0;
+    this.sprintAmount += (targetSprint - this.sprintAmount) * Math.min(1, dt * 9.5);
+
+    this.bobT += dt * (isMoving ? (opts.sprinting ? 11.4 : 7.8) : 1.5);
+    const bobScale = (1 - this.adsAmount * 0.90) * (isMoving ? (1 + this.sprintAmount * 0.75) : 0.14);
+    const bobX = Math.cos(this.bobT) * 0.013 * bobScale;
+    const bobY = Math.abs(Math.sin(this.bobT)) * 0.015 * bobScale;
 
     const rest = m.userData.restPos;
     const ads = m.userData.adsPos || rest;
     m.position.lerpVectors(rest, ads, this.adsAmount);
-    m.position.x += bobX;
-    m.position.y -= bobY;
-    m.position.z += this.recoilKick * 0.055;
-    m.rotation.set(this.recoilKick * 0.14, 0, 0);
+    m.position.x += bobX - this.sprintAmount * 0.042;
+    m.position.y -= bobY + this.sprintAmount * 0.062;
+    m.position.z += this.recoilKick * 0.072 + this.sprintAmount * 0.025;
+    m.rotation.set(
+      this.recoilKick * 0.175 - this.sprintAmount * 0.19,
+      this.sprintAmount * 0.34,
+      this.recoilRoll + this.sprintAmount * 0.15
+    );
 
     if (this.reloading) {
       const p = Math.min(1, this.reloadProgress);

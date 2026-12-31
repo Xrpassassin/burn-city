@@ -49,39 +49,81 @@ function createCanvas(size) {
   return c;
 }
 
-// 1. Crisp Organic Terrain Detail (albedo + bump) — eliminates blocky/pixelated ground
+// 1. Crisp Organic Terrain Detail (albedo + tangent normalMap + roughnessMap + bumpMap)
 function buildTerrainPair() {
   const size = 512;
   const cA = createCanvas(size), ctxA = cA.getContext('2d');
   const cB = createCanvas(size), ctxB = cB.getContext('2d');
+  const cN = createCanvas(size), ctxN = cN.getContext('2d');
+  const cR = createCanvas(size), ctxR = cR.getContext('2d');
   const imgA = ctxA.createImageData(size, size);
   const imgB = ctxB.createImageData(size, size);
+  const imgN = ctxN.createImageData(size, size);
+  const imgR = ctxR.createImageData(size, size);
+  const hBuf = new Float32Array(size * size);
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      // Seamless periodic coordinates
       const u = x / size, v = y / size;
       const n1 = fbm(u * 10, v * 10, 4, 101);
       const n2 = fbm(u * 28, v * 28, 3, 211);
+      const n3 = fbm(u * 56, v * 56, 2, 419);
       const fine = hash2(x, y, 307);
-      const blade = Math.sin(u * Math.PI * 36 + n1 * 4) * 0.5 + 0.5;
-      const lum = Math.max(198, Math.min(255, Math.round(218 + (n1 - 0.5) * 34 + (n2 - 0.5) * 24 + (fine - 0.5) * 14 + (blade - 0.5) * 10)));
+      const pebble = n3 > 0.68 ? (n3 - 0.68) * 1.8 : 0;
+      const blade = Math.sin(u * Math.PI * 42 + n1 * 5.2) * 0.5 + 0.5;
+      const h = (n1 - 0.5) * 0.55 + (n2 - 0.5) * 0.35 + (fine - 0.5) * 0.16 + pebble * 0.35;
+      hBuf[y * size + x] = h;
+
+      // Neutral-warm desaturated micro-grain albedo multiplied with terrain vertex colors
+      const lum = Math.max(170, Math.min(252, Math.round(212 + (n1 - 0.5) * 44 + (n2 - 0.5) * 32 + (fine - 0.5) * 18 + (blade - 0.5) * 10 + pebble * 26)));
       const idx = (y * size + x) * 4;
-      imgA.data[idx] = Math.min(255, lum + 3);
-      imgA.data[idx + 1] = Math.min(255, lum + 2);
-      imgA.data[idx + 2] = Math.max(180, lum - 6);
+      imgA.data[idx] = Math.min(255, lum + 2);
+      imgA.data[idx + 1] = Math.min(255, lum + 1);
+      imgA.data[idx + 2] = Math.max(160, lum - 4);
       imgA.data[idx + 3] = 255;
 
-      const bump = Math.max(0, Math.min(255, Math.round(128 + (n2 - 0.5) * 140 + (fine - 0.5) * 65)));
+      const bump = Math.max(0, Math.min(255, Math.round(128 + h * 195)));
       imgB.data[idx] = imgB.data[idx + 1] = imgB.data[idx + 2] = bump;
       imgB.data[idx + 3] = 255;
+
+      // Roughness variation: damp crevices slightly glossier, dry tufts rougher
+      const rough = Math.max(150, Math.min(250, Math.round(224 - n1 * 38 + (blade - 0.5) * 16 - pebble * 35)));
+      imgR.data[idx] = imgR.data[idx + 1] = imgR.data[idx + 2] = rough;
+      imgR.data[idx + 3] = 255;
     }
   }
+
+  // Compute tangent-space normal map from height buffer
+  const strength = 2.6;
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1 + size) % size;
+    const yp = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) % size;
+      const xp = (x + 1) % size;
+      const dx = (hBuf[y * size + xp] - hBuf[y * size + xm]) * strength;
+      const dy = (hBuf[yp * size + x] - hBuf[ym * size + x]) * strength;
+      const invLen = 1 / Math.hypot(dx, dy, 1);
+      const nx = -dx * invLen;
+      const ny = -dy * invLen;
+      const nz = invLen;
+      const idx = (y * size + x) * 4;
+      imgN.data[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      imgN.data[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      imgN.data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      imgN.data[idx + 3] = 255;
+    }
+  }
+
   ctxA.putImageData(imgA, 0, 0);
   ctxB.putImageData(imgB, 0, 0);
+  ctxN.putImageData(imgN, 0, 0);
+  ctxR.putImageData(imgR, 0, 0);
   return {
-    map: makeTex(cA, { repeatX: 28, repeatY: 20, srgb: true }),
-    bumpMap: makeTex(cB, { repeatX: 28, repeatY: 20, srgb: false }),
+    map: makeTex(cA, { repeatX: 30, repeatY: 22, srgb: true }),
+    bumpMap: makeTex(cB, { repeatX: 30, repeatY: 22, srgb: false }),
+    normalMap: makeTex(cN, { repeatX: 30, repeatY: 22, srgb: false }),
+    roughnessMap: makeTex(cR, { repeatX: 30, repeatY: 22, srgb: false }),
   };
 }
 
@@ -413,6 +455,95 @@ function buildConcretePair() {
   };
 }
 
+
+function buildPlasterPair() {
+  const size = 256;
+  const cA = createCanvas(size), ctxA = cA.getContext('2d');
+  const cB = createCanvas(size), ctxB = cB.getContext('2d');
+  const imgA = ctxA.createImageData(size, size);
+  const imgB = ctxB.createImageData(size, size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const n1 = fbm(x * 0.035, y * 0.035, 4, 541);
+      const n2 = fbm(x * 0.14, y * 0.14, 3, 619);
+      const stain = Math.max(0, 1 - y / (size * 0.42)) * 18;
+      const crack = Math.abs(fbm(x * 0.08, y * 0.08, 3, 733) - 0.5) < 0.012 ? -28 : 0;
+      const base = 166 + (n1 - 0.5) * 44 + (n2 - 0.5) * 20 - stain + crack;
+      const i = (y * size + x) * 4;
+      imgA.data[i] = Math.max(0, Math.min(255, base * 0.99));
+      imgA.data[i + 1] = Math.max(0, Math.min(255, base * 0.96));
+      imgA.data[i + 2] = Math.max(0, Math.min(255, base * 0.89));
+      imgA.data[i + 3] = 255;
+      const b = Math.max(0, Math.min(255, 130 + (n2 - 0.5) * 110 + crack * 2.5));
+      imgB.data[i] = imgB.data[i + 1] = imgB.data[i + 2] = b;
+      imgB.data[i + 3] = 255;
+    }
+  }
+  ctxA.putImageData(imgA, 0, 0);
+  ctxB.putImageData(imgB, 0, 0);
+  return {
+    map: makeTex(cA, { repeatX: 2, repeatY: 2, srgb: true }),
+    bumpMap: makeTex(cB, { repeatX: 2, repeatY: 2, srgb: false }),
+  };
+}
+
+function buildSlateRoofPair() {
+  const size = 256;
+  const cA = createCanvas(size), ctxA = cA.getContext('2d');
+  const cB = createCanvas(size), ctxB = cB.getContext('2d');
+  ctxA.fillStyle = '#2d333b';
+  ctxA.fillRect(0, 0, size, size);
+  ctxB.fillStyle = '#606060';
+  ctxB.fillRect(0, 0, size, size);
+  const rows = 8, cols = 6;
+  const rh = size / rows, cw = size / cols;
+  for (let r = 0; r < rows; r++) {
+    const off = (r % 2) * (cw * 0.5);
+    for (let c = -1; c <= cols; c++) {
+      const h = hash2(c + 11, r + 7, 919);
+      const v = Math.round(52 + h * 26);
+      const b = Math.round(v + 8 + h * 8);
+      ctxA.fillStyle = `rgb(${v},${v + 3},${b})`;
+      ctxA.fillRect(c * cw + off + 1, r * rh + 1, cw - 2, rh - 2);
+      ctxA.fillStyle = 'rgba(18,20,24,0.45)';
+      ctxA.fillRect(c * cw + off, (r + 1) * rh - 2, cw, 2);
+      const bv = Math.round(135 + h * 50);
+      ctxB.fillStyle = `rgb(${bv},${bv},${bv})`;
+      ctxB.fillRect(c * cw + off + 1, r * rh + 1, cw - 2, rh - 3);
+    }
+  }
+  return {
+    map: makeTex(cA, { repeatX: 3, repeatY: 2, srgb: true }),
+    bumpMap: makeTex(cB, { repeatX: 3, repeatY: 2, srgb: false }),
+  };
+}
+
+function buildCheckerTilePair() {
+  const size = 256;
+  const cA = createCanvas(size), ctxA = cA.getContext('2d');
+  const cB = createCanvas(size), ctxB = cB.getContext('2d');
+  const cells = 8, step = size / cells;
+  for (let y = 0; y < cells; y++) {
+    for (let x = 0; x < cells; x++) {
+      const dark = (x + y) % 2 === 0;
+      const g = hash2(x, y, 421) * 14;
+      ctxA.fillStyle = dark
+        ? `rgb(${44 + g},${46 + g},${48 + g})`
+        : `rgb(${162 + g},${156 + g},${144 + g})`;
+      ctxA.fillRect(x * step, y * step, step, step);
+      ctxA.strokeStyle = 'rgba(26,24,22,0.55)';
+      ctxA.lineWidth = 1.5;
+      ctxA.strokeRect(x * step + 0.5, y * step + 0.5, step - 1, step - 1);
+      ctxB.fillStyle = '#c8c8c8';
+      ctxB.fillRect(x * step + 1, y * step + 1, step - 2, step - 2);
+    }
+  }
+  return {
+    map: makeTex(cA, { repeatX: 3, repeatY: 2, srgb: true }),
+    bumpMap: makeTex(cB, { repeatX: 3, repeatY: 2, srgb: false }),
+  };
+}
+
 let cached = null;
 
 function buildFogBankTexture() {
@@ -455,6 +586,9 @@ export function getWarPBR() {
     asphalt: buildAsphaltPair(),
     bark: buildBarkPair(),
     concrete: buildConcretePair(),
+    plaster: buildPlasterPair(),
+    slateRoof: buildSlateRoofPair(),
+    checkerTile: buildCheckerTilePair(),
     fogBank: buildFogBankTexture(),
   };
   return cached;
@@ -471,11 +605,11 @@ export function createOutdoorEnvMap(renderer) {
     c.height = 128;
     const ctx = c.getContext('2d');
     const grad = ctx.createLinearGradient(0, 0, 0, c.height);
-    grad.addColorStop(0.0, '#4d92dc');
-    grad.addColorStop(0.38, '#a6d2f5');
-    grad.addColorStop(0.50, '#f5ebd6');
-    grad.addColorStop(0.58, '#8a7a5c');
-    grad.addColorStop(1.0, '#3a352a');
+    grad.addColorStop(0.0, '#4e637a');
+    grad.addColorStop(0.36, '#8ea2b5');
+    grad.addColorStop(0.50, '#cfd5d8');
+    grad.addColorStop(0.58, '#5a584b');
+    grad.addColorStop(1.0, '#2a2b27');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, c.width, c.height);
     // Warm sun specular highlight spot

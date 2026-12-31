@@ -624,6 +624,8 @@ export function makeCityWanted({ world, peers, send, self }) {
     }
   }
   function reset(next) {
+    // The end card belongs to the previous city session, not the new one.
+    hudFx.hide();
     enabled=next;
     if(next&&!css){css=make('link');css.rel='stylesheet';css.href=new URL('../city-wanted.css',import.meta.url);const skin=make('link');skin.rel='stylesheet';skin.href=new URL('../city-wanted-hud.css',import.meta.url);document.head.append(css,skin);}
     cancelAiming();police.clear();chases.clear();transient.length=0;window.__cityThreats=null;own=null;residentReadyAt=wantedActionAt=-Infinity;leaveUntil=0;leaveRetry=false;kit=null;lancerKit=null;gear=null;gearFx.clear();clearVehiclePreview();pulseVisual.frame(null,false,performance.now());lancerVisual.frame(null,false,performance.now());lancerVisual.clearRemotes();combat.reset(world()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
@@ -667,6 +669,10 @@ export function makeCityWanted({ world, peers, send, self }) {
       equipped=null;kit=null;lancerKit=null;gear=null; predicted=null;gearFx.clear();clearVehiclePreview();
     }else{
       if(!own){
+        // A real accepted entry (including a fresh room snapshot) supersedes
+        // the previous result, even when the player used a street interaction
+        // instead of tapping Go again. Never advertise passive PvP over a chase.
+        hudFx.hide();
         equipped=LOANER;intentAt=0;
       }
       const center=next[5];

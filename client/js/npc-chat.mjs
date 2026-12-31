@@ -1,7 +1,7 @@
 // Talk to City NPCs: tap/click a citizen (or press E / Tap-here next to one) to open a compact chat sheet.
 // Replies come from POST /api/npcs/chat (server/npc-chat.mjs: Gemini free tier / Anthropic when configured, AION-memory fallback
 // otherwise). Kill switches: ?npcchat=0 here, NPC_CHAT=0 on the server. Test hook: ?npcchattest=1 or ?debug=1.
-import { citizenChatActivity, sharedResidentChatAvailable, sharedResidentRow } from './citizens-core.mjs';
+import { citizenChatActivity, citizenWalkupDistance, sharedResidentChatAvailable, sharedResidentRow } from './citizens-core.mjs';
 import { civicPrecinctChannel } from './civic-precinct-channel.mjs';
 import { civicSupportOffer } from './civic-precinct-chronicle.mjs';
 import { creditsPreviewAvailable } from './city-credits-core.mjs';
@@ -76,10 +76,22 @@ export function pickNpcAt(cx, cy, touch = false) {
   }
   return best;
 }
-function nearestNpc(p, max = 2.2) {
+const WALKUP_REACH=2.2;
+function nearestNpc(p, max = WALKUP_REACH) {
+  const ground=window.__city?.P?.onGround;
+  if(ground!==true)return null;
   let best = null, bd = max;
-  for (const c of candidates()) { const d = Math.hypot(c.x - p.x, c.z - p.z); if (d < bd) { bd = d; best = c; } }
+  for (const c of candidates()) { const d = citizenWalkupDistance(c,p,ground); if (d < bd) { bd = d; best = c; } }
   return best ? { npc: best, d: bd } : null;
+}
+function openWalkupNpc(target) {
+  if(state.open||!conversationAvailable())return false;
+  const player=window.__city?.P;
+  if(player?.onGround!==true)return false;
+  // USE may arrive between the last contextual lookup and the next frame.
+  // Re-resolve the exact displayed citizen; never retarget to a new neighbor.
+  const live=candidates().find(c=>c.id===target.id&&c.agent===target.agent);
+  return !!live&&citizenWalkupDistance(live,player.pos,player.onGround)<WALKUP_REACH&&openNpcChat(live);
 }
 
 // ---------- UI ----------
@@ -490,6 +502,6 @@ export function startNpcChat({ server = '', token } = {}) {
   // app.js pointerup calls this before tower/sign picking; true = handled.
   window.__npcChatPick = e => { if (!conversationAvailable() || (state.open && e.target !== window.__city?.R?.domElement)) return false; const c = pickNpcAt(e.clientX, e.clientY, e.pointerType === 'touch'); return c ? openNpcChat(c) : false; };
   // Walking right up to someone offers "Talk to …" on the E / Tap-here prompt.
-  (window.__nearHooks = window.__nearHooks || []).push((p, bd) => { if (state.open || !conversationAvailable()) return null; const n = nearestNpc(p); return n && n.d < bd ? { label: 'Talk to ' + n.npc.name, act: () => openNpcChat(n.npc) } : null; });
+  (window.__nearHooks = window.__nearHooks || []).push((p, bd) => { if (state.open || !conversationAvailable()) return null; const n = nearestNpc(p); return n && n.d < bd ? { label: 'Talk to ' + n.npc.name, act: () => openWalkupNpc(n.npc) } : null; });
   if (Q.get('npcchattest') === '1' || Q.get('debug') === '1') window.__npcChat = { open: openNpcChat, close: closeNpcChat, pick: pickNpcAt, candidates, send: t => send(t), state };
 }

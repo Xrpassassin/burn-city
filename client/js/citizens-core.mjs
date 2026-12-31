@@ -287,6 +287,16 @@ export function sharedResidentChatAvailable(id, actor, rows, enabled, socialEnab
   return !!(actor?.authorityBound&&!actor.hidden&&sharedResidentInteractable(row)&&actor.sharedResidentState!=='startled');
 }
 
+// The walk-up USE prompt is a ground-level interaction, not a screen pick.
+// Keep the horizontal radius and vertical tolerance independent. A citizen on
+// another floor (or a player passing overhead) must not mask someone in reach.
+export function citizenWalkupDistance(citizen, player, onGround) {
+  if (onGround !== true || !citizen || !player ||
+      ![citizen.x,citizen.y,citizen.z,player.x,player.y,player.z].every(Number.isFinite) ||
+      Math.abs(citizen.y-player.y) > .7) return Infinity;
+  return Math.hypot(citizen.x-player.x,citizen.z-player.z);
+}
+
 // Presentation-only: a projected head anchor outside the real frustum has
 // no on-screen label. Keep the caller's wider ambient-observation cadence
 // independent of this paint decision.

@@ -13,7 +13,7 @@ test('exact real enabled monument identity and existing district radius',()=>{
  Object.assign(root.__city.P.pos,{x:100,z:100});assert.equal(ambientZone(root,q),'classical-plaza');
  assert.equal(ambientZone(root,new URLSearchParams('mausoleum=0')),'city-dusk');
  root.__city.E.nodes[0].key='unverified-BURN';assert.equal(ambientZone(root,q),'city-dusk');
- Object.assign(root.__city.P.pos,{x:-100,z:-100});assert.equal(ambientZone(root,q),'city-dusk');
+ Object.assign(root.__city.P.pos,{x:-100,z:-100});assert.equal(ambientZone(root,q),'classical-plaza');assert.equal(ambientZone(root,new URLSearchParams('immmausoleum=0')),'city-dusk');
  assert.equal(ambientZone(root,new URLSearchParams('immmausoleum=1')),'classical-plaza');
 });
 test('actual beach predicate and active citywide pursuit override',()=>{

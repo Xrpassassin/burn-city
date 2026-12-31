@@ -7,6 +7,7 @@ on:
       - 'client/js/airport-forecourt*'
       - 'client/sw.js'
       - 'scripts/airport-tower-art-browser.mjs'
+      - 'scripts/airport-tower-isolation*.mjs'
       - 'scripts/city-preview-server.cjs'
       - 'scripts/city-officer-mart-visit-local-only.cjs'
       - '.github/workflows/airport-tower-art.yml'
@@ -29,7 +30,7 @@ jobs:
         id: tower
         shell: bash
         run: |
-          if [[ "${{ github.event_name }}" != pull_request ]] || git diff --name-only HEAD^1 HEAD | grep -Eq '^(client/js/airport(\.js|-tower-art|-forecourt)|scripts/(airport-tower-art-browser\.mjs|city-preview-server\.cjs|city-officer-mart-visit-local-only\.cjs)|\.github/workflows/airport-tower-art.yml)'; then
+          if [[ "${{ github.event_name }}" != pull_request ]] || git diff --name-only HEAD^1 HEAD | grep -Eq '^(client/js/airport(\.js|-tower-art|-forecourt)|scripts/(airport-tower-art-browser\.mjs|airport-tower-isolation.*\.mjs|city-preview-server\.cjs|city-officer-mart-visit-local-only\.cjs)|\.github/workflows/airport-tower-art.yml)'; then
             echo "needed=true" >> "$GITHUB_OUTPUT"
           else
             echo "needed=false" >> "$GITHUB_OUTPUT"
@@ -37,7 +38,7 @@ jobs:
       - if: steps.tower.outputs.needed == 'true'
         run: npm ci --ignore-scripts
       - if: steps.tower.outputs.needed == 'true'
-        run: node --test client/js/airport-tower-art.test.mjs client/js/airport-forecourt.test.mjs client/js/airport-banner-route.test.mjs
+        run: node --test client/js/airport-tower-art.test.mjs client/js/airport-forecourt.test.mjs client/js/airport-banner-route.test.mjs scripts/airport-tower-isolation.test.mjs
       - if: steps.tower.outputs.needed == 'true'
         run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
       - if: steps.tower.outputs.needed == 'true'

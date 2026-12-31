@@ -1,0 +1,49 @@
+name: Existing XRPL grounded bicycle racks
+on:
+  pull_request:
+    paths:
+      - 'client/js/street-prop-art*'
+      - 'client/js/streetprops.js'
+      - 'client/js/street-*-art.mjs'
+      - 'client/js/street-tree-geometry.mjs'
+      - 'client/js/cityprops-core.mjs'
+      - 'client/js/skate.js'
+      - 'client/vendor/three/build/three.module.min.js'
+      - 'client/vendor/three/examples/jsm/utils/BufferGeometryUtils.js'
+      - 'scripts/city-street-rack-browser.mjs'
+      - '.github/workflows/street-rack-art.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  street-rack-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Rack and adjacent furniture invariants
+        run: node --test client/js/street-prop-art.test.mjs client/js/street-bin-art.test.mjs client/js/street-hydrant-art.test.mjs client/js/street-planter-art.test.mjs client/js/street-shelter-art.test.mjs client/js/street-mailbox-art.test.mjs
+      - name: Install pinned browser harness
+        run: |
+          npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps --only-shell chromium
+      - name: Matched real desktop and portrait rack renders and sidewalk walk
+        run: |
+          set -euo pipefail
+          mkdir -p rack-native-output/shots
+          python3 -m http.server 8767 --bind 127.0.0.1 --directory client > rack-native-output/server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8767/ >/dev/null
+          RACK_SHOTS=rack-native-output/shots node scripts/city-street-rack-browser.mjs http://127.0.0.1:8767 | tee rack-native-output/native.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: street-rack-native
+          path: rack-native-output/
+          if-no-files-found: ignore

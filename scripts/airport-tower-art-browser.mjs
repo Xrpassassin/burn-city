@@ -1,5 +1,6 @@
 // Actual XRPL airport, native input and renderer; no mock world or live accounts.
 import assert from 'node:assert/strict';
+import {assertTowerSpatialScope,assertTowerRepeats} from './airport-tower-isolation.mjs';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {chromium} from 'playwright';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8576').origin;
@@ -92,17 +93,19 @@ async function isolatedGrade(p){
   let rawTarget=null;
   const previous=c.R.getRenderTarget();
   try{
-   const graded=render();mask(false);const ungraded=render();mask(true);const again=render();
-   if(!graded.pixels.every((v,i)=>v===again.pixels[i]))throw Error('actual candidate frozen frame not repeatable');
+   const graded=render();mask(false);const ungraded=render();mask(true);const again=render();mask(false);const ungradedAgain=render();mask(true);
+   const repeats={compositeGraded:graded.pixels.every((v,i)=>v===again.pixels[i]),
+     compositeUngraded:ungraded.pixels.every((v,i)=>v===ungradedAgain.pixels[i])};
    // Independent direct render with identical real scene/camera and no
    // post-composition. This isolates actual material from any screen-space
    // bloom/fog passes. Same production shaders, no replacement geometry.
    rawTarget=new THREE.WebGLRenderTarget(w,h,{format:THREE.RGBAFormat,type:THREE.UnsignedByteType,depthBuffer:true});
    function raw(){const pixels=new Uint8Array(w*h*4);c.R.setRenderTarget(rawTarget);c.R.render(c.S,c.C);c.R.readRenderTargetPixels(rawTarget,0,0,w,h,pixels);c.R.setRenderTarget(previous);return pixels;}
-   const rawOn=raw();mask(false);const rawOff=raw();mask(true);const rawAgain=raw();
-   if(!rawOn.every((v,i)=>v===rawAgain[i]))throw Error('actual direct scene A/B not repeatable');
+   const rawOn=raw();mask(false);const rawOff=raw();mask(true);const rawAgain=raw();mask(false);const rawOffAgain=raw();mask(true);
+   repeats.rawGraded=rawOn.every((v,i)=>v===rawAgain[i]);
+   repeats.rawUngraded=rawOff.every((v,i)=>v===rawOffAgain[i]);
    const day=c.U.day.value,storm=c.U.storm.value,wet=c.U.wet.value;
-   return {width:w,height:h,rect,...compare(graded.pixels,ungraded.pixels),raw:compare(rawOn,rawOff),graded:graded.stats,ungraded:ungraded.stats,day,storm,wet,gain:airportTowerDaylightMix(day,storm)};
+   return {width:w,height:h,rect,repeats,...compare(graded.pixels,ungraded.pixels),raw:compare(rawOn,rawOff),graded:graded.stats,ungraded:ungraded.stats,day,storm,wet,gain:airportTowerDaylightMix(day,storm)};
   }finally{mask(true);c.R.setRenderTarget(previous);rawTarget?.dispose();c.comp.render();}
  });
 }
@@ -143,19 +146,19 @@ try{
   if(on){
    daylight=await isolatedGrade(p);console.log(name,'daylight actual frozen comparison',JSON.stringify(daylight));if(out)writeFileSync(out+'/'+name+'-daylight-isolation.json',JSON.stringify(daylight,null,2));assert.equal(daylight.day,.88);assert.equal(daylight.raw.outsideChanged,0);assert.ok(daylight.raw.insideChanged>100);assert.ok(daylight.insideChanged>100,'actual tower daylight changes visible pixels');
    assert.equal(daylight.totalChanged,daylight.insideChanged+daylight.outsideChanged);
-   // Actual deterministic compositor rounds a few unrelated 8-bit channel
-   // values by one (416/792000, raw exact zero). Reject any >1 channel
-   // or >0.1% outside pixels, while requiring exact direct raw scope.
-   assert.ok(daylight.outsideMax<=1&&daylight.outsideGt1===0&&daylight.outsideChanged<=daylight.width*daylight.height*.001,'no visible change outside padded projected tower');
+   // Strict raw material isolation and both exact same-mask RGBA repeats;
+   // compositor-only one-LSB rounding is bounded by magnitude, not a
+   // machine/viewport-dependent arbitrary number of affected pixels.
+   assertTowerRepeats(daylight);assertTowerSpatialScope(daylight);
    assert.equal(daylight.graded.draws,daylight.ungraded.draws);assert.equal(daylight.graded.triangles,daylight.ungraded.triangles);
    if(!mobile){
     await settled(p,.43,.04);await snap(p,'new-night');night=await isolatedGrade(p);console.log(name,'night actual frozen comparison',JSON.stringify(night));if(out)writeFileSync(out+'/'+name+'-night-isolation.json',JSON.stringify(night,null,2));assert.equal(night.day,.04);assert.equal(night.raw.totalChanged,0);
-    assert.equal(night.totalChanged,0,'same actual nighttime frame with and without tower daylight shader');
+    assertTowerRepeats(night);assert.equal(night.totalChanged,0,'same actual nighttime frame with and without tower daylight shader');
     await settled(p,.43,.88);
     await p.evaluate(()=>{const e=document.getElementById('weather');e.value='rain';e.dispatchEvent(new Event('change'));});
     await p.waitForFunction(()=>window.__city.U.storm.value>=.30&&window.__city.U.wet.value>=.85&&Math.abs(window.__city.U.day.value-.88)<.001,null,{timeout:120000});
     await snap(p,'new-rain');rain=await isolatedGrade(p);console.log(name,'rain actual frozen comparison',JSON.stringify(rain));if(out)writeFileSync(out+'/'+name+'-rain-isolation.json',JSON.stringify(rain,null,2));assert.equal(rain.day,.88);assert.equal(rain.raw.outsideChanged,0);assert.ok(rain.raw.insideChanged>100);assert.ok(rain.storm>=.30&&rain.wet>=.85&&rain.gain<daylight.gain&&rain.gain>0);
-    assert.ok(rain.insideChanged>100);assert.ok(rain.outsideMax<=1&&rain.outsideGt1===0&&rain.outsideChanged<=rain.width*rain.height*.001);
+    assertTowerRepeats(rain);assertTowerSpatialScope(rain);
     await p.evaluate(()=>{const e=document.getElementById('weather');e.value='clear';e.dispatchEvent(new Event('change'));});
     await p.waitForFunction(()=>window.__city.U.storm.value<.025&&window.__city.U.wet.value<.08,null,{timeout:120000});
     await settled(p,.43,.88);

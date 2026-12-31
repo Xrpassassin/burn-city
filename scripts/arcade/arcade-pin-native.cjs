@@ -6,9 +6,27 @@ const {mkdirSync}=require('node:fs');
 (async()=>{
  const base=new URL(process.argv[2]).origin,shots=process.argv[3];assert.equal(new URL(base).hostname,'127.0.0.1');assert.ok(shots);mkdirSync(shots,{recursive:true});
  const browser=await chromium.launch({...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{}),args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});
- const params={mode:'explore',q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:base,weather:'clear'};
+ const params={mode:'explore',q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:base,weather:'clear',notrack:'1'};
  const ready=p=>p.waitForFunction(()=>window.__ready&&window.__cityLife?.ready&&window.__cityProps?.ready&&window.__cityWanted?.canLeaveForPractice===true&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:150000});
- async function mount(ctx){await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());await ctx.routeWebSocket(url=>url.origin!==base.replace(/^http/,'ws'),ws=>ws.close());}
+ async function mount(ctx){
+  const writes=[],blockedReads=[];
+  await ctx.route('**/*',r=>{
+   const q=r.request(),u=new URL(q.url()),method=q.method();
+   if(!['GET','HEAD','OPTIONS'].includes(method)){
+    // The existing city eagerly requests public XRPL read RPC over HTTP POST.
+    // Classify only exact known read methods/origins; block all non-read requests
+    // regardless of origin. Tracking opt-out above suppresses local visit telemetry.
+    let rpc;try{rpc=q.postDataJSON()?.method}catch{}
+    if(method==='POST'&&u.pathname==='/'&&['https://xrplcluster.com','https://s1.ripple.com:51234'].includes(u.origin)&&['account_tx','account_lines','amm_info'].includes(rpc))
+      blockedReads.push([u.origin,rpc]);
+    else writes.push([method,u.origin,u.pathname]);
+    return r.abort();
+   }
+   return u.origin===base?r.continue():r.abort();
+  });
+  await ctx.routeWebSocket(url=>url.origin!==base.replace(/^http/,'ws'),ws=>ws.close());
+  return {writes,blockedReads};
+ }
  async function site(p){return p.evaluate(async()=>{
   const {layoutShops}=await import('/js/cityprops-core.mjs'),{arcadeApproach}=await import('/js/arcade-cabinet-core.mjs');
   const cabinet=layoutShops(window.__cityLife.shops).arcade.at(-1),at=arcadeApproach(cabinet);return {cabinet,at};
@@ -26,8 +44,8 @@ const {mkdirSync}=require('node:fs');
   for(const [name,w,h,touch,tier] of [['desktop',960,640,false,'high'],['portrait',390,844,true,'low'],['landscape',568,320,true,'medium']]){
    if(process.env.PROFILE&&name!==process.env.PROFILE)continue;
    const ctx=await browser.newContext({viewport:{width:w,height:h},deviceScaleFactor:1,isMobile:touch,hasTouch:touch,serviceWorkers:'block'});
-   await mount(ctx);
-   await ctx.addInitScript(()=>{const put=CanvasRenderingContext2D.prototype.putImageData;window.__arcadeDraws=0;CanvasRenderingContext2D.prototype.putImageData=function(...a){if(this.canvas.closest('#bcArcadeCabinet'))window.__arcadeDraws++;return put.apply(this,a);};});
+   const {writes,blockedReads}=await mount(ctx);
+   await ctx.addInitScript(()=>{const put=CanvasRenderingContext2D.prototype.putImageData;window.__arcadeDraws=0;window.__arcadeGuidePaints=0;window.__arcadeGuideCenter=null;const nativeFill=CanvasRenderingContext2D.prototype.fill;CanvasRenderingContext2D.prototype.fill=function(...a){if(this.canvas.id==='minimap'&&this.fillStyle==='#c67dff'){const t=this.getTransform();window.__arcadeGuideCenter=[t.e,t.f];window.__arcadeGuidePaints++;}return nativeFill.apply(this,a);};CanvasRenderingContext2D.prototype.putImageData=function(...a){if(this.canvas.closest('#bcArcadeCabinet'))window.__arcadeDraws++;return put.apply(this,a);};});
    const p=await ctx.newPage(),faults=[],loads=[];p.on('pageerror',e=>faults.push(e.message));p.on('request',r=>{if(/\/arcade\/|\/vendor\/jsnes-3\.1\.0\//.test(new URL(r.url()).pathname))loads.push(new URL(r.url()).pathname);});
    p.on('console',m=>{if(m.text().startsWith('[walk]'))console.log(name,m.text())});
    const {ARCADE_PIN}=await import('../../client/js/city-arcade-pin-core.mjs');
@@ -40,6 +58,48 @@ const {mkdirSync}=require('node:fs');
    assert.equal(await p.evaluate(()=>__city.TIER),tier);
    assert.ok(Math.hypot(at.x-target.x,at.z-target.z)<1e-8);
    assert.ok(Math.hypot(initial.xyz[0]-at.x,initial.xyz[2]-at.z)>3);
+   // Navigate the actual Destinations UI. Selecting this arcade card never moves the player,
+   // launches a dialog, or requests the emulator until Use at the existing cabinet.
+   const activate=async node=>touch?node.tap():node.click();
+   const menuOpen=async()=>{
+    await activate(p.locator('#bcMoveGamesOpen'));
+    const row=p.locator('[data-game="pixel-arcade"]');
+    await row.waitFor({state:'visible'});return row;
+   };
+   const beforeMap=await p.evaluate(()=>{const m=document.querySelector('#minimap');return Array.from(m.getContext('2d').getImageData(0,0,m.width,m.height).data);});
+   let arcadeRow=await menuOpen();assert.equal(await arcadeRow.count(),1);
+   assert.equal(await arcadeRow.getAttribute('aria-pressed'),'false');
+   assert.match(await arcadeRow.innerText(),/pin the cabinet/);
+   await arcadeRow.scrollIntoViewIfNeeded();
+   await p.screenshot({path:shots+'/'+name+'-directory.png'});
+   await activate(arcadeRow);await p.waitForFunction(()=>!!window.__cityProps?.arcadeGuide?.active);
+   assert.deepEqual(await getPose(p),initial);
+   assert.equal(await p.locator('#bcArcadeCabinet').count(),0);
+   assert.deepEqual(loads,[]);
+   // Real paint and final raster: the player arrow shadow blends the marker's
+   // violet (not exact RGB), so compare changed violet pixels only at the
+   // measured draw center. The recording wrapper does not alter canvas state.
+   await p.waitForFunction(()=>window.__arcadeGuidePaints>0,null,{timeout:90000});
+   const raster=await p.evaluate(before=>{
+    const m=document.querySelector('#minimap'),a=m.getContext('2d').getImageData(0,0,m.width,m.height).data;
+    const center=window.__arcadeGuideCenter;let changed=0,near=0;
+    for(let y=0;y<m.height;y++)for(let x=0;x<m.width;x++){
+      if(Math.abs(x-center[0])+Math.abs(y-center[1])>11)continue;
+      const i=(y*m.width+x)*4,[r,g,b]=[a[i],a[i+1],a[i+2]];
+      const violet=r>=130&&g<200&&b>210&&r-g>20&&b-g>35;
+      if(violet){near++;if(Math.abs(r-before[i])+Math.abs(g-before[i+1])+Math.abs(b-before[i+2])>40)changed++;}
+    }
+    return {near,changed,center,paints:window.__arcadeGuidePaints,visible:getComputedStyle(m).visibility==='visible'&&m.getClientRects().length>0};
+   },beforeMap);
+   console.log('Native actual minimap marker',name,JSON.stringify(raster));
+   await p.screenshot({path:shots+'/'+name+'-waypoint.png'});
+   assert.ok(raster.visible&&raster.paints>0&&raster.near>=6&&raster.changed>=6,'real approach marker visible '+JSON.stringify(raster));
+   arcadeRow=await menuOpen();assert.equal(await arcadeRow.getAttribute('aria-pressed'),'true');assert.match(await arcadeRow.innerText(),/tap to clear/);
+   await activate(arcadeRow);await p.waitForFunction(()=>!window.__cityProps?.arcadeGuide?.active);
+   assert.deepEqual(await getPose(p),initial);
+   arcadeRow=await menuOpen();await activate(arcadeRow);await p.waitForFunction(()=>window.__cityProps.arcadeGuide.active);
+   assert.deepEqual(await getPose(p),initial);assert.deepEqual(loads,[]);
+
    const certified=await p.evaluate(async({at,initial})=>{
     const c=window.__city,L=window.__cityLife,{shopOccludes}=await import('/js/walk-in-shop-core.mjs'),{distToStreet}=await import('/js/traffic-core.mjs');
     const own=L.shops.find(s=>s.id==='arcade'),claim={x:own.x+Math.sin(own.yaw)*4.5,z:own.z+Math.cos(own.yaw)*4.5,r:6.4};
@@ -158,6 +218,7 @@ const {mkdirSync}=require('node:fs');
    };
    const use=async()=>{const prev=await p.evaluate(()=>window.__arcadeDraws);await press();await p.locator('#bcArcadeCabinet[open]').waitFor();await p.waitForFunction(n=>!document.querySelector('#bcArcadeCabinet .arcade-direction')?.disabled&&window.__arcadeDraws>=n+15,prev,{timeout:30000});};
    await use();
+   assert.equal(await p.evaluate(()=>window.__cityProps.arcadeGuide.active),false);
    const opened=await getPose(p);assert.equal(opened.lock,true);assert.deepEqual(opened.xyz,approach.xyz);assert.equal(opened.yaw,approach.yaw);
    const canvas=p.locator('#bcArcadeCabinet canvas');
    const score=()=>p.evaluate(()=>{const c=document.querySelector('#bcArcadeCabinet canvas');return Array.from(c.getContext('2d').getImageData(80,40,16,8).data).join(',');});
@@ -187,7 +248,7 @@ const {mkdirSync}=require('node:fs');
    await p.locator('#bcArcadeCabinet').waitFor({state:'detached'});assert.deepEqual((await getPose(p)).xyz,approach.xyz);
    assert.equal(loads.filter(x=>x.endsWith('jsnes.min.js')).length,1);
    assert.equal(loads.filter(x=>x.endsWith('ember-catcher.nes')).length,2);
-   await restore();console.log("draws",idle);assert.deepEqual(faults,[]);console.log(name,JSON.stringify({initial,approach,opened,returned,before,after,bounds,loads}));
+   await restore();console.log("draws",idle);assert.deepEqual(faults,[]);assert.deepEqual(writes,[]);console.log(name,JSON.stringify({initial,approach,opened,returned,before,after,bounds,loads,writes,blockedReads}));
    await ctx.close();
   }
  }finally{await browser.close();}

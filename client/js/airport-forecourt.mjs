@@ -61,3 +61,71 @@ export function airportLotPaint(){
   for(const [a,b] of aisles)for(let zz=a+.45;zz+.27<b-.15;zz+=.76)rect(walkL,zz,walkR,zz+.27,offWhite);
   return {rows,aisles,quads,stalls:36*rows.length,walk:[walkL,walkR]};
 }
+
+// A compact, metre-scaled asphalt aggregate for the existing west lot.
+// No canvas randomness, external art, repeated decals, new geometry or lights.
+// The tile is periodic at every octave so repeat wrapping doesn't draw seams.
+export const AIRPORT_LOT_SURFACE_SIZE=128, AIRPORT_LOT_SURFACE_METRES=4;
+export const airportLotSurfaceEnabled=(query,city)=>city==='xrpl'&&query.get('airportlotsurface')!=='0';
+const wrap=(x,n)=>(x%n+n)%n;
+function asphaltHash(x,y,n,salt){
+  const a=wrap(x,n),b=wrap(y,n);
+  let h=Math.imul(a+17,0x9e3779b1)^Math.imul(b+37,0x85ebca77)^Math.imul(salt+1,0xc2b2ae3d);
+  h=Math.imul(h^(h>>>16),0x7feb352d);h=Math.imul(h^(h>>>15),0x846ca68b);
+  return ((h^(h>>>16))>>>0)/4294967295;
+}
+function asphaltNoise(x,y,n,salt){
+  const ix=Math.floor(x),iy=Math.floor(y),fx=x-ix,fy=y-iy;
+  const u=fx*fx*(3-2*fx),v=fy*fy*(3-2*fy);
+  const a=asphaltHash(ix,iy,n,salt)*(1-u)+asphaltHash(ix+1,iy,n,salt)*u;
+  const b=asphaltHash(ix,iy+1,n,salt)*(1-u)+asphaltHash(ix+1,iy+1,n,salt)*u;
+  return a*(1-v)+b*v;
+}
+export function airportLotSurfacePixels(){
+  const n=AIRPORT_LOT_SURFACE_SIZE,p=new Uint8Array(n*n*4);
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    const binder=asphaltNoise(x/32,y/32,4,2);
+    const weather=asphaltNoise(x/8,y/8,16,5);
+    const aggregate=asphaltNoise(x/2,y/2,64,8);
+    const grain=asphaltHash(x,y,n,11);
+    // Broad soft binder variations, scattered fine embedded stones and
+    // shallow darker aggregate pockets. Tone stays neutral and low-contrast.
+    const s=Math.round(Math.max(182,Math.min(255,226+27*(binder-.5)+19*(weather-.5)+24*(aggregate-.5)+25*(grain-.5))));
+    const i=(y*n+x)*4;p[i]=p[i+1]=p[i+2]=s;p[i+3]=255;
+  }
+  return p;
+}
+// In the real low-tier daylight view, an unmodified StandardMaterial slab
+// reads almost navy even at noon. A neutral diffuse-only sky fill keeps
+// dark charcoal aggregate visible in daylight; night is exactly ungraded.
+// The same bounded blend drives shader and CPU contract tests.
+export function airportLotDaylightMix(day,storm){
+  const d=Math.max(0,Math.min(1,(day-.12)/(.9-.12)));
+  return d*d*(3-2*d)*(1-.65*Math.max(0,Math.min(1,storm)))*.67;
+}
+export function airportLotSurfaceMaterial(THREE,enabled,{low=false,U=null}={}){
+  const m=new THREE.MeshStandardMaterial({color:enabled?0x424349:0x3a3b40,roughness:.95});
+  if(enabled){
+    const n=AIRPORT_LOT_SURFACE_SIZE;
+    const t=new THREE.DataTexture(airportLotSurfacePixels(),n,n,THREE.RGBAFormat);
+    t.name='airport-west-lot-asphalt-aggregate';
+    t.colorSpace=THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;
+    t.repeat.set(AIRPORT_PARKING_LOT.w/AIRPORT_LOT_SURFACE_METRES,AIRPORT_PARKING_LOT.d/AIRPORT_LOT_SURFACE_METRES);
+    t.magFilter=THREE.LinearFilter;t.minFilter=THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps=true;t.anisotropy=low?1:4;t.needsUpdate=true;
+    m.map=t;
+    if(U?.day&&U?.storm){
+      m.customProgramCacheKey=()=> 'bc-airport-lot-daylight-v1';
+      m.onBeforeCompile=shader=>{
+        shader.uniforms.bcLotDay=U.day;shader.uniforms.bcLotStorm=U.storm;
+        shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nuniform float bcLotDay;\nuniform float bcLotStorm;')
+          .replace('#include <opaque_fragment>',`
+          float lotMix=smoothstep(.12,.9,bcLotDay)*(1.-.65*clamp(bcLotStorm,0.,1.))*.67;
+          // Restrain the neutral diffuse albedo; no emissive contribution.
+          outgoingLight=mix(outgoingLight,diffuseColor.rgb*.52,lotMix);
+          #include <opaque_fragment>`);
+      };
+    }
+  }
+  return m;
+}

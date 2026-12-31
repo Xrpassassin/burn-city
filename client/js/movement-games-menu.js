@@ -53,7 +53,7 @@ body.wl-travel #bcMoveGamesPanel [data-move=estates],body.wl-travel #bcMoveGames
 #bcMoveGamesPanel .bc-mg-games [data-game]:focus-visible{outline:2px solid #ffe6ae;outline-offset:2px}
 #bcMoveGamesPanel .bc-mg-games [data-game]:hover{box-shadow:inset 0 0 0 1px #ffc67b88}
 #bcMoveGamesPanel .bc-mg-cover{height:54px;width:100%;border-radius:5px;object-fit:cover;background:linear-gradient(150deg,#562d36,#192336);border:1px solid #ffc38638;box-sizing:border-box}
-#bcMoveGamesPanel [data-game=homefront] .bc-mg-icon,#bcMoveGamesPanel [data-game=ember-mine] .bc-mg-icon{display:grid;place-items:center;width:100%;height:54px;border-radius:5px;background:linear-gradient(150deg,#553b27,#222329);border:1px solid #ffc38638;box-sizing:border-box;font-size:28px;color:#ffd6a1}
+#bcMoveGamesPanel [data-game=homefront] .bc-mg-icon,#bcMoveGamesPanel [data-game=ember-mine] .bc-mg-icon,#bcMoveGamesPanel [data-game=pixel-arcade] .bc-mg-icon{display:grid;place-items:center;width:100%;height:54px;border-radius:5px;background:linear-gradient(150deg,#553b27,#222329);border:1px solid #ffc38638;box-sizing:border-box;font-size:28px;color:#ffd6a1}
 #bcMoveGamesPanel [data-game=arena] .bc-mg-cover{object-fit:contain;background:linear-gradient(125deg,#283927,#101713)}
 #bcMoveGamesPanel .bc-mg-games [data-game] small{color:#ddd0c9;line-height:1.3}
 #bcMoveGamesPanel .bc-mg-foot{margin:12px 2px 0;color:#89888f;font:11px/1.45 var(--f-ui,system-ui)}
@@ -181,6 +181,22 @@ if(universeEntry){
 }
 syncInfamousEntry();
 let settingsDirectory=false;
+let arcadeEntry=null;
+function syncArcadeEntry(){
+ const guide=window.__cityProps?.arcadeGuide;
+ if(guide?.available!==true){arcadeEntry?.remove();arcadeEntry=null;return;}
+ if(!arcadeEntry){
+  arcadeEntry=document.createElement('button');
+  arcadeEntry.type='button';arcadeEntry.className='bc-mg-entry';arcadeEntry.dataset.game='pixel-arcade';
+  arcadeEntry.innerHTML='<span class="bc-mg-icon" aria-hidden="true">🎮</span><span><strong>Pixel Arcade</strong><small></small></span>';
+  if(settingsDirectory){arcadeEntry.classList.add('gm-row');arcadeEntry.dataset.kind='destination';arcadeEntry.dataset.id='pixel-arcade';}
+  gamesPanel.querySelector('[data-game="arena"]').after(arcadeEntry);
+ }
+ arcadeEntry.setAttribute('aria-pressed',String(guide.active));
+ arcadeEntry.querySelector('small').textContent=guide.active?'Waypoint set · tap to clear':'Free Ember Catcher · pin the cabinet on your city map';
+}
+addEventListener('bc:arcade-directory',syncArcadeEntry);
+syncArcadeEntry();
 let homefrontEntry=null;
 function syncHomefrontEntry(){
  if(window.__homefrontDirectory?.available!==true){homefrontEntry?.remove();homefrontEntry=null;return}
@@ -260,7 +276,7 @@ async function travel(k){
 const close=(focus=true)=>{panel.classList.remove('on');document.body.classList.remove('bcMenuOpen');opener.setAttribute('aria-expanded','false');if(focus)opener.focus()};
 const open=()=>{
  if(window.__estatesIslandLive?.active)return;
- syncGolfEntry();syncHomefrontEntry();
+ syncGolfEntry();syncHomefrontEntry();syncArcadeEntry();
  if(settingsDirectory)return window.__bcMenu?.open({tab:'destinations'});
  const fh=panel.querySelector('.bc-mg-flyhint');if(fh)fh.textContent=touch()?'Free-fly above the city · left stick, drag to look, ▲ / ▼':'Free-fly above the city · WASD, Space up, C down';
  const bh=panel.querySelector('.bc-mg-boathint');if(bh)bh.textContent=touch()?'Takes you to the boat dock · tap 🚤 Board boat':'Takes you to the boat dock · board with E';
@@ -301,6 +317,15 @@ panel.addEventListener('click',e=>{
  if(key==='arena'){const pb=document.getElementById('playBtn');if(pb)pb.click();else location.href='arena/';return}
  if(locked()&&key!=='explore'){say(window.__undercroft&&window.__undercroft.active?'🕯️ In the Undercroft you travel on foot. Take the stair back up first.':'🌲 In the Wilds you travel on foot. Walk back out through the gate first.',true);return}
  if(key==='universe'){document.getElementById('universe-toggle')?.click();return}
+ if(key==='pixel-arcade'){
+  const guide=window.__cityProps?.arcadeGuide;
+  if(guide?.active){guide.clear();say('Pixel Arcade waypoint cleared.');return;}
+  const hint=guide?.pin();
+  if(!hint){say('Pixel Arcade: Explore on foot in BURN City, outside a pursuit or vehicle, then mark your map.',true);return;}
+  if(hint.distance<2)say('Pixel Arcade is nearby. Walk to the right-hand cabinet and '+(touch()?'tap USE.':'press E.'));
+  else say('Pixel Arcade · '+hint.distance+'m '+hint.bearing+'. Walk toward the violet diamond on your map; use the right-hand cabinet.');
+  return;
+ }
  if(key==='homefront'){
   if(!window.__homefrontDirectory?.open())say('Homefront: leave your vehicle or pursuit, stand in BURN City and try again when the airport is ready.',true);
   return;
@@ -359,7 +384,7 @@ function mountSettingsDirectory(){
  document.body.classList.add('bc-destinations-ready');
  document.dispatchEvent(new Event('bc:destinations-mounted'));
  panel.parentElement.addEventListener('bc:destinations-visible',()=>{
-  syncGolfEntry();syncHomefrontEntry();
+  syncGolfEntry();syncHomefrontEntry();syncArcadeEntry();
   opener.setAttribute('aria-expanded','true');
   gamesPanel.hidden=false;movementPanel.hidden=false;
   const fh=panel.querySelector('.bc-mg-flyhint');

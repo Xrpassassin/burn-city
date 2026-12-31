@@ -48,3 +48,62 @@ test('lot paint uses subdued scene-linear reflectance, not light-emitting lane s
   assert.deepEqual(colors,['0.29,0.29,0.27','0.31,0.22,0.06','0.34,0.34,0.3']);
   for(const q of airportLotPaint().quads)assert.ok(q.color.every(c=>c<=.34));
 });
+
+test('airport lot art is default on only in the original city and rollback is exact',async()=>{
+  const {airportLotSurfaceEnabled,airportLotSurfaceMaterial}=await import('./airport-forecourt.mjs');
+  const THREE=await import('../vendor/three/build/three.module.min.js');
+  assert.equal(airportLotSurfaceEnabled(new URLSearchParams(),'xrpl'),true);
+  assert.equal(airportLotSurfaceEnabled(new URLSearchParams('airportlotsurface=0'),'xrpl'),false);
+  assert.equal(airportLotSurfaceEnabled(new URLSearchParams('airportlotsurface=1'),'sol'),false);
+  const rollback=airportLotSurfaceMaterial(THREE,false,{low:true});
+  assert.equal(rollback.color.getHex(),0x3a3b40);assert.equal(rollback.map,null);
+  assert.equal(rollback.roughness,.95);assert.equal(rollback.emissive.getHex(),0);
+  rollback.dispose();
+});
+test('a tiny repeatable original grayscale texture has restrained fine asphalt variation',async()=>{
+  const {AIRPORT_LOT_SURFACE_SIZE:n,AIRPORT_LOT_SURFACE_METRES:period,airportLotSurfacePixels,airportLotSurfaceMaterial}=await import('./airport-forecourt.mjs');
+  const THREE=await import('../vendor/three/build/three.module.min.js');
+  const a=airportLotSurfacePixels(),b=airportLotSurfacePixels();
+  assert.deepEqual(a,b);assert.equal(a.byteLength,65536);assert.equal(n,128);assert.equal(period,4);
+  let lo=255,hi=0,total=0,edges=0,inside=0;
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    const k=4*(y*n+x),v=a[k];
+    assert.equal(a[k+1],v);assert.equal(a[k+2],v);assert.equal(a[k+3],255);
+    lo=Math.min(lo,v);hi=Math.max(hi,v);total+=v;
+    if(x===0)edges+=Math.abs(v-a[4*(y*n+n-1)]);
+    if(y===0)edges+=Math.abs(v-a[4*((n-1)*n+x)]);
+    if(x===64)inside+=Math.abs(v-a[k-4]);
+    if(y===64)inside+=Math.abs(v-a[k-4*n]);
+  }
+  assert.ok(lo>=182&&hi<=255&&hi-lo>=45);assert.ok(total/(n*n)>218&&total/(n*n)<234);
+  assert.ok(edges/(2*n)<inside/(2*n)*1.2+1,'seam no larger than regular texture grain');
+  const low=airportLotSurfaceMaterial(THREE,true,{low:true}),high=airportLotSurfaceMaterial(THREE,true);
+  assert.equal(low.color.getHex(),0x424349);assert.equal(low.roughness,.95);assert.equal(low.emissive.getHex(),0);
+  assert.equal(low.map.image.width,n);assert.equal(low.map.image.height,n);
+  assert.deepEqual(low.map.image.data,a);assert.equal(low.map.colorSpace,THREE.SRGBColorSpace);
+  assert.deepEqual(low.map.repeat.toArray(),[30,15]);assert.equal(low.map.wrapS,THREE.RepeatWrapping);
+  assert.equal(low.map.wrapT,THREE.RepeatWrapping);assert.equal(low.map.minFilter,THREE.LinearMipmapLinearFilter);
+  assert.equal(low.map.generateMipmaps,true);assert.equal(low.map.anisotropy,1);
+  assert.equal(high.map.anisotropy,4);
+  low.map.dispose();high.map.dispose();low.dispose();high.dispose();
+});
+
+
+test('daylight-grade is local diffuse only; night disabled and weather attenuated',async()=>{
+  const {airportLotDaylightMix,airportLotSurfaceMaterial}=await import('./airport-forecourt.mjs');
+  const THREE=await import('../vendor/three/build/three.module.min.js');
+  assert.equal(airportLotDaylightMix(.04,0),0);
+  assert.equal(airportLotDaylightMix(.12,0),0);
+  assert.equal(airportLotDaylightMix(1,0),.67);
+  assert.ok(airportLotDaylightMix(.85,.4)<airportLotDaylightMix(.85,0));
+  const U={day:{value:.85},storm:{value:0}};
+  const m=airportLotSurfaceMaterial(THREE,true,{low:true,U});
+  const shader={uniforms:{},fragmentShader:'#include <common>\n#include <opaque_fragment>'};
+  m.onBeforeCompile(shader);
+  assert.equal(shader.uniforms.bcLotDay,U.day);assert.equal(shader.uniforms.bcLotStorm,U.storm);
+  assert.match(shader.fragmentShader,/outgoingLight=mix\(outgoingLight,diffuseColor.rgb\*\.52,lotMix\)/);
+  assert.match(shader.fragmentShader,/smoothstep\(\.12,\.9,bcLotDay\)/);
+  assert.equal(m.emissive.getHex(),0);assert.equal(m.roughness,.95);
+  assert.equal(m.customProgramCacheKey(),'bc-airport-lot-daylight-v1');
+  m.map.dispose();m.dispose();
+});

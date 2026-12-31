@@ -8,7 +8,7 @@ import {createMinePickaxe} from './pickaxe-viewmodel.mjs';
 import {installHubFit} from './hub-fitout.mjs';
 import {mineVisualSettings} from './visual-settings.mjs';
 import {createMoveHold} from './move-hold.mjs';
-import {stickVector,walkDelta,lanternIntensity,lockedLook} from './direct-control.mjs';
+import {stickVector,walkDelta,lanternIntensity,mineBeamProfile,lockedLook} from './direct-control.mjs';
 const $=x=>document.getElementById(x),canvas=$('world'),now=()=>performance.now();
 try{$('city-return').href=mineReturnURL(location.href,sessionStorage);}catch{}
 // Set the return link before attempting WebGL so even an unavailable renderer can return.
@@ -33,8 +33,15 @@ if(stonePreview){
  material.map=rock;if(!rockRelief){material.bumpMap=rock;material.bumpScale=rockDetail?.085:.055;}material.roughness=.96;
  if(rockDetail)installRockDetail(material,{relief:rockRelief});
 }
-scene.add(new THREE.HemisphereLight(0xb1c5d6,0x493323,stonePreview ? .65 : 1.65));
+const ambient=new THREE.HemisphereLight(0xb1c5d6,0x493323,stonePreview?.65:1.65);scene.add(ambient);
 const lamp=new THREE.PointLight(0xffd6a1,stonePreview?15:30,13,2);scene.add(lamp);
+// A soft, finite lamp cone follows the player's gaze rather than lighting
+// the rock behind the viewer. One active local light, no shadows or new
+// draw/texture allocation. Legacy/button controls keep the original lamp.
+const beamEnabled=stonePreview&&new URLSearchParams(location.search).get('minebeam')!=='0';
+const beam=beamEnabled?new THREE.SpotLight(0xffe2b7,19,12,.83,.63,2):null;
+if(beam){beam.visible=false;scene.add(beam,beam.target);}
+function setLampMode(){if(beam){beam.visible=direct;lamp.visible=!direct;}ambient.intensity=stonePreview?.65:1.65;}
 const heldTool=pickaxePreview?createMinePickaxe(scene,camera,{reduced:matchMedia('(prefers-reduced-motion: reduce)').matches}):null;
 const chunks=new Map(),moveHold=createMoveHold(),pressed=new Set();let faces=0,triangles=0,yaw=0,pitch=0,held=false,activeInput=null,drag=null;
 let direct=new URLSearchParams(location.search).get('controls')!=='classic',stick=null,stickAxes=[0,0],lastFrame=now(),impactAt=-Infinity,impactPoint=null,lockEntry=false,climbHold=null;
@@ -45,7 +52,7 @@ const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
 function clearStick(){stick=null;stickAxes=[0,0];$('stick').style.setProperty('--stick-x','0px');$('stick').style.setProperty('--stick-y','0px');}
 function stopMovement(){moveHold.stop();pressed.clear();clearStick();climbHold=null;}
 function stopImpact(){impactAt=-Infinity;impactPoint=null;dust.visible=false;document.querySelector('.reticle').classList.remove('impact');}
-function setControlMode(){document.getElementById('mine').classList.toggle('direct',direct);$('control-mode').textContent=direct?'Button controls':'First-person controls';$('control-mode').setAttribute('aria-pressed',String(!direct));$('control-hint').textContent=direct?'WASD · Q/E climb · mouse look · hold mouse/Space to swing':'WASD · arrows look · Q/E lower/climb · hold Space to dig · R surface';}
+function setControlMode(){setLampMode();document.getElementById('mine').classList.toggle('direct',direct);$('control-mode').textContent=direct?'Button controls':'First-person controls';$('control-mode').setAttribute('aria-pressed',String(!direct));$('control-hint').textContent=direct?'WASD · Q/E climb · mouse look · hold mouse/Space to swing':'WASD · arrows look · Q/E lower/climb · hold Space to dig · R surface';}
 setControlMode();
 $('control-mode').addEventListener('click',()=>{if(mine.climb)return;stopMovement();cancel();drag=null;stopImpact();if(document.pointerLockElement===canvas)document.exitPointerLock();direct=!direct;setControlMode();}); // no audio playback in this practice.
 const direction=()=>lookDirection(yaw,pitch);
@@ -64,7 +71,9 @@ function updateChunks(dirty=[],reset=false){
 }
 function resize(){const w=canvas.clientWidth,h=canvas.clientHeight;if(w<1||h<1)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
 new ResizeObserver(resize).observe(canvas);resize();
-function pose(){camera.position.fromArray(mine.eye());const d=direction();camera.lookAt(camera.position.x+d[0],camera.position.y+d[1],camera.position.z+d[2]);lamp.position.copy(camera.position);lamp.position.y+=.2;}
+function pose(){camera.position.fromArray(mine.eye());const d=direction();camera.lookAt(camera.position.x+d[0],camera.position.y+d[1],camera.position.z+d[2]);lamp.position.copy(camera.position);lamp.position.y+=.2;
+ if(beam){beam.position.copy(camera.position);beam.position.y+=.14;beam.target.position.set(camera.position.x+d[0]*3.5,camera.position.y+d[1]*3.5,camera.position.z+d[2]*3.5);}
+}
 function setHeld(v){held=v;$('dig').classList.toggle('held',v);}
 function cancel(){activeInput=null;setHeld(false);mine.cancel();}
 function visualEpoch(old){if(mine.epoch===old)return false;stopMovement();cancel();drag=null;stopImpact();yaw=0;pitch=0;updateChunks([],true);pose();return true;}
@@ -144,7 +153,9 @@ function text(id,s){const e=$(id);if(e.textContent!==s)e.textContent=s;}
 function hud(){
  const s=mine.snapshot(),hit=mine.target(direction()),m=hit&&MATERIALS[hit.material],sec=Math.ceil(s.remaining/1000),next=PICKAXES[s.tier+1];
  // First-person players can stand close to rock: keep actual texture readable.
- const lampBase=stonePreview?15:30;lamp.intensity=direct?lanternIntensity(lampBase,hit?.dist):lampBase;
+ const lampBase=stonePreview?15:30;
+ if(beam?.visible){const p=mineBeamProfile(s.world.x,s.world.z,s.depthM,hit?.dist);ambient.intensity=p.ambient;beam.intensity=p.intensity;}
+ else lamp.intensity=direct?lanternIntensity(lampBase,hit?.dist):lampBase;
  text('depth',Math.max(0,s.depthM-HUB.d*CELL).toFixed(1)+' m');$('control-mode').disabled=direct&&!!s.climbing;
  text('cargo',s.bag+'/'+BAG_CAP);text('credits',String(s.credits));text('timer',String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0'));
  text('tool',PICKAXES[s.tier].name+' pickaxe');text('sell',s.worth?'Sell · '+s.worth:'Sell ore');$('sell').disabled=!!s.climbing||!s.hub||!s.worth;
@@ -178,4 +189,4 @@ function frame(){
 updateChunks();pose();frame();
 // Read-only diagnostics exist only for native acceptance; nothing here can
 // mutate time, terrain, economy, player or camera.
-if(new URLSearchParams(location.search).get('debug')==='1')window.__mineDebug={snapshot:()=>({...mine.snapshot(),target:mine.target(direction()),yaw,pitch,eye:camera.position.toArray(),loadedChunks:chunks.size,meshChunks:[...chunks.values()].filter(c=>c.mesh).length,faces,triangles,draws:renderer.info.render.calls,renderTriangles:renderer.info.render.triangles,renderTextures:renderer.info.memory.textures,renderGeometries:renderer.info.memory.geometries,frames,visuals:{...visuals},rockDetail,rockRelief,rockTextureSize:material.map?.image?.width||0,controls:direct?'direct':'classic',impact:!!impactPoint&&now()-impactAt<500,impactPoint:impactPoint?.slice()??null,pickaxe:heldTool?.read()??null,hubFit:hubFit?.read()??null})};
+if(new URLSearchParams(location.search).get('debug')==='1')window.__mineDebug={snapshot:()=>({...mine.snapshot(),target:mine.target(direction()),yaw,pitch,eye:camera.position.toArray(),loadedChunks:chunks.size,meshChunks:[...chunks.values()].filter(c=>c.mesh).length,faces,triangles,draws:renderer.info.render.calls,renderTriangles:renderer.info.render.triangles,renderTextures:renderer.info.memory.textures,renderGeometries:renderer.info.memory.geometries,frames,visuals:{...visuals},rockDetail,rockRelief,rockTextureSize:material.map?.image?.width||0,controls:direct?'direct':'classic',impact:!!impactPoint&&now()-impactAt<500,impactPoint:impactPoint?.slice()??null,lighting:{mode:beam?.visible?'beam':'point',localLights:Number(lamp.visible)+Number(!!beam?.visible),ambient:ambient.intensity,intensity:beam?.visible?beam.intensity:lamp.intensity,distance:beam?.visible?beam.distance:lamp.distance,position:(beam?.visible?beam:lamp).position.toArray(),target:beam?.visible?beam.target.position.toArray():null,angle:beam?.visible?beam.angle:null,shadow:beam?.visible?beam.castShadow:lamp.castShadow},pickaxe:heldTool?.read()??null,hubFit:hubFit?.read()??null})};

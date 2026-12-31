@@ -167,3 +167,51 @@ export function pocketCourtyardMaterial(THREE,U){
  };
  return material;
 }
+
+
+// Rebuild the already-placed low bicycle rack as four connected, grounded
+// tubular hoops. The existing continuous 1.7m grind rail still tops at .4m.
+// No new material, mesh, collider, placement, gameplay or texture.
+export const streetRackEnabled=(query,city)=>city==='xrpl'&&query.get('streetrack')!=='0';
+export const STREET_RACK_ENVELOPE=Object.freeze({halfX:.85,halfZ:.03,height:.4});
+export function buildStreetRack(THREE,merge){
+ const parts=[],tube=0x77746b,foot=0x4c4b46,rail=0xa3a7a6;
+ const paint=(geo,hex)=>{
+  const g=geo.index?geo.toNonIndexed():geo,c=new THREE.Color(hex),color=new Float32Array(g.attributes.position.count*3);
+  for(let i=0;i<color.length;i+=3){color[i]=c.r;color[i+1]=c.g;color[i+2]=c.b;}
+  g.setAttribute('color',new THREE.BufferAttribute(color,3));g.deleteAttribute('uv');return g;
+ };
+ const box=(w,h,d,x,y,z,hex)=>paint(new THREE.BoxGeometry(w,h,d).translate(x,y,z),hex);
+ const r=.16,cy=.195,thickness=.025,segments=8,sides=6;
+ for(const center of [-.63,-.21,.21,.63]){
+  // Straight legs reach the anchored foot plates; 8 smoothly-normaled arc
+  // intervals plus 2 straight legs use exactly the former triangle budget.
+  const path=[[center-r,.025,1,0]];
+  for(let i=0;i<=segments;i++){
+   const a=Math.PI-i*Math.PI/segments;
+   path.push([center+r*Math.cos(a),cy+r*Math.sin(a),-Math.cos(a),-Math.sin(a)]);
+  }
+  path.push([center+r,.025,-1,0]);
+  const ps=[],ns=[];
+  const ring=(row,j)=>{
+   const [x,y,nx,ny]=path[row],a=j*2*Math.PI/sides,u=Math.cos(a),v=Math.sin(a);
+   return {p:[x+thickness*nx*u,y+thickness*ny*u,thickness*v],n:[nx*u,ny*u,v]};
+  };
+  const push=v=>{ps.push(...v.p);ns.push(...v.n);};
+  for(let i=0;i<path.length-1;i++)for(let j=0;j<sides;j++){
+   const a=ring(i,j),b=ring(i+1,j),c=ring(i+1,j+1),d=ring(i,j+1);
+   push(a);push(b);push(c);push(a);push(c);push(d);
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(ps,3));
+  g.setAttribute('normal',new THREE.Float32BufferAttribute(ns,3));
+  parts.push(paint(g,tube));
+  for(const side of [-1,1])parts.push(box(.086,.04,.06,center+side*r,.02,0,foot));
+ }
+ // Connected rail (original skate contact y=.4), slightly thicker than
+ // the old half-torus tube top, hiding intersecting hoop tips.
+ parts.push(box(1.7,.045,.06,0,.3775,0,rail));
+ const geo=merge(parts);
+ for(const part of parts)part.dispose();
+ geo.computeBoundingBox();geo.computeBoundingSphere();return geo;
+}

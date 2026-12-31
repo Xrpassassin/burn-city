@@ -3,7 +3,8 @@
 // No mocked gameplay or deposited assets. One active WebGL context at a time;
 // same-frame visible/hidden hero ABBA readbacks per cold context, software only.
 // BURN stays at its ordinary default in every phase. The two companions
-// remain optional; both are explicitly enabled only in full/lite comparison.
+// adopt their tested art by default; explicit rollback and original full trim
+// still compare against the real unflagged low/default selection.
 import assert from 'node:assert/strict';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {chromium} from 'playwright';
@@ -71,7 +72,7 @@ async function inspect(p,ctx,mobile,w,h,token,shot=null){await p.bringToFront();
 
 const tokens=['IMM','XRPyro'];
 const marbleAssets=['/assets/mausoleum/marble003-color.webp','/assets/mausoleum/marble006-color.webp'];
-const scopeFlags={legacy:{immmausoleum:'0',pyromausoleum:'0'},full:{immmausoleum:'1',pyromausoleum:'1',companionlite:'0'},lite:{immmausoleum:'1',pyromausoleum:'1'}};
+const scopeFlags={legacy:{immmausoleum:'0',pyromausoleum:'0'},full:{immmausoleum:'1',pyromausoleum:'1',companionlite:'0'},lite:{}};
 const medReal=a=>{const b=[...a].sort((x,y)=>x-y),i=b.length>>1;return (b.length%2)?b[i]:(b[i-1]+b[i])/2;};
 const medianStats=r=>({visible:medReal(r.stats.map(s=>s.ms)),hidden:medReal(r.hiddenStats.map(s=>s.ms)),visibleSamples:r.stats,hiddenSamples:r.hiddenStats});
 try{

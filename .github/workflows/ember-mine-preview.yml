@@ -11,6 +11,7 @@ on:
       - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/mine-direct-native.mjs'
       - 'scripts/mine-climb-native.mjs'
+      - 'scripts/mine-beam-native.mjs'
       - 'scripts/mine-direct-hud-native.mjs'
       - 'scripts/mine-strata-native.mjs'
       - 'scripts/mine-two-thumb-strike-native.mjs'
@@ -37,6 +38,7 @@ on:
       - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/mine-direct-native.mjs'
       - 'scripts/mine-climb-native.mjs'
+      - 'scripts/mine-beam-native.mjs'
       - 'scripts/mine-direct-hud-native.mjs'
       - 'scripts/mine-strata-native.mjs'
       - 'scripts/mine-two-thumb-strike-native.mjs'
@@ -71,6 +73,7 @@ jobs:
           node client/mine/direct-control.test.mjs
           node client/mine/climb.test.mjs
           node --check scripts/mine-climb-native.mjs
+          node --check scripts/mine-beam-native.mjs
           node --check scripts/mine-direct-native.mjs
           node --check scripts/mine-direct-hud-native.mjs
           node --check scripts/mine-strata-native.mjs
@@ -311,4 +314,35 @@ jobs:
         with:
           name: mine-relief-native
           path: mine-relief-output/
+          if-no-files-found: ignore
+
+
+  # Separate actual light A/B so every existing native gameplay and art
+  # suite keeps its original budget and gates.
+  mine-beam-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: |
+          set -euo pipefail
+          mkdir -p mine-beam-output/shots
+          python3 -m http.server 8381 --bind 127.0.0.1 --directory client >mine-beam-output/server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8381/mine/ >/dev/null
+          MINE_BEAM_SHOTS=mine-beam-output/shots node scripts/mine-beam-native.mjs http://127.0.0.1:8381 | tee mine-beam-output/native.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mine-beam-native
+          path: mine-beam-output/
           if-no-files-found: ignore

@@ -10,7 +10,7 @@
 // Low graphics tier: smaller textures, half the lights, no pools/stand outlines/approach lights. All procedural (no outside assets).
 import { attachJobNpc, routeJobNpc, jobEvent, cityNpcNavigation } from './npc-life-adapters.mjs';
 import * as THREE from 'three';
-import { FORECOURT, terminalTrip, yieldsAtCrossing, AIRPORT_PARKING_LOT, airportLotPaintEnabled, airportLotPaint } from './airport-forecourt.mjs';
+import { FORECOURT, terminalTrip, yieldsAtCrossing, AIRPORT_PARKING_LOT, airportLotPaintEnabled, airportLotPaint, airportLotSurfaceEnabled, airportLotSurfaceMaterial } from './airport-forecourt.mjs';
 import { bannerFlightPose } from './airport-banner-route.mjs';
 import { airportTowerEnabled, airportTowerParts, airportTowerMask, airportTowerMaterial } from './airport-tower-art.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -138,7 +138,7 @@ function build() {
     add(merge(fixtures),mat).name = 'airport-forecourt-bollards';
   }
   const lot = AIRPORT_PARKING_LOT;
-  const lotM = new THREE.Mesh(new THREE.PlaneGeometry(lot.w, lot.d).rotateX(-Math.PI / 2).translate(lot.x, .03, lot.z), new THREE.MeshStandardMaterial({ color: 0x3a3b40, roughness: .95 })); lotM.name = 'airport-car-park'; grp.add(flat(lotM, 2));
+  const lotM = new THREE.Mesh(new THREE.PlaneGeometry(lot.w, lot.d).rotateX(-Math.PI / 2).translate(lot.x, .03, lot.z), airportLotSurfaceMaterial(THREE,airportLotSurfaceEnabled(Q,window.__planetCity||'xrpl'),{low,U:c.U})); lotM.name = 'airport-car-park'; grp.add(flat(lotM, 2));
 
   // ---- painted markings: ONE merged mesh. quad(): four world-plane corners, either winding (double-sided).
   const pv = [], pcl = [], Y_ = .02;

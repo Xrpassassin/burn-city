@@ -123,3 +123,52 @@ test('only selected material adds neutral diffuse before original fog/tone mappi
  assert.notEqual(m.customProgramCacheKey(),new THREE.MeshStandardMaterial().customProgramCacheKey());
  m.dispose();
 });
+
+import {streetRackEnabled,STREET_RACK_ENVELOPE,buildStreetRack} from './street-prop-art.mjs';
+test('bike rack defaults on only in XRPL; exact rollback',()=>{
+ for(const s of ['', 'streetrack=1'])assert.equal(streetRackEnabled(new URLSearchParams(s),'xrpl'),true);
+ assert.equal(streetRackEnabled(new URLSearchParams('streetrack=0'),'xrpl'),false);
+ for(const city of ['solana','sui',undefined])assert.equal(streetRackEnabled(new URLSearchParams(),city),false);
+});
+test('grounded hoops and continuous grind rail stay in previous static budget and actual rail envelope',async()=>{
+ const THREE=await import('../vendor/three/build/three.module.min.js');
+ const geometry=buildStreetRack(THREE,parts=>{
+  assert.equal(parts.length,13);
+  const g=new THREE.BufferGeometry();
+  for(const name of ['position','normal','color']){
+   const a=parts.flatMap(p=>Array.from(p.attributes[name].array));
+   g.setAttribute(name,new THREE.Float32BufferAttribute(a,3));
+  }
+  // Each hoop starts/finishes beneath a footing and reaches its existing top rail.
+  for(let i=0;i<12;i+=3){
+   parts[i].computeBoundingBox();
+   assert.ok(parts[i].boundingBox.min.y<.03);
+   assert.ok(parts[i].boundingBox.max.y>.37);
+   assert.ok(parts[i].boundingBox.max.y<.381);
+   for(const foot of parts.slice(i+1,i+3)){
+    foot.computeBoundingBox();
+    assert.ok(Math.abs(foot.boundingBox.min.y)<1e-7);
+    assert.ok(foot.boundingBox.max.y>.025);
+   }
+  }
+  const rail=parts[12];rail.computeBoundingBox();
+  assert.ok(Math.abs(rail.boundingBox.max.y-.4)<1e-7);
+  return g;
+ });
+ // Original 4 TorusGeometry(.3,.03,6,12,PI) + one box = 588 tris.
+ const b=geometry.boundingBox,e=STREET_RACK_ENVELOPE;
+ assert.equal(geometry.attributes.position.count/3,588);
+ assert.ok(b.min.x>=-e.halfX-1e-7&&b.max.x<=e.halfX+1e-7);
+ assert.ok(b.min.z>=-e.halfZ-1e-7&&b.max.z<=e.halfZ+1e-7);
+ assert.ok(b.min.y>=-1e-7&&b.max.y<=e.height+1e-7);
+ assert.equal(geometry.attributes.position.count,geometry.attributes.normal.count);
+ assert.ok(Object.values(geometry.attributes).every(a=>a.array.every(Number.isFinite)));
+ // Every outward face agrees with its supplied smooth normal (no inside-out strip).
+ const {position:p,normal:n}=geometry.attributes;
+ for(let i=0;i<p.count;i+=3){
+  const a=new THREE.Vector3().fromBufferAttribute(p,i),b=new THREE.Vector3().fromBufferAttribute(p,i+1),c=new THREE.Vector3().fromBufferAttribute(p,i+2);
+  const f=b.sub(a).cross(c.sub(a)),N=new THREE.Vector3().fromBufferAttribute(n,i);
+  assert.ok(f.dot(N)>0,'outward face '+i);
+ }
+ geometry.dispose();
+});

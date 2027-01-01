@@ -1,0 +1,88 @@
+name: Native Estates road surfaces
+on:
+  pull_request:
+    paths:
+      - 'client/js/estate.js'
+      - 'client/js/estates-road-art*.mjs'
+      - 'client/js/estates-island-renderer.mjs'
+      - 'client/js/estates-island-scene.mjs'
+      - 'client/js/estates-island-live.mjs'
+      - 'client/js/estates-island-navigation.mjs'
+      - 'client/js/street-fx.mjs'
+      - 'client/js/app.js'
+      - 'scripts/estates-road-art-browser.mjs'
+      - '.github/workflows/estates-road-art.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  road-contract:
+    name: Exact road material and cap contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: |
+          node --check scripts/estates-road-art-browser.mjs
+          node --test client/js/estates-road-art.test.mjs
+
+  road-native:
+    name: Actual Estates road ${{ matrix.device }} / ${{ matrix.timing }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: road-contract
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: desktop
+            timing: natural
+          - device: phone
+            timing: natural
+          - device: phone
+            timing: merged
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm ci --ignore-scripts
+      - run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Real native movement, weather, cap isolation and independent rollback
+        env:
+          DRY_RUN: 'true'
+          PORT: '8592'
+          BURN_JOB_IN_SERVER: 'false'
+          XRPL_WSS: ws://127.0.0.1:1
+          ECO_NO_WS: '1'
+          MARKET_HOLOGRAM: '0'
+          BURN_UNIVERSE_PILOT: '1'
+          ESTATES_ROAD_DEVICE: ${{ matrix.device }}
+          ESTATES_ROAD_BATCH_TIMING: ${{ matrix.timing }}
+          ESTATES_ROAD_ROLLBACK_QUICK: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/estates-road-art"
+          export TMPDIR="$RUNNER_TEMP/estates-road-art" TMP="$RUNNER_TEMP/estates-road-art" TEMP="$RUNNER_TEMP/estates-road-art"
+          export DATA_DIR="$(mktemp -d "$TMPDIR/data.XXXXXX")"
+          guard=./scripts/city-officer-mart-visit-local-only.cjs
+          node --require "$guard" scripts/city-preview-server.cjs >"$TMPDIR/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+          curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8592/health >/dev/null
+          ESTATES_ROAD_SHOTS="$TMPDIR/shots" node --require "$guard" scripts/estates-road-art-browser.mjs http://127.0.0.1:8592 2>&1 | tee "$TMPDIR/native.log"
+          kill -0 "$pid"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: estates-road-${{ matrix.device }}-${{ matrix.timing }}
+          path: |
+            ${{ runner.temp }}/estates-road-art/shots/
+            ${{ runner.temp }}/estates-road-art/server.log
+            ${{ runner.temp }}/estates-road-art/native.log
+          if-no-files-found: ignore

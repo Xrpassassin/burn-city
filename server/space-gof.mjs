@@ -152,7 +152,7 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
   function warViewFor(key, s) {
     const t=now(), w=WR.warView(WAR(),t/1000);
     if(outpostsOn())for(const sec of w.sectors){const site=store.outposts[sec.id]; sec.outpost=!!site&&site.faction===sec.own;}
-    return {on:warOn(),incursion:process.env.INCURSIONS!=='0',...w,me:WR.playerView(warRec(key),s.faction,t),serverTime:t,...(capOn()&&{cap:capView(key,t)})};
+    return {on:warOn(),incursion:process.env.INCURSIONS!=='0',battlefront:process.env.BATTLEFRONT!=='0'&&process.env.INCURSIONS!=='0',...w,me:WR.playerView(warRec(key),s.faction,t),serverTime:t,...(capOn()&&{cap:capView(key,t)})};
   }
   function visitOp(key,s,b) {
     const t=now(), bad=reason=>({ok:false,reason}),sec=typeof b.sector==='string'&&Object.hasOwn(WR.SECTOR,b.sector)?WR.SECTOR[b.sector]:null;

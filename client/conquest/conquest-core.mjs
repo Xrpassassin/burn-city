@@ -119,11 +119,11 @@ export function nearOn(o, x, z) {
   const dx = o.x2 - o.x, dz = o.z2 - o.z, t = Math.max(0, Math.min(1, ((x - o.x) * dx + (z - o.z) * dz) / (dx * dx + dz * dz || 1)));
   NP.x = o.x + dx * t; NP.z = o.z + dz * t; return NP;
 }
-const inField = v => Math.max(-FIELD, Math.min(FIELD, v));
+const inField = (v, F = FIELD) => Math.max(-F, Math.min(F, v));   // map.field: Battlefront assault maps are larger (battlefront-maps.mjs)
 export function pushOut(map, x, z, rad = .45) {   // slide out of rocks + clamp to the field
   for (let pass = map.dress ? 2 : 1; pass--;)   // dressed maps: a second pass, so joined walls / sandbag arcs can't push you into the next piece
     for (const o of map.rocks) { const c = nearOn(o, x, z), cx = c.x, cz = c.z, dx = x - cx, dz = z - cz, d = Math.hypot(dx, dz), m = o.r + rad; if (d < m) { const k = d > 1e-6 ? m / d : 0; x = cx + dx * k || cx + m; z = cz + dz * k; } }
-  return [inField(x), inField(z)];
+  return [inField(x, map.field), inField(z, map.field)];
 }
 // is the point (x, y, z) inside solid cover? (rocks: the drawn dodecahedron is ~0.9 r wide and 0.85 h tall at its middle)
 export function solidAt(map, x, y, z) {
@@ -142,8 +142,9 @@ export function los(map, a, b) {   // line of sight (rocks are tall cylinders)
 // ---------- battle state
 // opts: { sector, me (power), foe (power), defend (player side holds B+C), cap (max units incl. humans), bonus (extra p tickets), seed }
 export function createBattle(o) {
-  const map = makeMap(o.sector, o.terrain, { dress: o.dress }), cap = Math.max(4, Math.min(24, o.cap | 0 || 12));
-  const own = o.defend ? ['e', 'p', 'p'] : ['p', null, 'e'];
+  // o.map (Battlefront assaults, battlefront-maps.mjs): a prebuilt map with its own posts + starting owners (map.own); o.capMax lifts the 24-soldier cap
+  const map = o.map || makeMap(o.sector, o.terrain, { dress: o.dress }), cap = Math.max(4, Math.min(o.capMax || 24, o.cap | 0 || 12));
+  const own = map.own || (o.defend ? ['e', 'p', 'p'] : ['p', null, 'e']);
   const st = { map, me: o.me, foe: o.foe, defend: !!o.defend, t: 0, tickets: { p: TICKETS + (o.bonus | 0), e: TICKETS }, bleed: 0, over: null, seq: 1, feed: [],
     posts: map.posts.map((p, i) => ({ ...p, own: own[i], prog: own[i] === 'p' ? 1 : own[i] === 'e' ? -1 : 0, who: '' })), units: [], cap, aim: o.aim !== false, halo: o.halo !== false, shots: [], shotSeq: 0, rand: rng(o.seed || hash32(o.sector + o.me + o.foe)) };
   // AI fills both sides up to cap/2 each (the human slots are taken out of side p's half)
@@ -166,16 +167,18 @@ export function addUnit(st, side, cls, ai, id = null) {
 export const spawnPosts = (st, side) => st.posts.filter(p => p.own === side);
 // spawn at an owned post (nearest to the front for AI; the player's choice for humans)
 export function spawn(st, u, postId = null) {
-  const own = spawnPosts(st, u.side); if (!own.length) return false;
+  let own = spawnPosts(st, u.side); if (st.spawnOk && u.ai) { const ok = own.filter(p => st.spawnOk(u.side, p)); if (ok.length) own = ok; }   // Battlefront: no spawning inside an attacked post
+  if (!own.length) return false;
   if (st.tickets[u.side] <= 0) return false;
   let p = own.find(x => x.id === postId);
   if (!p) { const foeAt = st.posts.find(x => x.own !== u.side) || st.posts[1]; p = own.slice().sort((a, b) => Math.hypot(a.x - foeAt.x, a.z - foeAt.z) - Math.hypot(b.x - foeAt.x, b.z - foeAt.z))[0]; }
   const a = st.rand() * Math.PI * 2, d = 2 + st.rand() * (RING - 3); [u.x, u.z] = pushOut(st.map, p.x + Math.cos(a) * d, p.z + Math.sin(a) * d);
+  const rp = u.ai && st.rally ? st.rally(u) : null; if (rp) [u.x, u.z] = pushOut(st.map, rp.x, rp.z);   // Battlefront: squad spawn on a safe squad leader
   if (u.ai && st.pickClass) { const k = st.pickClass(u); if (CLASSES[k] && !(CLASSES[k].max && st.units.some(v => v !== u && v.side === u.side && v.cls === k))) u.cls = k; }
   u.buff = null; u.buffT = 0; u.rocket = u.focus = false; u.spawnT = st.t; u.sup = 0; u.bloom = 0; u.aimId = null; u.aimT = 0; u.react = 0;
   u.shMax = shieldMax(st, u.cls); u.sh = u.shMax; u.shT = -9; u.nades = st.halo === false ? 0 : NADES; u.panicT = 0; u.coverPt = null; u.dodgeT = 0; u.pick = null; u.heard = null;
   const c = CLASSES[u.cls]; u.hp = c.hp; u.alive = true; u.mag = weaponOf(u).mag; u.reload = 0; u.cd = .6; u.target = null; u.goal = null; u.goalT = 0; u.respawn = 0;
-  const mid = st.posts[1]; u.yaw = Math.atan2(mid.x - u.x, -(mid.z - u.z));
+  const mid = st.face || st.posts[1]; u.yaw = Math.atan2(mid.x - u.x, -(mid.z - u.z));   // st.face: Battlefront = the active objective
   return true;
 }
 const say = (st, text) => { st.feed.push({ t: st.t, text }); if (st.feed.length > 6) st.feed.shift(); };
@@ -264,7 +267,7 @@ export function shoot(st, u, v, bonusAcc = 0) {
 export function aura(st, u) { for (const o of st.units) if (o !== u && o.alive && o.side === u.side && o.cls === 'officer' && (o.x - u.x) ** 2 + (o.z - u.z) ** 2 <= AURA_R * AURA_R) return .1; return 0; }
 export function splash(st, u, x, z) {
   let tot = 0; for (const v of st.units) { if (v.side === u.side || !v.alive) continue; const d = Math.hypot(v.x - x, v.z - z); if (d <= SPLASH_R) tot += hurt(st, v, Math.round(ROCKET_DMG * (1 - d / SPLASH_R * .6)), u); }
-  (st.booms ||= []).push({ x, z, t: st.t }); if (st.booms.length > 8) st.booms.shift();
+  (st.booms ||= []).push({ x, z, t: st.t, side: u.side, rocket: true }); if (st.booms.length > 8) st.booms.shift();
   return tot;
 }
 // one ability per class; returns true when it fired (cooldown in u.abT, seconds of battle time)
@@ -302,6 +305,7 @@ export function step(st, dt) {
   }
   if (st.halo !== false) tickNades(st, dt);
   capture(st, dt);
+  if (st.rules) { st.rules(st, dt); return st; }   // Battlefront assaults (battlefront-core.mjs): staged objectives decide the battle (no bleed)
   // bleed: the side holding fewer posts loses a ticket every BLEED_S (faster the more posts it is behind)
   const np = st.posts.filter(p => p.own === 'p').length, ne = st.posts.filter(p => p.own === 'e').length;
   if (np !== ne) { st.bleed += dt * Math.abs(np - ne); while (st.bleed >= BLEED_S) { st.bleed -= BLEED_S; const s = np > ne ? 'e' : 'p'; st.tickets[s] = Math.max(0, st.tickets[s] - 1); } } else st.bleed = 0;
@@ -318,7 +322,7 @@ function capture(st, dt) {
     let np = 0, ne = 0;
     for (const u of st.units) if (u.alive && (u.x - p.x) ** 2 + (u.z - p.z) ** 2 <= RING * RING) { if (u.side === 'p') np++; else ne++; }
     p.who = np && ne ? 'both' : np ? 'p' : ne ? 'e' : '';
-    if (!np === !ne) continue;   // empty or contested: frozen
+    if (p.lock || !np === !ne) continue;   // p.lock: a Battlefront post outside the current stage (or already taken) can't change hands   // empty or contested: frozen
     const dir = np ? 1 : -1, rate = (.11 + .045 * Math.min(3, np || ne)) * dt;
     const before = p.own; p.prog = Math.max(-1, Math.min(1, p.prog + dir * rate));
     if (p.own === 'p' && p.prog <= 0) p.own = null; else if (p.own === 'e' && p.prog >= 0) p.own = null;
@@ -346,10 +350,10 @@ function think(st, u, dt) {
   if ((tgt?.id ?? null) !== u.aimId) { u.aimId = tgt?.id ?? null; u.aimT = 0; u.react = tgt ? reactionFor(st, u, tgt) : 0; } else if (tgt) u.aimT += dt;
   // goal post every ~4 s: the commander's post for this soldier (u.post, commander.mjs) when it has one, else the nearest
   // post not ours (or being taken from us), else hold a random own post
-  const ordered = u.post && st.posts.find(p => p.id === u.post);
+  const ordered = (u.post && st.posts.find(p => p.id === u.post)) || u.wp || null;   // u.wp: a Battlefront squad waypoint {id, x, z, r} (battlefront-core.mjs)
   if ((u.goalT -= dt) <= 0 || !u.goal || (ordered && u.goalPost !== ordered.id)) {
     u.goalT = 3 + st.rand() * 3;
-    if (ordered) { const a = st.rand() * Math.PI * 2, d = st.rand() * (RING - 2); u.goal = { x: ordered.x + Math.cos(a) * d, z: ordered.z + Math.sin(a) * d }; u.goalPost = ordered.id; }
+    if (ordered) { const a = st.rand() * Math.PI * 2, d = st.rand() * Math.max(.5, (ordered.r ?? RING) - 2); u.goal = { x: ordered.x + Math.cos(a) * d, z: ordered.z + Math.sin(a) * d }; u.goalPost = ordered.id; }
     else {
     u.goalPost = null;
     const want = st.posts.filter(p => p.own !== u.side || (u.side === 'p' ? p.prog < 1 : p.prog > -1));
@@ -382,10 +386,16 @@ function think(st, u, dt) {
     const side = Math.sin(st.t * 1.3 + u.id) * .6; mx = Math.sin(u.yaw + Math.PI / 2) * side; mz = -Math.cos(u.yaw + Math.PI / 2) * side;
     if (d > c.range * .6) { mx += Math.sin(u.yaw); mz -= Math.cos(u.yaw); }
   } else if (u.goal) {
-    const dx = u.goal.x - u.x, dz = u.goal.z - u.z, d = Math.hypot(dx, dz);
+    const g = st.route ? st.route(u, u.goal) : u.goal;   // Battlefront maps: nav-node routing through doors/gates
+    const dx = g.x - u.x, dz = g.z - u.z, d = Math.hypot(dx, dz);
     if (d > 1.2) { mx = dx / d; mz = dz / d; u.yaw = Math.atan2(dx, -dz); }
   }
-  if (st.map.dress) [mx, mz] = unstick(st, u, mx, mz, !!tgt);
+  // Battlefront squads keep pushing for their waypoint under fire (u.bfPush from battlefront-core assignSquads), routed round walls
+  if (tgt && u.bfPush && u.goal && u.hp > CLASSES[u.cls].hp * .35 && !(u.panicT > st.t)) {
+    const g = st.route ? st.route(u, u.goal) : u.goal, gx = g.x - u.x, gz = g.z - u.z, gl = Math.hypot(gx, gz);
+    if (gl > 2.5) { mx += gx / gl * u.bfPush; mz += gz / gl * u.bfPush; sp = Math.max(sp, speedOf(st, u) * .72); }
+  }
+  if (st.map.dress || st.map.bf) [mx, mz] = unstick(st, u, mx, mz, !!tgt && !u.bfPush);
   const l = Math.hypot(mx, mz); u.moving = l > .05;
   if (u.moving) {
     let nx = u.x + mx / l * sp * dt, nz = u.z + mz / l * sp * dt;
@@ -428,7 +438,7 @@ export function applySnapshot(st, s) {
   st.t = +s.t || st.t; st.tickets.p = s.tk?.[0] ?? st.tickets.p; st.tickets.e = s.tk?.[1] ?? st.tickets.e;
   s.po.slice(0, st.posts.length).forEach(([o, pr], i) => { st.posts[i].own = o === 1 ? 'p' : o === -1 ? 'e' : null; st.posts[i].prog = Math.max(-1, Math.min(1, +pr || 0)); });
   const seen = new Set();
-  for (const a of s.u.slice(0, 32)) {
+  for (const a of s.u.slice(0, 48)) {   // 48: Battlefront assaults field up to 40 AI
     const [id, side, ci, x, z, yaw, hp, alive, mv] = a; seen.add(id);
     let u = st.units.find(v => v.id === id && v.ai); if (!u) u = addUnit(st, side ? 'p' : 'e', CLASS_IDS[ci] || 'rifleman', true, id);
     Object.assign(u, { x: +x, z: +z, yaw: +yaw, hp: +hp, alive: !!alive, moving: !!mv });

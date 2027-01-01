@@ -700,6 +700,7 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
     body.mFly #ghostBtn{bottom:calc(env(safe-area-inset-bottom,0px) + 74px)}
     body.uiHudOpen #ghostBtn,body.uiHudOpen #ghostComms{opacity:0;pointer-events:none}
     body:has(#bcSpaceHud.on) #ghostBtn,body:has(#bcSpaceHud.on) #ghostComms,body.wl-travel #ghostBtn,body.wl-travel #ghostComms{display:none!important}
+    body:has(.bc-wanted-panel[data-active='true']) #ghostBtn,body:has(.bc-wanted-panel[data-active='true']) #ghostComms{display:none!important}
 
     #ghostComms{
       position:fixed;left:50%;transform:translateX(-50%) translateY(10px);

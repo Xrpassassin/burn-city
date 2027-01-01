@@ -1,3 +1,4 @@
+import {estatesRoadArtProfile,installEstatesRoadArt} from './estates-road-art.mjs';
 import {pocketCourtyardMaterial} from './street-prop-art.mjs';
 import {disposeEstateSurfaceMaterial} from './estates-material-fidelity.mjs';
 import {estateFreeStyle} from './estate-free-style-options.mjs';
@@ -291,7 +292,7 @@ function addTree(THREE,parent,item) {
   crown.name=item.id+'-crown'; place(crown,{x,y:y+d.height*.58,z}); parent.add(crown);
   return [trunk,crown];
 }
-export function createEstatesIslandRenderer({THREE,scene,manifest,onInteract=()=>{}}={}) {
+export function createEstatesIslandRenderer({THREE,scene,manifest,onInteract=()=>{},roadArt=null}={}) {
   assertThree(THREE);
   if (!scene || typeof scene.add!=='function' || typeof scene.remove!=='function') throw new TypeError('Three.js scene with add/remove is required');
   if (typeof onInteract!=='function') throw new TypeError('onInteract must be a function');
@@ -331,6 +332,7 @@ export function createEstatesIslandRenderer({THREE,scene,manifest,onInteract=()=
         // X-oriented routes put length on X, Z-oriented routes put length on Z.
         const width=d.width??5, length=d.length??d.depth??8, height=d.height??.2;
         made=[box(THREE,root,item.id,p,horizontal?length:width,height,horizontal?width:length,PALETTE[item.material]??0x777777)];
+        if(roadArt)installEstatesRoadArt(made[0].material,roadArt.U,estatesRoadArtProfile(item.id),roadArt);
         if(item.kind==='bridge') {
           for (const side of [-1,1]) made.push(box(THREE,root,item.id+'-rail-'+side,{x:p.x+(horizontal?0:side*(width/2-.25)),y:p.y+height/2+.45,z:p.z+(horizontal?side*(width/2-.25):0)},horizontal?length:.35,.8,horizontal?.35:length,0x4c4d4d));
         }

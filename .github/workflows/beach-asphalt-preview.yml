@@ -9,6 +9,10 @@ jobs:
   beach-asphalt:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [default, preview]
     permissions:
       contents: read
     steps:
@@ -22,10 +26,10 @@ jobs:
       - run: |
           python3 -m http.server 8383 --bind 127.0.0.1 --directory client &
           trap 'kill $!' EXIT
-          BEACH_ASPHALT_SHOTS=artifacts/asphalt node scripts/beach-asphalt-browser.mjs http://127.0.0.1:8383
+          BEACH_ASPHALT_MODE=${{ matrix.mode }} BEACH_ASPHALT_SHOTS=artifacts/asphalt node scripts/beach-asphalt-browser.mjs http://127.0.0.1:8383
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-beach-asphalt
+          name: native-beach-asphalt-${{ matrix.mode }}
           path: artifacts/asphalt
           if-no-files-found: ignore

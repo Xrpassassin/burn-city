@@ -1,15 +1,23 @@
 // Original classical landmarks. Match the complete issued-currency identity,
-// never a ticker alone. The three proven memorials are adopted independently;
+// never a ticker alone. Proven memorial profiles are adopted independently;
 // future profiles stay opt-in until their own release gates pass.
 export const MAUSOLEUM_KEYS=Object.freeze({
  BURN:'rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd-4255524E00000000000000000000000000000000',
  IMM:'rH1znLFaK7wtmDGRSu4WPEqHCuofuJHdHP-IMM',
  PYRO:'rHqQ84DqPBbd5dRmhGAHrQ7eW3DCkbR9va-58525079726F0000000000000000000000000000',
+ IMG:'rsJJMwweNS6GveA12RV7xmGNG1HdgAuiNd-IMG',
+ RACC:'ratLwDashNhXpNHP8XEhX2bf8CF1tGtUvu-5241434300000000000000000000000000000000',
+ FUSE:'rwVxHQwjSsETPdXPzqCzMgipUqZxH2mNXt-4655534500000000000000000000000000000000',
+ KYC3:'rhg8YpYRibamrPBmFGotQyfA6YpNbH96Mn-4B59433300000000000000000000000000000000',
 });
 export const MAUSOLEUM_PROFILES=Object.freeze({
  [MAUSOLEUM_KEYS.BURN]:Object.freeze({name:'BURN',title:'PYRETHEUM',accent:0xff8a35,stone:0xd2c0a5,shadow:0x786759,flag:'mausoleum',order:'burn',enabled:true,entryDetail:true}),
  [MAUSOLEUM_KEYS.IMM]:Object.freeze({name:'IMM',title:'MARBLE MEMORIAL',accent:0x74bfff,stone:0xe0e6e9,shadow:0x9daebd,flag:'immmausoleum',order:'ionic',enabled:true,defaultOn:true}),
  [MAUSOLEUM_KEYS.PYRO]:Object.freeze({name:'XRPyro',title:'VOLCANIC MEMORIAL',accent:0xff471d,stone:0x705753,shadow:0x382b2b,flag:'pyromausoleum',order:'doric',enabled:true,defaultOn:true}),
+ [MAUSOLEUM_KEYS.IMG]:Object.freeze({name:'IMG',title:'ASTRAL OBSERVATORY',accent:0x8a6bff,stone:0xd5c7ae,shadow:0x253746,flag:'imgmausoleum',order:'observatory',enabled:true,defaultOn:true}),
+ [MAUSOLEUM_KEYS.RACC]:Object.freeze({name:'RACC',title:'VERDANT KEEP',accent:0x00ffa8,stone:0x938e7f,shadow:0x34483e,flag:'raccmausoleum',order:'keep',enabled:true,defaultOn:true}),
+ [MAUSOLEUM_KEYS.FUSE]:Object.freeze({name:'FUSE',title:'COPPER CRUCIBLE',accent:0xf39a55,stone:0x906a52,shadow:0x3a2e27,flag:'fusemausoleum',order:'crucible',enabled:true,defaultOn:true}),
+ [MAUSOLEUM_KEYS.KYC3]:Object.freeze({name:'KYC3',title:'AVIARY COURT',accent:0xdcb66d,stone:0xdbbe96,shadow:0x875d42,flag:'kyc3mausoleum',order:'aviary',enabled:true,defaultOn:true}),
 });
 // The adopted BURN ashlar finish is independently reversible, not a new tower
 // model. Other memorials and the rollback retain their original material.

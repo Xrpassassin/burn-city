@@ -129,3 +129,46 @@ export function airportLotSurfaceMaterial(THREE,enabled,{low=false,U=null}={}){
   }
   return m;
 }
+
+// Preserve the straight 12m airport access road, but use the city's exact
+// canonical asphalt/paint/weather shader. This is material-only: it neither
+// adds a graph edge nor expands the permitted vehicle driving area.
+export const airportAccessSurfaceEnabled=(query,city)=>city==='xrpl'&&query.get('airportaccesssurface')!=='0';
+export function airportAccessFragment(source){
+  if(typeof source!=='string')return null;
+  const edits=[
+    ['e=a-2.5,lit=', 'e=a-6.0,lit='],
+    ['abs(a-2.24),.06','abs(a-5.74),.06'],
+  ];
+  // Fail closed if the canonical road shader changes: don't silently render
+  // the airport with displaced lane marks or the wrong surface width.
+  if(edits.some(([from])=>source.split(from).length!==2)||
+      !source.includes('a-1.25')||!source.includes('float cl=step(abs(a-.13),.055)'))return null;
+  let result=source;
+  for(const [from,to] of edits)result=result.replace(from,to);
+  // Airport pickups use lanes +/-3m. This also shifts the optional oil
+  // and wet tyre-rut shader cues when those layers are enabled.
+  return result.replaceAll('a-1.25','a-3.0');
+}
+export function applyAirportAccessSurface(THREE,mesh,cityMaterial,{length=180,width=12,repeat=8}={}){
+  if(length!==180||width!==12||repeat!==8||
+      !cityMaterial?.isShaderMaterial||!cityMaterial.vertexShader?.includes('attribute vec4 aj;'))return false;
+  const fragment=airportAccessFragment(cityMaterial.fragmentShader);
+  const geo=mesh?.geometry,uv=geo?.attributes?.uv,pos=geo?.attributes?.position;
+  if(!fragment||!uv||uv.count!==4||pos?.count!==4||!cityMaterial.uniforms?.day||!cityMaterial.uniforms?.wet)return false;
+  const material=cityMaterial.clone();
+  material.fragmentShader=fragment;
+  // THREE's clone copies uniform values. Share the canonical uniform wrappers
+  // instead so this strip follows the exact same time, day, weather and fog.
+  material.uniforms={...cityMaterial.uniforms};
+  // Only the clone receives the pre-existing airport flat-layer flags.
+  material.side=mesh.material.side;
+  material.transparent=mesh.material.transparent;
+  material.depthWrite=mesh.material.depthWrite;
+  material.polygonOffset=false;
+  for(let i=0;i<uv.count;i++)uv.setXY(i,(uv.getX(i)-.5)*width,uv.getY(i)*repeat);
+  uv.needsUpdate=true;
+  geo.setAttribute('aj',new THREE.Float32BufferAttribute(new Float32Array(pos.count*4),4));
+  const old=mesh.material;mesh.material=material;old.dispose();
+  return true;
+}

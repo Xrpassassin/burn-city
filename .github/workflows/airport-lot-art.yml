@@ -6,13 +6,14 @@ on:
       - 'client/js/airport-forecourt*.mjs'
       - 'scripts/airport-lot-browser.mjs'
       - 'scripts/airport-lot-surface-browser.mjs'
+      - 'scripts/airport-access-surface-browser.mjs'
       - '.github/workflows/airport-lot-art.yml'
 permissions:
   contents: read
 jobs:
   lot-native:
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 25
     strategy:
       matrix:
         device: [desktop, phone]
@@ -51,6 +52,23 @@ jobs:
           trap 'kill $!' EXIT
           curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8609/ >/dev/null
           node --require ./scripts/city-officer-mart-visit-local-only.cjs scripts/airport-lot-surface-browser.mjs http://127.0.0.1:8609
+      - name: Native straight airport road and canonical shader rollback
+        env:
+          AIRPORT_ACCESS_DEVICE: ${{ matrix.device }}
+          AIRPORT_ACCESS_SHOTS: /tmp/airport-access-shots
+          PORT: '8611'
+        run: |
+          export DATA_DIR="$(mktemp -d)"
+          python3 -m http.server 8611 --bind 127.0.0.1 --directory client >/tmp/airport-access-server.log 2>&1 &
+          trap 'kill $!' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8611/ >/dev/null
+          node --require ./scripts/city-officer-mart-visit-local-only.cjs scripts/airport-access-surface-browser.mjs http://127.0.0.1:8611
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: airport-access-surface-${{ matrix.device }}
+          path: /tmp/airport-access-shots
+          if-no-files-found: ignore
       - if: always()
         uses: actions/upload-artifact@v4
         with:

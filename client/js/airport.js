@@ -10,7 +10,7 @@
 // Low graphics tier: smaller textures, half the lights, no pools/stand outlines/approach lights. All procedural (no outside assets).
 import { attachJobNpc, routeJobNpc, jobEvent, cityNpcNavigation } from './npc-life-adapters.mjs';
 import * as THREE from 'three';
-import { FORECOURT, terminalTrip, yieldsAtCrossing, AIRPORT_PARKING_LOT, airportLotPaintEnabled, airportLotPaint, airportLotSurfaceEnabled, airportLotSurfaceMaterial } from './airport-forecourt.mjs';
+import { FORECOURT, terminalTrip, yieldsAtCrossing, AIRPORT_PARKING_LOT, airportLotPaintEnabled, airportLotPaint, airportLotSurfaceEnabled, airportLotSurfaceMaterial, airportAccessSurfaceEnabled, applyAirportAccessSurface } from './airport-forecourt.mjs';
 import { bannerFlightPose } from './airport-banner-route.mjs';
 import { airportTowerEnabled, airportTowerParts, airportTowerMask, airportTowerMaterial } from './airport-tower-art.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -111,7 +111,11 @@ function build() {
   for (const x of [-500, -120, 260, 500]) grp.add(strip(x, RW.z + RW.w / 2 - 2, x, APRON.z0 + 2, 20, lineTex('#34353a', '#e8c020', false, '#e8c020'), 20, .09));
   const conc = concreteTex(), apW = TERM.w + 60, apD = APRON.z1 - APRON.z0; conc.repeat.set(apW / 12, apD / 12);
   const ap = new THREE.Mesh(new THREE.PlaneGeometry(apW, apD).rotateX(-Math.PI / 2).translate(0, .03, (APRON.z0 + APRON.z1) / 2), new THREE.MeshStandardMaterial({ map: conc, roughness: .9 })); grp.add(flat(ap, 2));
-  const rdT = lineTex('#2b2c30', '#e8e2c8', true, '#cfcfc8'); grp.add(strip(ROAD.x, ROAD.z0, ROAD.x, ROAD.z1, 12, rdT, 8, .06));
+  const rdT = lineTex('#2b2c30', '#e8e2c8', true, '#cfcfc8');
+  const accessRoad=strip(ROAD.x, ROAD.z0, ROAD.x, ROAD.z1, 12, rdT, 8, .06);
+  accessRoad.name='airport-straight-access-road';
+  if(airportAccessSurfaceEnabled(Q,window.__planetCity||'xrpl'))applyAirportAccessSurface(THREE,accessRoad,c.streetMaterial,{length:Math.abs(ROAD.z1-ROAD.z0),width:12,repeat:8});
+  grp.add(accessRoad);
   grp.add(strip(-80, CURB.z, 80, CURB.z, 12, rdT, 8, .09)); grp.add(strip(-80, CURB.z, -80, ROAD.z1 + 6, 12, rdT, 8, .12)); grp.add(strip(80, CURB.z, 80, ROAD.z1 + 6, 12, rdT, 8, .12)); grp.add(strip(-80, ROAD.z1 + 6, 80, ROAD.z1 + 6, 12, rdT, 8, .15));
   // sidewalks + curbs: access road both sides, terminal-side walk and outer edge of the curb loop (one merged mesh)
   { const sw = [], K = 0x9a9ca2, C = 0xd8d8d0, H = .18;

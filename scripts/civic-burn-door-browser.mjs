@@ -19,7 +19,7 @@ async function boot(config,flags={}){
  await ctx.routeWebSocket('**/*',ws=>ws.close());
  await ctx.addInitScript(()=>{let seed=0x73e5a1;Math.random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296;};});
  const p=await ctx.newPage(),faults=[],assetRequests=[];p.on('request',r=>{if(r.url().includes('/assets/mausoleum/'))assetRequests.push(new URL(r.url()).pathname)});p.on('pageerror',e=>faults.push(e.message));p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))faults.push(m.text())});
- const params=new URLSearchParams({synccompile:'1',live:'0',noaegis:'1',noguide:'1',shot:'1',debug:'1',weather:'clear',tod:'1',immmausoleum:'0',pyromausoleum:'0',...flags});if(q)params.set('q',q);if(byte)params.set('rt','byte');
+ const params=new URLSearchParams({synccompile:'1',live:'0',noaegis:'1',noguide:'1',shot:'1',debug:'1',weather:'clear',tod:'1',imgmausoleum:'0',raccmausoleum:'0',fusemausoleum:'0',kyc3mausoleum:'0',immmausoleum:'0',pyromausoleum:'0',...flags});if(q)params.set('q',q);if(byte)params.set('rt','byte');
  const url=base+'/?'+params;
  const ready=()=>p.waitForFunction(scene=>window.__ready&&window.__cityScene===scene&&window.__cityProps?.ready&&window.__cityLife?.ready&&window.__buildings2?.ready&&window.__fishWorld&&window.__boatWorld&&window.__info?.calls>0&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',flags.city||'xrpl',{timeout:180000});
  await p.goto(url,{waitUntil:'domcontentloaded',timeout:180000});

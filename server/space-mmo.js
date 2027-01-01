@@ -181,4 +181,5 @@ function attach(ws, url, { tagOf = () => '', flairOf = null, escortsOf = null, i
 function stats() { const out = {}; for (const [z, list] of shards) out[z] = list.map(s => s.players.size); return out; }
 // Ground Conquest co-op rooms (zone 'gc:<sector>:<faction>', see space-war-pvp.js) ride the same shards and snapshots
 for (const z of require('./space-war-pvp').CONQUEST_ZONES) ZONES.add(z);
+for (const z of require('./space-war-pvp').BATTLEFRONT_ZONES) ZONES.add(z);   // Battlefront assault phases (gc:<sector>:<faction>:bfg|bfi)
 module.exports = { attach, stats, CAP, SNAP_HZ, EMPTY_GRACE_MS, WING_SEE, cleanWings, _tick: tick };

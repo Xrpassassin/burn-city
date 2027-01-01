@@ -36,8 +36,9 @@ if (Q.get('ghost') === '0') {
   waitCity();
 }
 
+let reducedMotionQuery=null;
 function prefersReducedMotion() {
-  try { return !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches; } catch { return false; }
+  try { reducedMotionQuery||=window.matchMedia?.('(prefers-reduced-motion: reduce)');return !!reducedMotionQuery?.matches; } catch { return false; }
 }
 
 // ---------- Procedural Canvas Textures (zero external network fetches, crisp additive glow) ----------
@@ -671,8 +672,8 @@ function computeDropSpot(city, camPos) {
   }
   x = Math.max(-900, Math.min(900, x));
   z = Math.max(-900, Math.min(900, z));
-  const y = city.groundAt ? city.groundAt(x, z, Math.max(camPos.y, 40)) : 0;
-  return new THREE.Vector3(x, y, z);
+  const ground = city.groundAt ? city.groundAt(x,z,camPos.y) : 0;
+  return new THREE.Vector3(x,Math.max(ground,Math.min(camPos.y-2.5,ground+30)),z);
 }
 
 // ---------- Diegetic HUD UI ----------
@@ -712,10 +713,10 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
       box-shadow:0 18px 48px rgba(0,0,0,.68),0 0 0 1px rgba(110,242,255,.12) inset;
       backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
       padding:12px 14px 13px;opacity:0;pointer-events:none;
-      transition:opacity .2s ease,transform .22s cubic-bezier(.22,1,.36,1),bottom .2s ease;
+      transition:opacity .2s ease,transform .22s cubic-bezier(.22,1,.36,1),bottom .2s ease;visibility:hidden;box-sizing:border-box;
     }
     body.mFly #ghostComms{bottom:calc(env(safe-area-inset-bottom,0px) + 126px)}
-    #ghostComms.open{opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0)}
+    #ghostComms.open{visibility:visible;opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0)}
 
     #ghostComms .gh-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
     #ghostComms .gh-id{display:flex;align-items:center;gap:8px;min-width:0}
@@ -773,17 +774,31 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
       #ghostComms,body.mFly #ghostComms,body.touch.mExplore #ghostComms{
         box-sizing:border-box;width:calc(100vw - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));
         bottom:calc(env(safe-area-inset-bottom,0px) + 184px);
-        max-height:calc(100dvh - 408px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));
+        max-height:max(140px,calc(100dvh - 408px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)));
         overflow-y:auto;overscroll-behavior:contain;
       }
       body.touch.mFly #ghostComms,body.mFly.mFly #ghostComms{
         bottom:calc(env(safe-area-inset-bottom,0px) + 230px);
-        max-height:calc(100dvh - 454px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));
+        max-height:max(140px,calc(100dvh - 454px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)));
       }
       #ghostComms .gh-act{min-height:44px}
-      #ghostComms .gh-dest{min-height:40px}
+      #ghostComms .gh-dest,#ghostComms .gh-ask input,#ghostComms .gh-ask button,#ghostComms .gh-wp button{min-height:44px}
       #ghostComms .gh-close{min-width:44px;min-height:44px}
     }
+    @media (max-height:600px) and (pointer:coarse){
+      /* The close button lives in the compact panel; do not leave the opener under it. */
+      #ghostBtn.on{display:none}
+      #ghostComms,body.mFly #ghostComms,body.touch.mExplore #ghostComms,body.touch.mFly #ghostComms,body.mFly.mFly #ghostComms{
+        top:calc(env(safe-area-inset-top,0px) + 8px);bottom:auto;
+        width:min(360px,calc(100vw - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)));
+        max-height:calc(100dvh - 16px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));
+        overflow-y:auto;overscroll-behavior:contain;
+      }
+      #ghostComms .gh-hdr{position:sticky;top:0;background:#0e1421;z-index:1;padding-bottom:4px}
+      #ghostComms .gh-act,#ghostComms .gh-dest,#ghostComms .gh-ask input,#ghostComms .gh-ask button,#ghostComms .gh-wp button{min-height:44px}
+      #ghostComms .gh-close{min-width:44px;min-height:44px}
+    }
+    @media (prefers-reduced-motion:reduce){#ghostBtn,#ghostComms,#ghostComms *{transition:none!important}}
   `;
   document.head.appendChild(css);
 
@@ -792,6 +807,7 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
   btn.type = 'button';
   btn.setAttribute('aria-label', 'Summon Ember Ghost companion');
   btn.setAttribute('aria-expanded', 'false');
+  btn.setAttribute('aria-controls','ghostComms');
   btn.innerHTML = `
     <span class="gh-ico" aria-hidden="true">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
@@ -809,6 +825,8 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
   panel.setAttribute('data-gm-avoid','');
   btn.setAttribute('data-gm-avoid','');
   panel.setAttribute('aria-label', 'Ember Ghost Comms');
+  panel.setAttribute('aria-hidden','true');
+  panel.inert=true;
   panel.innerHTML = `
     <div class="gh-hdr">
       <div class="gh-id">
@@ -818,7 +836,7 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
       </div>
       <button type="button" class="gh-close" id="ghClose" aria-label="Dismiss Ghost">✕</button>
     </div>
-    <p class="gh-line" id="ghLine">Eyes up, Firekeeper. Ember Ghost online.</p>
+    <p class="gh-line" id="ghLine" role="status" aria-live="polite">Eyes up, Firekeeper. Ember Ghost online.</p>
     <div class="gh-wp" id="ghWp">
       <span id="ghWpText">Beacon: —</span>
       <button type="button" id="ghWpClear">Clear</button>
@@ -829,7 +847,7 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
     </div>
     <div class="gh-dests" id="ghDests"></div>
     <form class="gh-ask" id="ghAskForm">
-      <input type="text" id="ghAskInput" maxlength="160" placeholder="Ask Ghost about Burn City…" autocomplete="off" />
+      <input type="text" id="ghAskInput" aria-label="Ask Ember Ghost" maxlength="160" placeholder="Ask Ghost about Burn City…" autocomplete="off" />
       <button type="submit">Ask</button>
     </form>
   `;
@@ -872,9 +890,12 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
     setOpen(open) {
       btn.classList.toggle('on', open);
       btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if(!open&&panel.contains(document.activeElement))btn.focus({preventScroll:true});
+      panel.inert=!open;panel.setAttribute('aria-hidden',String(!open));
       panel.classList.toggle('open', open);
     },
-    setLine(text) { elLine.textContent = text; },
+    setAvailable(available){if(btn.hidden===!available)return;btn.hidden=!available;btn.style.display=available?'':'none';if(!available){panel.inert=true;panel.setAttribute('aria-hidden','true');panel.classList.remove('open');}},
+    setLine(text) { if(elLine.textContent!==text)elLine.textContent = text; },
     setZone(text) { elZone.textContent = text; },
     setMode(mode) {
       elTransmat.textContent = mode === 'fly' ? '✦ Return to Ground' : '✦ Launch Drone';
@@ -896,7 +917,7 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
         b.type = 'button';
         b.className = 'gh-dest';
         b.dataset.id = lm.id;
-        b.textContent = lm.short;
+        b.textContent = lm.short+(lm.navigable===false?' · Info':'');
         b.addEventListener('click', (e) => {
           e.stopPropagation();
           onPickWaypoint(lm.id);
@@ -939,11 +960,14 @@ function initCityGhost(city) {
   let ghostPosInitialized = false;
 
   const refreshLandmarks = () => {
+    const gate=window.__homefrontDirectory?.available?city.pick.find(o=>o.userData?.kind==='experience'&&o.userData.experienceId==='zombies'&&o.userData.returnTo==='airport')?.userData:null;
     state.landmarks = resolveGhostLandmarks({
-      nodes: city.N,
-      estate: window.__estate,
-      undercroft: window.__undercroft,
+      nodes:city.N,estate:window.__estate,undercroft:window.__undercroft,fish:window.__fishWorld,airport:window.__airport,
+      homefrontGate:gate?{x:gate.returnX,z:gate.returnZ}:null,
     });
+    const sig=state.landmarks.map(l=>l.id+':'+l.navigable).join('|');
+    if(state.destSig!==sig){state.destSig=sig;ui.renderDestinations(state.landmarks);}
+
   };
 
   const getPlayerPos = () => {
@@ -959,16 +983,20 @@ function initCityGhost(city) {
     if (chirpKind) playGhostChirp(city, chirpKind);
   };
 
-  const setWaypoint = (id) => {
+  const setWaypoint = (id,silent=false) => {
+    if(controlsBlocked())return false;
     refreshLandmarks();
     const lm = state.landmarks.find((l) => l.id === id);
-    if (!lm) return false;
+    if(!lm)return false;
+    if(lm.navigable===false){if(!silent)say(`${lm.name}: ${lm.tip} No verified city beacon is available yet.`);return false;}
+    const player=getPlayerPos();
+    if(silent&&Math.hypot(player.x-lm.x,player.z-lm.z)<=WAYPOINT_ARRIVAL_RADIUS){clearWaypoint(true);return true;}
     state.waypoint = lm;
     const gy = city.groundAt ? city.groundAt(lm.x, lm.z, 80) : 0;
     beacon.setPosition(lm.x, gy, lm.z);
     const d = Math.hypot((getPlayerPos().x || 0) - lm.x, (getPlayerPos().z || 0) - lm.z);
     ui.setWaypoint(lm, d);
-    say(`Beacon locked on ${lm.name} (${formatDistance(d)}). Follow the golden light pillar.`, 'waypoint');
+    if(!silent)say(`Beacon locked on ${lm.name} (${formatDistance(d)}). Follow the golden light pillar.`, 'waypoint');
     return true;
   };
 
@@ -979,53 +1007,15 @@ function initCityGhost(city) {
     if (!silent) say('Waypoint cleared. Standing by for your next coordinates.');
   };
 
-  const askGhost = async (question) => {
+  const sceneTakeover=()=>!!(city.isTour?.()||(window.__cityScene&&window.__cityScene!=='xrpl')||window.__cityWanted?.active||window.__estatesIslandLive?.active||window.__estateInteriorId||window.__burnTowerOpen||window.__undercroft?.active||city.privateLayer?.active||window.__wildsTravelLocked?.()||window.__boat?.active||window.__skate?.active||window.__traffic?.loaners?.active||window.__fleetShip?.()||window.__jet?.on||window.__jet?.fly||window.__web?.WEB?.a||window.__web?.WEB?.mom?.lengthSq?.()>.01||document.querySelector('#bcSpaceHud.on')||document.body.classList.contains('wl-travel'));
+  const controlsBlocked=()=>!!(sceneTakeover()||window.__exploreLock?.()||window.__npcChatOpen||document.querySelector('dialog[open]')||document.body.classList.contains('uiHudOpen'));
+  const askGhost = (question) => {
+    if(controlsBlocked())return;
     refreshLandmarks();
     const nearest = findNearestLandmark(getPlayerPos(), state.landmarks);
-    const mode = city.getMode?.() || 'orbit';
-    say('Scanning Burn City telemetry…');
-
-    // Optional live NPC chat backend hook (falls back seamlessly to rich built-in city knowledge)
-    let replied = false;
-    try {
-      const origin = location.hostname === 'localhost' || location.hostname === '127.0.0.1'
-        ? location.origin
-        : 'https://burn-city-game.fly.dev';
-      const res = await fetch(`${origin}/api/npcs/chat`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          npcId: 'ember-ghost',
-          npcName: 'Ember Ghost',
-          district: city.P?.district || nearest.zoneName,
-          message: question,
-          history: [],
-        }),
-        signal: AbortSignal.timeout(3500),
-      });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
-        if (data?.reply && typeof data.reply === 'string' && data.reply.trim().length > 4) {
-          say(data.reply.trim(), 'summon');
-          replied = true;
-        }
-      }
-    } catch {}
-
-    if (!replied) {
-      const ans = ghostOfflineReply(question, {
-        mode,
-        nearest,
-        waypoint: state.waypoint,
-        landmarks: state.landmarks,
-      });
-      if (typeof ans === 'string') {
-        say(ans, 'summon');
-      } else {
-        say(ans.text, 'summon');
-        if (ans.suggestWaypoint) setWaypoint(ans.suggestWaypoint);
-      }
-    }
+    const ans = ghostOfflineReply(question, {mode:city.getMode?.()||'orbit',nearest,waypoint:state.waypoint,landmarks:state.landmarks});
+    if(typeof ans==='string')say(ans,'summon');
+    else{if(ans.suggestWaypoint)setWaypoint(ans.suggestWaypoint,true);say(ans.text,'summon');}
   };
 
   const cancelTransmat = () => {
@@ -1035,10 +1025,13 @@ function initCityGhost(city) {
     state.pausedProgress = null;
     window.__ghostTransmatActive = false;
     portal.hide();
-    city.avatar.scale.set(1, 1, 1);
-    if (Number.isFinite(tm.baseFov) && city.C.fov !== tm.baseFov) {
-      city.C.fov = tm.baseFov;
-      city.C.updateProjectionMatrix();
+    const sameOwner=city.getMode?.()===tm.fromMode&&!sceneTakeover();
+    if(sameOwner){
+      city.avatar.position.copy(tm.originalAvatar.position);city.avatar.quaternion.copy(tm.originalAvatar.quaternion);city.avatar.scale.copy(tm.originalAvatar.scale);city.avatar.visible=tm.originalAvatar.visible;
+      city.C.position.copy(tm.originalCam.position);city.C.quaternion.copy(tm.originalCam.quaternion);
+    }else if(tm.writtenScale&&city.avatar.scale.equals(tm.writtenScale))city.avatar.scale.copy(tm.originalAvatar.scale);
+    if(Number.isFinite(tm.baseFov)&&city.C.fov!==tm.baseFov&&(sameOwner||city.C.fov===tm.writtenFov)){
+      city.C.fov=tm.baseFov;city.C.updateProjectionMatrix();
     }
   };
 
@@ -1046,7 +1039,10 @@ function initCityGhost(city) {
     // Cancel any in-flight transition cleanly so rapid toggles never strand camera/controls
     if (state.transmat) cancelTransmat();
 
-    const reduced = prefersReducedMotion();
+    if(controlsBlocked())return false;
+    if(prefersReducedMotion()){applyRealSetMode(toMode);return true;}
+    const originalCam={position:city.C.position.clone(),quaternion:city.C.quaternion.clone()};
+    const originalAvatar={position:city.avatar.position.clone(),quaternion:city.avatar.quaternion.clone(),scale:city.avatar.scale.clone(),visible:city.avatar.visible};
     const direction = toMode === 'fly' ? 'ascend' : 'descend';
     const baseFov = city.C.fov;
 
@@ -1066,18 +1062,9 @@ function initCityGhost(city) {
       playTransmatSwell(city, 'ascend');
       if (state.open) say('Opening transmat portal — ascending to aerial drone.', 'summon');
 
-      if (reduced) {
-        applyRealSetMode('fly');
-        city.C.position.copy(endCam);
-        city.C.lookAt(endLook);
-        syncYawPitchFromCamera(city);
-        setTimeout(() => portal.hide(), TRANSMAT_REDUCED_MS);
-        return true;
-      }
-
       window.__ghostTransmatActive = true;
       state.transmat = {
-        direction: 'ascend',
+        direction: 'ascend',fromMode,originalCam,originalAvatar,
         targetMode: 'fly',
         startedAt: performance.now(),
         duration: TRANSMAT_DURATION_MS,
@@ -1103,34 +1090,13 @@ function initCityGhost(city) {
     const endCam = new THREE.Vector3(dropPos.x - fwdX * 6.5, dropPos.y + 2.4, dropPos.z - fwdZ * 6.5);
     const endLook = new THREE.Vector3(dropPos.x + fwdX * 4, dropPos.y + 1.6, dropPos.z + fwdZ * 4);
 
-    // Position avatar at drop spot ready to materialize
-    city.P.pos.copy(dropPos);
-    city.P.vel.set(0, 0, 0);
-    city.P.onGround = true;
-    city.P.spawned = 1;
-    city.avatar.position.copy(dropPos);
-    city.avatar.rotation.y = yaw;
-    city.avatar.visible = !city.P.fp;
-    city.avatar.scale.set(0.05, 0.05, 0.05);
-
     portal.showAt(dropPos.x, dropPos.y, dropPos.z);
     playTransmatSwell(city, 'descend');
     if (state.open) say('Landing ring locked — transmatting back to street level.', 'summon');
 
-    if (reduced) {
-      city.avatar.scale.set(1, 1, 1);
-      applyRealSetMode('explore');
-      city.P.pos.copy(dropPos);
-      city.C.position.copy(endCam);
-      city.C.lookAt(endLook);
-      syncYawPitchFromCamera(city);
-      setTimeout(() => portal.hide(), TRANSMAT_REDUCED_MS);
-      return true;
-    }
-
     window.__ghostTransmatActive = true;
     state.transmat = {
-      direction: 'descend',
+      direction: 'descend',fromMode,originalCam,originalAvatar,
       targetMode: 'explore',
       startedAt: performance.now(),
       duration: TRANSMAT_DROP_DURATION_MS,
@@ -1155,19 +1121,22 @@ function initCityGhost(city) {
   };
 
   const triggerTransmatAction = () => {
+    if(controlsBlocked())return;
+    if(state.transmat){cancelTransmat();say('Transmat canceled. Standing by.');return;}
     const mode = city.getMode?.() || 'orbit';
     const next = mode === 'fly' ? 'explore' : 'fly';
     if (mode === 'orbit' && next === 'fly') {
       // From Orbit, enter Explore briefly or jump cleanly to Fly
-      window.__BC?.setMode?.('fly');
+      window.__setBurnModeCinematic?.('fly');
       ui.setMode('fly');
       return;
     }
-    window.__BC?.setMode?.(next);
+    window.__setBurnModeCinematic?.(next);
   };
 
   const setOpen = (want) => {
     const next = typeof want === 'boolean' ? want : !state.open;
+    if(next&&controlsBlocked())return;
     if (next === state.open) return;
     state.open = next;
     ui.setOpen(next);
@@ -1194,7 +1163,7 @@ function initCityGhost(city) {
     onClearWaypoint: () => clearWaypoint(false),
     onAsk: (text) => askGhost(text),
   });
-  ui.renderDestinations(state.landmarks);
+  refreshLandmarks();
 
   // [G] keyboard shortcut (avoids conflict with skate.js and city-gear-wheel.mjs wanted mode)
   addEventListener('keydown', (e) => {
@@ -1208,23 +1177,14 @@ function initCityGhost(city) {
 
   // 3D click/tap on the Ghost mesh in canvas
   const raycaster = new THREE.Raycaster();
-  const pointerDown = { x: 0, y: 0 };
   const ndc = new THREE.Vector2();
-  city.R.domElement.addEventListener('pointerdown', (e) => {
-    pointerDown.x = e.clientX; pointerDown.y = e.clientY;
-  });
-  city.R.domElement.addEventListener('pointerup', (e) => {
-    if (e.button === 2 || !ghostRig.root.visible) return;
-    if (Math.hypot(e.clientX - pointerDown.x, e.clientY - pointerDown.y) > 7) return;
-    const rect = city.R.domElement.getBoundingClientRect();
-    ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-    raycaster.setFromCamera(ndc, city.C);
-    const hits = raycaster.intersectObject(ghostRig.hitMesh, false);
-    if (hits.length) {
-      e.stopPropagation();
-      setOpen();
-    }
+  (window.__tapHooks||=[]).push(e=>{
+    if(controlsBlocked()||state.transmat||!ghostRig.root.visible||city.getMode?.()!=='explore')return false;
+    const rect=city.R.domElement.getBoundingClientRect();
+    ndc.set((e.clientX-rect.left)/rect.width*2-1,1-(e.clientY-rect.top)/rect.height*2);
+    raycaster.setFromCamera(ndc,city.C);
+    if(!raycaster.intersectObject(ghostRig.hitMesh,false).length)return false;
+    setOpen();return true;
   });
 
   // Per-frame update hooked cleanly into Burn City's __preRender loop
@@ -1232,9 +1192,16 @@ function initCityGhost(city) {
   const tick = (dt, t) => {
     const mode = city.getMode?.() || 'orbit';
     const now = performance.now();
+    const motionTime=prefersReducedMotion()?0:t;
 
+    const blocked=controlsBlocked();
+    if(blocked&&state.open){state.open=false;ui.setOpen(false);}
+    if(blocked&&state.transmat)cancelTransmat();
+    if(sceneTakeover()&&state.waypoint)clearWaypoint(true);
+    ui.setAvailable(!blocked);
     // 1. Update active Transmat Portal cinematic
     if (state.transmat) {
+      if(mode!==state.transmat.fromMode){cancelTransmat();return;}
       const tm = state.transmat;
       const rawProgress = state.pausedProgress != null
         ? state.pausedProgress
@@ -1257,23 +1224,25 @@ function initCityGhost(city) {
         city.C.updateProjectionMatrix();
       }
 
+      tm.writtenFov=city.C.fov;
       // Avatar dissolve (ascend) or materialize (descend) inside the portal beam
       const d = pose.avatarDissolve;
       if (tm.direction === 'ascend') {
         const sXZ = Math.max(0.02, 1 - d * 0.92);
         const sY = 1 + d * 0.55;
         city.avatar.visible = d < 0.92 && !city.P.fp;
-        city.avatar.scale.set(sXZ, sY, sXZ);
+        city.avatar.scale.set(tm.originalAvatar.scale.x*sXZ,tm.originalAvatar.scale.y*sY,tm.originalAvatar.scale.z*sXZ);
         city.avatar.position.y = tm.portalPos.y + d * 3.8;
       } else {
         const mat = 1 - d; // 0 -> 1 materialization
         const sXZ = Math.max(0.04, mat);
         const sY = Math.max(0.08, mat);
         city.avatar.visible = mat > 0.04 && !city.P.fp;
-        city.avatar.scale.set(sXZ, sY, sXZ);
+        city.avatar.scale.set(tm.originalAvatar.scale.x*sXZ,tm.originalAvatar.scale.y*sY,tm.originalAvatar.scale.z*sXZ);
         city.avatar.position.set(tm.dropPos.x, tm.dropPos.y + (1 - mat) * 2.2, tm.dropPos.z);
       }
 
+      tm.writtenScale=tm.writtenScale||new THREE.Vector3();tm.writtenScale.copy(city.avatar.scale);
       portal.update(t, progress, tm.direction, pose.portalScale, pose.beamIntensity);
 
       // Position Ghost hovering above & projecting into the portal
@@ -1289,31 +1258,18 @@ function initCityGhost(city) {
 
       if (progress >= 1 && state.pausedProgress == null) {
         const finished = tm;
-        state.transmat = null;
-        window.__ghostTransmatActive = false;
-        portal.hide();
-        city.avatar.scale.set(1, 1, 1);
-        city.C.fov = finished.baseFov;
-        city.C.updateProjectionMatrix();
-
-        finished.applyRealSetMode(finished.targetMode);
-        if (finished.targetMode === 'fly') {
+        // Restore original mode-owned state first, then invoke the ordinary
+        // guarded mode setter exactly once. Never overwrite a refused transition
+        // or the canonical player drop/ground/velocity state.
+        cancelTransmat();
+        if(!controlsBlocked())finished.applyRealSetMode(finished.targetMode);
+        if(city.getMode?.()===finished.targetMode){
           city.C.position.copy(finished.endCam);
           city.C.lookAt(finished.endLook);
           syncYawPitchFromCamera(city);
-          playGhostChirp(city, 'waypoint');
-        } else {
-          city.P.pos.copy(finished.dropPos);
-          city.P.vel.set(0, 0, 0);
-          city.P.onGround = true;
-          city.avatar.position.copy(finished.dropPos);
-          city.avatar.rotation.y = finished.dropYaw;
-          city.C.position.copy(finished.endCam);
-          city.C.lookAt(finished.endLook);
-          syncYawPitchFromCamera(city);
-          playGhostChirp(city, 'arrive');
+          playGhostChirp(city,finished.targetMode==='fly'?'waypoint':'arrive');
+          ui.setMode(finished.targetMode);
         }
-        ui.setMode(finished.targetMode);
       }
       return;
     }
@@ -1329,17 +1285,17 @@ function initCityGhost(city) {
       transmatActive: false,
     });
     const otherExperience = !!document.querySelector('#bcSpaceHud.on') || document.body.classList.contains('wl-travel');
-    ghostRig.root.visible = !hide && !otherExperience;
+    ghostRig.root.visible = !hide && !otherExperience && !blocked;
     if (otherExperience && state.open) { state.open = false; ui.setOpen(false); }
 
-    if (!hide) {
+    if (!hide&&!blocked) {
       const yaw = city.avatar.rotation.y || 0;
       _fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
       _right.crossVectors(_fwd, _up).normalize();
 
       // Gentle figure-8 hover bob
-      const bobX = Math.sin(t * 1.35) * 0.08;
-      const bobY = Math.sin(t * 2.1) * 0.11;
+      const bobX = Math.sin(motionTime * 1.35) * 0.08;
+      const bobY = Math.sin(motionTime * 2.1) * 0.11;
 
       if (state.open) {
         // Glide slightly forward into frame when summoned
@@ -1384,12 +1340,12 @@ function initCityGhost(city) {
       const isSpeaking = now < state.speakingUntil;
       const ghostState = state.open ? 'scan' : state.waypoint ? 'guide' : 'idle';
       const flare = state.open ? (isSpeaking ? 0.52 : 0.34) : (isSpeaking ? 0.32 : 0.06);
-      ghostRig.setVisual(t, flare, ghostState);
+      ghostRig.setVisual(motionTime, flare, ghostState);
     }
 
     // 3. Update Waypoint Beacon & distance telemetry
-    beacon.update(t);
-    if (now - lastHudSync > 240) {
+    if(!blocked)beacon.update(motionTime);
+    if (!blocked&&now - lastHudSync > 240) {
       lastHudSync = now;
       ui.setMode(mode);
       if (state.waypoint) {
@@ -1491,7 +1447,8 @@ function initCityGhost(city) {
   // Public hook consumed by app.js setMode() + QA inspection
   window.__cityGhost = {
     handleModeTransition(prevMode, nextMode, applyRealSetMode) {
-      if (!window.__ready) return false;
+      if (!window.__ready||controlsBlocked()) return false;
+      if(state.transmat){const same=nextMode===prevMode||nextMode===state.transmat.targetMode;cancelTransmat();return same;}
       if (prevMode === nextMode) { if (state.transmat) { cancelTransmat(); return true; } return false; }
       if (document.querySelector('#bcSpaceHud.on') || document.body.classList.contains('wl-travel')) {
         if (state.transmat) cancelTransmat();
@@ -1510,7 +1467,7 @@ function initCityGhost(city) {
     clearWaypoint,
     ask: askGhost,
     cancelTransmat,
-    transmatTo(nextMode) { window.__BC?.setMode?.(nextMode); },
+    transmatTo(nextMode) { window.__setBurnModeCinematic?.(nextMode); },
     pauseTransmatAt(p) { state.pausedProgress = p; },
     getState: () => ({
       open: state.open,

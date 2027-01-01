@@ -244,7 +244,7 @@ const touch=()=>window.__city?!!window.__city.MOBILE:matchMedia('(pointer:coarse
 const locked=()=>!!(window.__wildsTravelLocked&&window.__wildsTravelLocked())||document.body.classList.contains('wl-travel');
 // Hints go to a city toast (#help is rewritten by every mode change); #help is only a fallback before app.js is up.
 const say=(t,mustAct)=>{if(window.__bcToast)window.__bcToast(t,'#ff9b4a',{priority:mustAct?'critical':'normal'});else{const h=document.querySelector('#help');if(h)h.textContent=t}};
-const go=k=>{if(window.__setBurnMode)window.__setBurnMode(k)};
+const go=(k,cinematic=false)=>{if(cinematic&&window.__setBurnModeCinematic)window.__setBurnModeCinematic(k);else if(window.__setBurnMode)window.__setBurnMode(k)};
 // "Take me there": Explore at a real world spot (the same anchors boat.js / fish.js / wilds-gate.js use), facing the thing.
 const spots={
  boat:()=>{const f=window.__fishWorld,b=window.__boatWorld;if(!f||!b||!b.docks||!b.docks[0])return null;const d=f.dock.dir,p=b.docks[0].base;return{x:p.x+d.x*3,z:p.z+d.z*3,face:{x:p.x+d.x*12,z:p.z+d.z*12}}},
@@ -339,7 +339,7 @@ panel.addEventListener('click',e=>{
   return;
  }
  if(key==='estates'){document.getElementById('estatesPreviewLink')?.click();return}
- if(key==='fly'||key==='orbit'||key==='explore'){go(key);return}
+ if(key==='fly'||key==='orbit'||key==='explore'){go(key,true);return}
  if(key==='tour'){document.querySelector('#tour')?.click();return}
  if(key==='city'){go('orbit');return}
  if(key==='vael-ithren'){

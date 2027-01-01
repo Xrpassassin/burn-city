@@ -108,8 +108,8 @@ export const STATIC_LANDMARKS = Object.freeze([
     x: 260,
     z: -195,
     radius: 85,
-    summary: 'Skyline driving range and island greens overlooking the towers.',
-    tip: 'Open Movement & Games or follow my beacon to tee off.',
+    summary: 'Playable golf with courses and club selection.',
+    tip: 'Open Movement & Games to tee off.',
   },
   {
     id: 'homefront',
@@ -119,8 +119,8 @@ export const STATIC_LANDMARKS = Object.freeze([
     x: -210,
     z: -210,
     radius: 70,
-    summary: 'Tactical survival refuge on the outskirts of the city.',
-    tip: 'Launch Homefront from Movement & Games to build, scavenge, and defend your camp.',
+    summary: 'Zombie Survival expedition reached through the airport.',
+    tip: 'Visit the Zombie Extermination Flight kiosk when it is available, or use the Homefront entry in Movement & Games.',
   },
 ]);
 
@@ -129,27 +129,15 @@ export const STATIC_LANDMARKS = Object.freeze([
  * undercroft gate, airport forecourt) with static fallbacks so beacons always land on real geometry.
  */
 export function resolveGhostLandmarks(env = {}) {
-  const nodes = env.nodes || {};
-  const estate = env.estate || null;
-  const undercroft = env.undercroft || null;
-  return STATIC_LANDMARKS.map((lm) => {
-    const out = { ...lm };
-    if (lm.token && nodes[lm.token]?.pos) {
-      out.x = Number(nodes[lm.token].pos.x) || out.x;
-      out.z = Number(nodes[lm.token].pos.z) || out.z;
-      out.h = Number(nodes[lm.token].h) || 40;
-    } else if (lm.id === 'plaza' && nodes.XRP?.pos) {
-      out.x = Number(nodes.XRP.pos.x) || 0;
-      out.z = Number(nodes.XRP.pos.z) || 0;
-      out.h = Number(nodes.XRP.h) || 50;
-    } else if (lm.id === 'estates' && estate?.islandEntrance) {
-      out.x = Number(estate.islandEntrance.x) || out.x;
-      out.z = Number(estate.islandEntrance.z) || out.z;
-    } else if (lm.id === 'undercroft' && undercroft?.spot) {
-      out.x = Number(undercroft.spot.x) || out.x;
-      out.z = Number(undercroft.spot.z) || out.z;
-    }
-    return out;
+  const nodes=env.nodes||{},estate=env.estate,fish=env.fish,airport=env.airport;
+  const finite=p=>!!p&&Number.isFinite(p.x)&&Number.isFinite(p.z);
+  const actualSpot=()=>{try{return typeof env.undercroft?.spot==='function'&&env.undercroft.ready?env.undercroft.spot():null;}catch{return null;}};
+  const dock=fish?.dock;
+  const beach=dock?.base&&dock?.dir?{x:dock.base.x+dock.dir.x*16,z:dock.base.z+dock.dir.z*16}:null;
+  const anchors={plaza:nodes.XRP?.pos,burn:nodes.BURN?.pos,imm:nodes.IMM?.pos,estates:estate?.bridgeStart||estate?.islandEntrance,undercroft:actualSpot(),beach,airport:airport?.ready?airport.citizenPosts?.west:null,homefront:env.homefrontGate,golf:null};
+  return STATIC_LANDMARKS.map(lm=>{
+    const p=anchors[lm.id],navigable=finite(p);
+    return {...lm,x:navigable?p.x:null,z:navigable?p.z:null,navigable};
   });
 }
 
@@ -160,16 +148,18 @@ export function distanceXZ(a, b) {
 
 export function findNearestLandmark(pos, landmarks = STATIC_LANDMARKS) {
   if (!pos || !landmarks.length) return { landmark: null, distance: Infinity, zoneName: 'Burn City' };
-  let best = landmarks[0];
+  let best = null;
   let bestD = Infinity;
   for (const lm of landmarks) {
+    if(lm.navigable===false||!Number.isFinite(lm.x)||!Number.isFinite(lm.z))continue;
     const d = distanceXZ(pos, lm);
     if (d < bestD) {
       bestD = d;
       best = lm;
     }
   }
-  const inside = best && bestD <= (best.radius || 60);
+  if(!best)return {landmark:null,distance:Infinity,zoneName:'Burn City'};
+  const inside = bestD <= (best.radius || 60);
   return {
     landmark: best,
     distance: Math.round(bestD),
@@ -218,14 +208,15 @@ export function ghostOfflineReply(question, context = {}) {
   const { nearest, mode = 'explore', landmarks = STATIC_LANDMARKS } = context;
   if (!q) return ghostContextLine(context);
 
-  // Direct navigation intents
-  for (const lm of landmarks) {
-    const tokens = [lm.id, lm.short.toLowerCase(), lm.name.toLowerCase()];
-    if (tokens.some((tok) => tok && q.includes(tok))) {
-      return {
-        text: `${lm.name}: ${lm.summary} ${lm.tip}`,
-        suggestWaypoint: lm.id,
-      };
+  const route=id=>landmarks.some(l=>l.id===id&&l.navigable!==false&&Number.isFinite(l.x)&&Number.isFinite(l.z))?{suggestWaypoint:id}:{};
+  if (/\b(amm|liquidity|pool|locked|market cap|ledger|xrpl|token supply)\b/.test(q)&&!/\b(where|take me|navigate|waypoint|beacon)\b/.test(q)){
+    return {text:'Tower sizes reflect XRPL market data; glowing rails represent AMM liquidity. Gold accents identify verified locked liquidity. Inspect a tower or rail for current figures.'};
+  }
+  // Token names are words, not accidental matches inside unrelated questions.
+  for(const lm of landmarks){
+    const tokens=[lm.id,lm.short.toLowerCase(),lm.name.toLowerCase()];
+    if(tokens.some(tok=>tok&&q.split(/[^a-z0-9-]+/).includes(tok)||tok.includes(' ')&&q.includes(tok))){
+      return {text:lm.navigable===false&&lm.id==='golf'?'Ember Links: open Movement & Games to launch the playable golf course. No street beacon is available.':`${lm.name}: ${lm.summary} ${lm.tip}`,...route(lm.id)};
     }
   }
 
@@ -244,20 +235,20 @@ export function ghostOfflineReply(question, context = {}) {
   }
   if (/\b(estate|house|home|island|buy|property|xaman)\b/.test(q)) {
     return {
-      text: 'Estates Island sits across the lake to the southeast. You can walk over the bridge, preview homes, or open Estates from the top bar.',
-      suggestWaypoint: 'estates',
+      text: 'Estates Island sits across the lake. Follow the bridge entrance, preview homes, or open Estates from the top bar.',
+      ...route('estates'),
     };
   }
   if (/\b(golf|links|tee|drive)\b/.test(q)) {
     return {
-      text: 'Ember Links Golf overlooks the skyline to the northeast — set a waypoint or launch it from Movement & Games.',
-      suggestWaypoint: 'golf',
+      text: 'Open Movement & Games to launch Ember Links Golf. I will only mark courses with a verified city entrance.',
+      ...route('golf'),
     };
   }
-  if (/\b(fish|pier|boat|water|ocean|bay)\b/.test(q)) {
+  if (/\b(fish|fishing|pier|boat|water|ocean|bay)\b/.test(q)) {
     return {
-      text: 'Ember Beach & Pier is to the southwest. You can fish off the pier or take a boat across the water.',
-      suggestWaypoint: 'beach',
+      text: 'Ember Beach & Pier has fishing and boat access. The beacon marks the actual fishing dock approach when available.',
+      ...route('beach'),
     };
   }
   if (/\b(who are you|what are you|ghost|name|hello|hi|hey)\b/.test(q)) {

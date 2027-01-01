@@ -20,13 +20,25 @@ assert.equal(easeInOutCubic(1), 1);
 const resolved = resolveGhostLandmarks({
   nodes: { BURN: { pos: { x: 111, z: -222 }, h: 90 }, XRP: { pos: { x: 0, z: 0 }, h: 75 } },
   estate: { islandEntrance: { x: 300, z: 150 } },
-  undercroft: { spot: { x: -90, z: 80 } },
+  undercroft: { ready:true,spot:()=>({x:-90,z:80}) },
+  fish:{dock:{base:{x:210,z:30},dir:{x:1,z:0}}},airport:{ready:true,citizenPosts:{west:{x:-120,z:-526}}},
 });
 assert.equal(resolved.length, STATIC_LANDMARKS.length);
 assert.equal(resolved.find((l) => l.id === 'burn').x, 111);
 assert.equal(resolved.find((l) => l.id === 'burn').z, -222);
 assert.equal(resolved.find((l) => l.id === 'estates').x, 300);
 assert.equal(resolved.find((l) => l.id === 'undercroft').x, -90);
+assert.equal(resolved.find(l=>l.id==='beach').x,226);
+assert.equal(resolved.find(l=>l.id==='airport').z,-526);
+assert.equal(resolved.find(l=>l.id==='golf').navigable,false);
+assert.equal(resolved.find(l=>l.id==='homefront').x,null);
+const zero=resolveGhostLandmarks({nodes:{BURN:{pos:{x:0,z:0}}},undercroft:{ready:true,spot:()=>({x:0,z:0})}});
+assert.equal(zero.find(l=>l.id==='burn').x,0);
+assert.equal(zero.find(l=>l.id==='undercroft').z,0);
+assert.equal(findNearestLandmark({x:0,z:0},resolveGhostLandmarks({})).landmark,null);
+assert.equal(ghostOfflineReply('where is golf',{landmarks:resolved}).suggestWaypoint,undefined);
+assert.equal(ghostOfflineReply('how does an AMM burn work',{landmarks:resolved}).suggestWaypoint,undefined);
+assert.equal(ghostOfflineReply('where can I go fishing?',{landmarks:resolved}).suggestWaypoint,'beach');
 
 // 3. Nearest landmark detection
 const nearBurn = findNearestLandmark({ x: 115, z: -220 }, resolved);

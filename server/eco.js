@@ -14,7 +14,7 @@ const RPC = ['https://xrplcluster.com/', 'https://s2.ripple.com:51234/', 'https:
 const WSS = ['wss://xrplcluster.com', 'wss://s2.ripple.com', 'wss://s1.ripple.com'];
 const G = require('../client/js/goldlock.js');   // shared strict gold / black-hole rule (also used by the client + lock audit)
 const MARKET_EVERY = 15 * 60e3, XRPLTO_EVERY = 6 * 3600e3, SWEEP_EVERY = 60 * 60e3, DISCOVER_MIN_TVL = 50, DISCOVER_NEW_TOKEN_TVL = 2500, DISCOVER_MAX_NEW = 12;
-let eco = null, out = null, live = null, ver = 0, ws = null, wsi = 0, lastLedger = null;
+let eco = null, out = null, live = null, ver = 0, ws = null, wsi = 0, lastLedger = null, valuationEpoch = 0;
 // Warm-up gate (Nov 28, 2026): right after a deploy/restart the server used to publish client/data.js's committed base (stale market
 // caps, e.g. OURO 45 XRP and BITx 30K) and then partial recomputes while the first reserves pass and the XRPLMeta pass were still
 // running. Now the last validated ECO values are kept in <data>/eco-last-good.json, merged over the base at boot and served until
@@ -81,7 +81,7 @@ async function readPool(p, withLines) {
   const r = await rpc('amm_info', { amm_account: p.amm, ledger_index: 'validated' });
   if (r.error === 'actNotFound' || !r.amm) { delete res[p.amm]; p.tvl_xrp = 0; p.gone = true; return; }
   if (!eco.pools.includes(p)) { delete res[p.amm]; return; }   // dropped while the read was in flight (promoted thin pool, removed district)
-  const a = r.amm; res[p.amm] = { A: side(a.amount), B: side(a.amount2), lp: a.lp_token }; p.fee_pct = (a.trading_fee || 0) / 1000; delete p.gone;
+  const a = r.amm; res[p.amm] = { A: side(a.amount), B: side(a.amount2), lp: a.lp_token, readAt: Date.now(), valuationEpoch }; p.fee_pct = (a.trading_fee || 0) / 1000; delete p.gone;
   if (r.ledger_index) lastLedger = r.ledger_index;
   if (withLines) await readLP(p);
 }
@@ -130,14 +130,17 @@ function recompute() {
   }
 }
 const NODE_LIVE = ['tvl', 'pools', 'price_xrp', 'price_amm', 'price_src', 'price_depth', 'price_thin', 'mcap_amm', 'mcap_xrp', 'mcap', 'mcap_src', 'circ', 'pro24h', 'pro1h', 'pro7d', 'vol24h', 'holders', 'active', 'active_src', 'burned_pct'];
-const POOL_LIVE = ['tvl_xrp', 'tvl_priced', 'gold', 'fee_pct', 'locked_pct', 'lp_holders', 'top_lp', 'gone'];
+const POOL_LIVE = ['tvl_xrp', 'tvl_priced', 'tvl_verified_at', 'gold', 'fee_pct', 'locked_pct', 'lp_holders', 'top_lp', 'gone'];
 function publish(force) {
   if (!warm.validated && !force) { warm.held++; return; }   // warm-up: keep serving the last good snapshot, never a partial recompute
   eco.ts = new Date().toISOString().slice(0, 19) + 'Z'; eco.enriched_ts = eco.ts; eco.live = true; eco.ledger = lastLedger; ver++;
   if (!warm.validated) { eco.ts = warm.snap && warm.snap.ts || eco.ts; eco.enriched_ts = eco.ts; eco.live = false; eco.warming = true; } else delete eco.warming;
+  // Explicit evidence of an actual reserve read in this process/warm cycle.
+  // A market recalculation or old saved-good TVL does NOT refresh its age.
+  for(const p of eco.pools){const q=res[p.amm];p.tvl_verified_at=!p.gone&&p.tvl_priced===true&&q?.valuationEpoch===valuationEpoch&&Number.isFinite(q.readAt)?q.readAt:null;}
   const body = 'window.ECO=' + JSON.stringify(eco) + ';\n';
   out = { body, etag: '"e' + crypto.createHash('sha1').update(body).digest('hex').slice(0, 20) + '"' };
-  const L = { v: ver, ts: eco.ts, ledger: lastLedger, nodes: {}, pools: {} };
+  const L = { v: ver, ts: eco.ts, ledger: lastLedger, live: eco.live === true, warming: !warm.validated, nodes: {}, pools: {} };
   for (const n of eco.nodes) { const o = {}; for (const k of NODE_LIVE) if (n[k] !== undefined) o[k] = n[k]; L.nodes[n.name] = o; }
   for (const p of eco.pools) if (p.amm) { const o = {}; for (const k of POOL_LIVE) if (p[k] !== undefined) o[k] = p[k]; L.pools[p.amm] = o; }
   L.recent = recent.slice(-120); live = { body: JSON.stringify(L), etag: '"l' + ver + '"' };
@@ -275,7 +278,7 @@ async function discover() {
         let name = curName(s.cur); if (byName[name]) name = name + '·' + s.iss.slice(1, 5); const node = { name, key: k, tvl: 0, pools: 0, top: [], scars: [], burn_txs: 0, discovered: new Date().toISOString().slice(0, 10) };
         eco.nodes.push(node); byKey[k] = node; byName[name] = node; return name; };
       const p = { a: nm(A), b: nm(B), amm: acct, tvl_xrp: 0, fee_pct: (r.amm.trading_fee || 0) / 1000, locked_pct: 0, insider_pct: 0, lp_holders: 0, top_lp: [], discovered: new Date().toISOString().slice(0, 10) };
-      res[acct] = { A, B, lp: r.amm.lp_token }; eco.pools.push(p); known.add(acct); recompute();
+      res[acct] = { A, B, lp: r.amm.lp_token, readAt: Date.now(), valuationEpoch }; eco.pools.push(p); known.add(acct); recompute();
       const isNew = s => { const x = byKey[s.cur === 'XRP' ? '' : s.iss + '-' + s.cur]; return !!(x && x.discovered && !isGrad(x)); }, newTok = isNew(A) || isNew(B);
       // a new token is only as valuable as the real XRP liquidity behind its partner's price: cap the partner side at that depth
       // (stops e.g. millions of a thinly priced token parked against a fresh meme token from showing up as a 190M XRP pool)
@@ -376,7 +379,7 @@ function tryValidate(why) {
   warm.validated = true; warm.at = new Date().toISOString(); recompute(); publish(); saveGood(); return true;
 }
 function boot() {
-  eco = loadBase(); warm.validated = false; warm.since = Date.now(); warm.marketDone = false; warm.held = 0;
+  valuationEpoch++;eco = loadBase(); warm.validated = false; warm.since = Date.now(); warm.marketDone = false; warm.held = 0;
   warm.snap = loadGood(eco);   // no recompute here: with no reserves read yet it would null the snapshot's AMM prices/market caps
   publish(true);
 }

@@ -84,7 +84,7 @@ import {Reflector} from 'three/addons/objects/Reflector.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {PlayerState,NetClient} from './net.js';
 import {initAmmLock} from './amm-lock.js';
-import {goldCoreRadiusFraction,towerHelixRadius,towerStreamTaper,towerStreamOpacity,towerSpiralLane,towerJunctionGradient,towerJunctionOpacity} from './amm-gold-vein-profile.mjs';
+import {GOLD_RAIL_MIN_LOCKED_XRP,GOLD_RAIL_MIN_LOCK_PCT,railValuationSnapshot,isFreshRailSwap,railSwapPulse,goldCoreRadiusFraction,towerHelixRadius,towerStreamTaper,towerStreamOpacity,towerSpiralLane,towerJunctionGradient,towerJunctionOpacity} from './amm-gold-vein-profile.mjs';
 import {createCityBlimp} from './city-blimp.mjs';
 import {installCityNature} from './city-nature-render.mjs';
 import {buildCityTreeGeometry,makeCityTreeMaterial} from './street-tree-geometry.mjs';
@@ -220,6 +220,7 @@ const CIVIC_GROUND=civicGroundEnabled(Q,planet);
 const EMBER_VISTA=emberVistaEnabled(Q,planet); // staged, default-off art preview; neither weather nor city data changes
 const vistaDefines=()=>({...((TIER==='low')?{LOWQ:''}:{}),...(EMBER_VISTA?{EMBER_VISTA:''}:{}),...(EMBER_ARCHITECTURE?{EMBER_ARCHITECTURE:''}:{}),...(EMBER_STREET?{EMBER_STREET:''}:{})});
 const E=planet?planetary.graph:neutralizeEcoNames(window.ECO);
+let railValuation=railValuationSnapshot(E);
 const tokenName=n=>planet?(n?.symbol||n?.display||'Civic district'):n?.name||'';
 const moneyUnit=planet?'USD':'XRP';
 if(planet){window.__planetCity=planet.id;window.__cityScene=planet.id;document.documentElement.dataset.planetCity=planet.id;document.documentElement.dataset.cityScene=planet.id;document.title=planet.label+' · '+planet.planet;mountChainCity(planet);}else{window.__cityScene='xrpl';document.documentElement.dataset.cityScene='xrpl';}const $=id=>document.getElementById(id);
@@ -922,7 +923,8 @@ ${TAIL}
 const GLASS_TUBES=Q.get('tubes')!=='0'&&!planet;
 // Optional XRPL-local material art. The normal/legacy tube and other cities
 // stay untouched; activity rank and verified LP geometry remain authoritative.
-const RAIL_GLOW=GLASS_TUBES&&Q.get('railglow')==='1';
+const RAIL_GLOW=GLASS_TUBES&&Q.get('railglow')!=='0';
+const RAIL_PULSE=!planet&&Q.get('railpulse')!=='0'&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Preserve activity hue throughout the moving additive core, even at bright streak peaks.
 // Glass-only tint; optional ember/legacy rails retain their existing color profiles.
 const RAIL_CORE_WHITE=RAIL_GLOW?.17:EMBER_RAIL?EMBER_RAIL_CORE_WHITE:GLASS_TUBES?.22:.55;
@@ -1032,23 +1034,46 @@ pools.forEach((p,i)=>{const A=N[p.a],B=N[p.b];const a=topAt(A,B,p),b=topAt(B,A,p
  const th=new THREE.Mesh(new THREE.BoxGeometry(1.4,3,1.4),new THREE.MeshBasicMaterial({visible:false}));th.position.y=1.5;th.userData={kind:'terminal',pool:p};term.add(th);pick.push(th);
  bridges.push(Object.assign(b0,{p,curve,r,L,minor,group:g,term,share,Lv:L,hx}))});
 
-// Certification is independent of the gold-bar visual: the strict ≥95%
-// and ≥5k XRP rule still controls the existing ∞ FOREVER info plaques.
-// Dedicated side rails were removed so the verified gold is INSIDE the pool
-// stream rather than three competing golden structures.
-{const GL=globalThis.BCGold;
- const GT=!planet&&/[?&]debug=1/.test(location.search)&&Q.get('goldtest'),
- gtSet=new Set(GT&&GT!=='1'?GT.split(',').map(x=>x.trim().toUpperCase()):[]),
- gtTop=GT==='1'?bridges.filter(b=>!b.minor).sort((x,y)=>y.p.tvl_xrp-x.p.tvl_xrp).slice(0,2):[],
- forced=b=>!!GT&&(gtTop.includes(b)||gtSet.has((b.p.a+'/'+b.p.b).toUpperCase())||gtSet.has((b.p.b+'/'+b.p.a).toUpperCase())||gtSet.has(String(b.p.amm).toUpperCase()));
- bridges.forEach(b=>{b.lockedXrp=b.p.tvl_xrp*b.L;b.forever=GL.isGold(b.p)||forced(b)});
+// Preserve the old served strict tier only for existing rail navigation
+// (no change to gameplay). The visible gold certification and plaques use
+// fresh verified LP evidence below, never the cached served gold flag.
+let refreshGoldPlaques=()=>{};
+{
+ const GL=globalThis.BCGold;
+ bridges.forEach(b=>{b.lockedXrp=b.p.tvl_xrp*b.L;b.forever=GL.isGold(b.p);b.verifiedForever=false});
  window.__gold={min_tvl:GL.GOLD_MIN_TVL_XRP,min_pct:GL.GOLD_MIN_LOCK_PCT,
-   forced:!!GT,pools:bridges.filter(b=>b.forever).map(b=>b.p.a+'/'+b.p.b)};
- // FOREVER plaques
- const fv=bridges.filter(b=>b.forever&&!b.minor);if(fv.length){const cv=document.createElement('canvas');cv.width=256;cv.height=96;const x=cv.getContext('2d');x.fillStyle='#1a1205';x.fillRect(0,0,256,96);x.strokeStyle='#ffc64a';x.lineWidth=6;x.strokeRect(4,4,248,88);x.fillStyle='#ffd77a';x.font='900 44px system-ui,sans-serif';x.textAlign='center';x.fillText('∞ FOREVER',128,64);
-  const pm=new THREE.InstancedMesh(new THREE.PlaneGeometry(2.6,1),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(cv),side:THREE.DoubleSide,toneMapped:false}),fv.length*2);let k=0;
-  fv.forEach(b=>{for(const [A,B] of [[N[b.p.a],N[b.p.b]],[N[b.p.b],N[b.p.a]]]){const d=B.pos.clone().sub(A.pos).setY(0).normalize(),tp=A.pos.clone().addScaledVector(d,A.w*2.25);_m.compose(_v.set(tp.x,3.3,tp.z),_q.setFromAxisAngle(UPV,Math.atan2(d.x,d.z)),_s.set(1,1,1));pm.setMatrixAt(k++,_m)}});
-  pm.count=k;pm.name='AMM forever plaques';S.add(pm);anim.push(t=>pm.material.color.setScalar(.5+.08*Math.sin(t*1.6)))}}
+   vein_min_locked_xrp:GOLD_RAIL_MIN_LOCKED_XRP,vein_min_pct:GOLD_RAIL_MIN_LOCK_PCT,pools:[]};
+ const candidates=planet?[]:bridges.filter(b=>!b.minor);
+ if(candidates.length){
+  const cv=document.createElement('canvas');cv.width=256;cv.height=96;const x=cv.getContext('2d');x.fillStyle='#1a1205';x.fillRect(0,0,256,96);x.strokeStyle='#ffc64a';x.lineWidth=6;x.strokeRect(0,0,256,96);x.fillStyle='#ffd77a';x.font='900 44px system-ui,sans-serif';x.textAlign='center';x.fillText('∞ FOREVER',128,64);
+  const pm=new THREE.InstancedMesh(new THREE.PlaneGeometry(2.6,1),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(cv),side:THREE.DoubleSide,toneMapped:false}),candidates.length*2);
+  pm.count=0;pm.name='AMM forever plaques';pm.frustumCulled=false;pm.visible=false;S.add(pm);
+  refreshGoldPlaques=()=>{let k=0;for(const b of candidates)if(b.verifiedForever)for(const [A,B] of [[N[b.p.a],N[b.p.b]],[N[b.p.b],N[b.p.a]]]){
+    const d=B.pos.clone().sub(A.pos).setY(0).normalize(),tp=A.pos.clone().addScaledVector(d,A.w*2.25);_m.compose(_v.set(tp.x,3.3,tp.z),_q.setFromAxisAngle(UPV,Math.atan2(d.x,d.z)),_s.set(1,1,1));pm.setMatrixAt(k++,_m)}
+    pm.count=k;pm.visible=k>0;pm.instanceMatrix.needsUpdate=true;
+  };
+  anim.push(t=>pm.material.color.setScalar(.5+.08*Math.sin(t*1.6)));
+ }
+}
+// Gold and verified factual labels can appear/disappear with the same
+// evidence refresh. Reporting-only labels retain an explicit neutral note.
+function updateGoldLabel(b){
+ if(planet||b.minor)return;
+ const g=b.goldEligibility,pct=g?.verified?g.share*100:b.p.locked_pct;
+ const show=Number.isFinite(pct)&&pct>=10;
+ if(!show&&!b.goldLabel)return;
+ if(!b.goldLabel){
+  const el=document.createElement('div');el.className='lbl lockLbl part';el.style.left='0';el.style.top='0';$('labels').appendChild(el);
+  const top=b.curve.getPoint(.5),l={el,pos:top.clone().setY(top.y+b.r+2.5),pri:0,minor:true};labelEls.push(l);b.goldLabel=l;
+ }
+ const l=b.goldLabel;
+ l.disabled=!show;if(!show){l.el.style.display='none';l.vis=false;return;}
+ const strict=!!g?.forever,eligible=!!g?.eligible;
+ l.el.className='lbl lockLbl'+(eligible?'':' part');l.el.style.setProperty('--c',eligible?'#ffc64a':'#8fd8ff');
+ const label=(strict?'🔒 LOCKED FOREVER · ':g?.verified?'🔒 LP permanently locked · ':'LP locked (reported) · ')+pct.toFixed(1)+'%';
+ if(l.el.textContent!==label){l.el.textContent=label;l.w=0;l.h=0;}
+ l.pri=b.p.tvl_xrp*pct/200;
+}
 
 // The gold bar is a real nested TubeGeometry rather than a view-facing
 // stripe. Every segment shares the surrounding activity-coloured path.
@@ -1056,18 +1081,13 @@ let swirlRecolor=null;
 // ---------- AMM rails: one activity-coloured animated tube; gold bar rendered inside ----------
 // Locked = LP tokens held by verified black-holed wallets (server/eco.js isBlackhole: DisableMaster, no usable RegularKey, no SignerList).
 // Phone-light: one shared shader program for the flow, ONE instanced draw for every seal ring/chain link, DOM labels via the existing declutter.
-{const GLB=globalThis.BCGold,FV='varying vec2 vU;varying vec3 vN;void main(){vU=uv;vN=normalMatrix*normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+{const FV='varying vec2 vU;varying vec3 vN;void main(){vU=uv;vN=normalMatrix*normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
   FF='uniform float t,op,sp;uniform vec3 c;varying vec2 vU;varying vec3 vN;void main(){float s=fract(vU.x*9.-t*sp);float streak=smoothstep(0.,.18,s)*smoothstep(.55,.2,s);'+
   'vec3 col=c*(.55+1.1*streak);gl_FragColor=vec4(col,op*(.55+.45*streak)*'+(EMBER_RAIL?EMBER_RAIL_CORE_GAIN:'1.0')+');}';
  const LOCKC=new THREE.Color(0xffb020),EMBC=new THREE.Color(0xff5a1a);
  bridges.forEach(b=>{if(!b.core)return;const o=b.core.material,L=b.L;b.core.material=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,toneMapped:false,
    uniforms:{t:U.t,op:{value:o.opacity},sp:{value:.25+.9*Math.min(1,b.share*2)},c:{value:new THREE.Color(0xbff8ff)}},vertexShader:FV,fragmentShader:FF});const nm=b.core.material,dim=Math.min(1,6/Math.max(RT(b.p)[b.p.a]||1,RT(b.p)[b.p.b]||1))**.5;nm.color=nm.uniforms.c.value;Object.defineProperty(nm,'opacity',{get:()=>nm.uniforms.op.value,set:v=>{nm.uniforms.op.value=v*dim}});{const sm=b.solid.material;let so=sm.opacity;Object.defineProperty(sm,'opacity',{get:()=>so,set:v=>{so=v*dim;if((EMBER_RAIL||GLASS_TUBES)&&sm.uniforms?.op)sm.uniforms.op.value=so}});sm.opacity=so}o.dispose()});
- // Remove the old endpoint torus/seal rings. Text labels remain available
- // for pool details and strict forever certification.
- const lk=bridges.filter(b=>(b.forever||b.L>=.01)&&!b.minor);
- if(lk.length){
-  lk.filter(b=>b.forever||b.L>=.1).forEach(b=>{const el=document.createElement('div'),g=b.forever;el.className='lbl lockLbl'+(g?'':' part');el.style.setProperty('--c',g?'#ffc64a':'#8fd8ff');el.textContent=g?`🔒 LOCKED FOREVER · ${(b.L*100).toFixed(b.L>=.995?0:1)}%${GLB.isGold(b.p)?'':' · test'}`:`🔒 LP locked · ${(b.L*100).toFixed(1)}%`;$('labels').appendChild(el);
-   const top=b.curve.getPoint(.5);labelEls.push({el,pos:top.clone().setY(top.y+b.r+2.5),pri:b.p.tvl_xrp*b.L*.5,minor:true})})}}
+}
 
 // One real gold cylinder runs continuously through every rail and its tower
 // helix. Shader scales each cross-section by sqrt(VERIFIED permanent LP share).
@@ -1149,7 +1169,7 @@ bridges.forEach(b=>{if(!b.curve||!b.core)return;
    const q=new THREE.Vector3();let acc=0;anim.push((t,dt)=>{acc+=dt;if(MOBILE&&acc<1/30)return;const d=Math.min(acc,.1);acc=0;st.forEach((s,i)=>{s.u+=s.P.fw*s.v*d*s.P.sp;if(s.u>.9)s.u-=.9;else if(s.u<0)s.u+=.9;s.P.cv.getPointAt(s.u,q);pp[i*3]=q.x;pp[i*3+1]=q.y+Math.sin(t*2+i)*.08;pp[i*3+2]=q.z});
     if(ND){const off=window.__aq&&!window.__aq.bloom;   // adaptive quality already shed bloom: hide motes too
      for(let j=0;j<ND;j++){const m=ds[j],i=NS0+j;m.age+=d;if(m.age>=m.life)spawn(m,false);m.vy+=.25*d;m.x+=m.vx*d;m.y+=m.vy*d;m.z+=m.vz*d;pp[i*3]=m.x;pp[i*3+1]=m.y;pp[i*3+2]=m.z;
-      const k=off?0:Math.sin(Math.PI*Math.min(1,m.age/m.life))*(1-.5*m.age/m.life)*1.3;pc[i*3]=1*k;pc[i*3+1]=.78*k;pc[i*3+2]=.3*k}pg.attributes.color.needsUpdate=true}
+      const k=off||!m.P.b.verifiedForever?0:Math.sin(Math.PI*Math.min(1,m.age/m.life))*(1-.5*m.age/m.life)*1.3;pc[i*3]=1*k;pc[i*3+1]=.78*k;pc[i*3+2]=.3*k}pg.attributes.color.needsUpdate=true}
     pg.attributes.position.needsUpdate=true});
    recolor=()=>{for(let i=0;i<NS0;i++){const c=st[i].P.c;pc[i*3]=c.r;pc[i*3+1]=c.g;pc[i*3+2]=c.b}pg.attributes.color.needsUpdate=true}}
   // repaint every swirl (and its sparks) from its pool's live activity colour; gold pools keep gold sparks + vein. Called from actScore(), CPU-only, +0 draws.
@@ -1182,14 +1202,20 @@ if(ammGoldGeos.length){
   if(!perPool.has(range.amm))perPool.set(range.amm,[]);
   perPool.get(range.amm).push(range);
  }
- refreshAmmGold=(account,share)=>{
-  const v=typeof share==='number'&&Number.isFinite(share)&&share>=0&&share<=1?share:0;
+ refreshAmmGold=(account,eligibility)=>{
   const ranges=perPool.get(account);if(!ranges)return;
-  for(const range of ranges){data.fill(v,range.start,range.end);range.b.verifiedGoldShare=v;}
-  shareA.needsUpdate=true;
+  const b=ranges[0].b,strict=!!eligibility?.forever,v=eligibility?.eligible?eligibility.goldShare:0;
+  const change=b.verifiedForever!==strict;
+  b.goldEligibility=eligibility;b.verifiedForever=strict;
+  if(b.verifiedGoldShare!==v){
+   for(const range of ranges)data.fill(v,range.start,range.end);
+   b.verifiedGoldShare=v;shareA.needsUpdate=true;
+  }
+  updateGoldLabel(b);
+  if(change){refreshGoldPlaques();window.__gold.pools=bridges.filter(x=>x.verifiedForever).map(x=>x.p.a+'/'+x.p.b);}
   if(window.__swirl)window.__swirl.veins=bridges.filter(x=>x.verifiedGoldShare>0).map(x=>({
     pool:x.p.a+'/'+x.p.b,lockedPercent:+(x.verifiedGoldShare*100).toFixed(2),
-    lockedXrp:Math.round(x.p.tvl_xrp*x.verifiedGoldShare),
+    lockedXrp:Math.round(x.goldEligibility.lockedXrp),
     radiusFraction:+goldCoreRadiusFraction(x.verifiedGoldShare).toFixed(3),
     source:'verified_permanent_lp'
   }));
@@ -1706,7 +1732,7 @@ function descNode(n){if(planet)return descPlanetAsset(n);const iss=issuerOf(n),c
  <div class="cardBtns">${xrplTrade(n)}${iss?`<a href="https://livenet.xrpl.org/accounts/${iss}" target="_blank" rel="noopener" title="${iss}">Issuer ↗</a>`:''}</div>
  <details class="more"><summary>More stats &amp; pools</summary>${tbl}</details>
  <div class="attr dim">Trades open on xrpburn.com and are signed in your own wallet; Burn City never holds funds. Prices: <a href="https://xrplmeta.org" target="_blank" rel="noopener">XRPLMeta</a> · <a href="https://xrpl.to" target="_blank" rel="noopener">Data by xrpl.to</a></div>`}
-function descPool(p){if(planet)return `<button class="x" aria-label="Close">✕</button><h2>${escH(tokenName(N[p.a]))} ⇄ ${escH(tokenName(N[p.b]))}</h2><table><tr><td>Liquidity (USD)</td><td>${fmt(p.tvl_xrp)}</td></tr><tr><td>24h trading volume (USD)</td><td>${fmt(p.volumeUsd)}</td></tr></table><p>LP lock not verified.</p><p>${escH(p.amm)}</p>`;const b=bridges.find(x=>x.p===p);return `<button class="x" aria-label="Close">✕</button><h2>${escH(p.a)} ⇄ ${escH(p.b)}</h2><table><tr><td>Forever Rails</td><td><b style="color:${b&&b.forever?'#ffc64a':'#8fd8ff'}">${fmt(p.tvl_xrp*(p.locked_pct||0)/100)} XRP locked forever</b> (${(p.locked_pct||0).toFixed(1)}% of pool)${b&&b.forever?' ∞':''} <span class="dim">LP in blackholed wallets: can never be withdrawn</span></td></tr><tr><td>Activity <span class="dim">(line colour)</span></td><td>${b&&b.act!=null?`<b style="color:#${b.actCol.getHexString()}">${b.act>=.85?'Very active':b.act>=.6?'Active':b.act>=.3?'Moderate':'Quiet'}</b> · top ${Math.max(1,Math.round((1-b.act)*100))}%`:'—'}</td></tr><tr><td>TVL</td><td>${fmt(p.tvl_xrp)} XRP</td></tr><tr><td>Trading fee</td><td>${p.fee_pct}%</td></tr>
+function descPool(p){if(planet)return `<button class="x" aria-label="Close">✕</button><h2>${escH(tokenName(N[p.a]))} ⇄ ${escH(tokenName(N[p.b]))}</h2><table><tr><td>Liquidity (USD)</td><td>${fmt(p.tvl_xrp)}</td></tr><tr><td>24h trading volume (USD)</td><td>${fmt(p.volumeUsd)}</td></tr></table><p>LP lock not verified.</p><p>${escH(p.amm)}</p>`;const b=bridges.find(x=>x.p===p);return `<button class="x" aria-label="Close">✕</button><h2>${escH(p.a)} ⇄ ${escH(p.b)}</h2><table><tr><td>Gold rail</td><td><b style="color:${b?.goldEligibility?.eligible?'#ffc64a':'#8fd8ff'}">${b?.goldEligibility?.eligible?(b.goldEligibility.forever?'∞ FOREVER certified':'Eligible'):'Not eligible'}</b> <span class="dim">${b?.goldEligibility?.lockedXrp!=null?'≈ '+fmt(b.goldEligibility.lockedXrp)+' XRP-equivalent permanently locked':'Fresh verified locked value unavailable'}</span></td></tr><tr><td>Activity <span class="dim">(line colour)</span></td><td>${b&&b.act!=null?`<b style="color:#${b.actCol.getHexString()}">${b.act>=.85?'Very active':b.act>=.6?'Active':b.act>=.3?'Moderate':'Quiet'}</b> · top ${Math.max(1,Math.round((1-b.act)*100))}%`:'—'}</td></tr><tr><td>TVL</td><td>${fmt(p.tvl_xrp)} XRP</td></tr><tr><td>Trading fee</td><td>${p.fee_pct}%</td></tr>
  <tr><td>Locked LP</td><td style="color:${p.locked_pct>=70?'#3cf3ff':p.locked_pct>=30?'#ffb000':'#ff3b2f'}">${window.__ammLock?window.__ammLock.lpText(p):p.locked_pct+'%'}</td></tr><tr><td>Insider LP</td><td>${p.insider_pct}% ${p.insider_pct>=50?'⚑':''}</td></tr><tr><td>LP holders</td><td>${p.lp_holders}</td></tr>
  <tr><td>Traffic basis</td><td>${b&&b.volEst?'est. 2% of TVL':'min 24h vol of pair'} ≈ ${fmt(b&&b.vol)} XRP</td></tr></table>
  <div class="actLeg"><span>Quiet</span><i></i><span>Very active</span></div><div style="margin-top:4px">Top LP:<br>${p.top_lp.map(t=>`${t.acct.slice(0,10)}… ${t.pct}% ${lpTag(t)}`).join('<br>')}</div><div class="dim" style="margin-top:4px;word-break:break-all">AMM ${p.amm}</div>`}
@@ -2213,7 +2239,7 @@ const V3=(x,y,z)=>new THREE.Vector3(x,y,z),np=(k,s,y)=>V3(N[k].pos.x*s,y,N[k].po
 const fitW=(c,t)=>{const a=innerWidth/innerHeight,k=a<1.2?Math.min(2.2,Math.pow(1.45/a,.75)):1;return t.clone().add(c.clone().sub(t).multiplyScalar(k))};
 let tourStops=[[fitW(V3(330,200,380),V3(0,40,0)),V3(0,40,0)],[V3(110,40,90),V3(0,70,0)],[V3(60,5,60),V3(0,30,0)],[np('BURN',.55,46),np('BURN',.3,28)],[np('BURN',1.4,34),np('BURN',1,50)],[np('XRPyro',1.35,26),np('XRPyro',1,62)],
  [np('XRPyro',.62,3.5),np('BURN',.8,14)],[np('IMM',1.38,24),np('IMM',1,36)],[V3(0,200,-170),V3(0,168,0)],[np('666',1.5,60),np('666',1,30)],[V3(-70,5,-40),V3(-110,6,-90)],[fitW(V3(330,200,380),V3(0,40,0)),V3(0,40,0)]];
-let tourCaps=['Burn City: every tower is a token, every bridge an XRPL AMM pool','The XRP hub: tallest tower = deepest liquidity','Street level: traffic follows real 24h volume','Bridges: colour = trading activity (blue quiet → red busy) · brighter = more LP locked · gold Forever Rails = XRP value locked forever','BURN: fire district. Live burns to the blackholed issuer erupt from this tower','XRPyro: the inferno','Scaffold rails = LP that could still be withdrawn','IMM: electric ice district','From above: weather follows market mood (TVL-weighted 24h change)','666 district','Bioluminescent parks','Replay history with the time-lapse slider · Copy link to share any view'];
+let tourCaps=['Burn City: every tower is a token, every bridge an XRPL AMM pool','The XRP hub: tallest tower = deepest liquidity','Street level: traffic follows real 24h volume','Bridges: blue quiet → red busy · brief pulse on new swaps · gold vein requires ≥15% permanent LP and ≥2,500 XRP equivalent locked','BURN: fire district. Live burns to the blackholed issuer erupt from this tower','XRPyro: the inferno','Scaffold rails = LP that could still be withdrawn','IMM: electric ice district','From above: weather follows market mood (TVL-weighted 24h change)','666 district','Bioluminescent parks','Replay history with the time-lapse slider · Copy link to share any view'];
 function tourCap(t){const i=Math.min(tourCaps.length-1,Math.round(t*(tourStops.length-1)));const el=$('tourCap');if(el.dataset.i!=i){el.dataset.i=i;el.classList.remove('show');setTimeout(()=>{el.textContent=tourCaps[i];el.classList.add('show')},450)}}
 if(/[?&]debug=1/.test(location.search))window.__tourDbg={get:()=>tour,caps:()=>tourCaps};const TS0=tourStops,TC0=tourCaps;function tourBuild(){tourStops=TS0.slice(0,-1);tourCaps=TC0.slice(0,-1);try{const e=window.__estate,f=window.__fishWorld,bw=window.__boatWorld;
   if(e&&e.lakeC){const L=e.lakeC,d=e.dir||V3(1,0,0);tourStops.push([V3(L.x-d.x*140,70,L.z-d.z*140),V3(L.x,0,L.z)]);tourCaps.push('The lake: fishing and boating · Burn City Estates · Coming soon')}
@@ -2247,7 +2273,7 @@ function updLabels(){
  const indoors=mode==='explore' && !!tackle && insideShop(tackle,P.pos);
  if(cityLabelLayer.hidden!==indoors)cityLabelLayer.hidden=indoors;
  if(indoors)return; // HTML world labels do not obey walls; suspend only this room's overlay.
- const placed=[],W2=innerWidth,H2=innerHeight;labelEls.sort((a,b)=>b.pri-a.pri).forEach(l=>{_p.copy(l.pos).project(C);const dist=C.position.distanceTo(l.pos);
+ const placed=[],W2=innerWidth,H2=innerHeight;labelEls.sort((a,b)=>b.pri-a.pri).forEach(l=>{if(l.disabled)return;_p.copy(l.pos).project(C);const dist=C.position.distanceTo(l.pos);
  let show=_p.z<1&&Math.abs(_p.x)<1.05&&Math.abs(_p.y)<1.05&&(!l.minor||dist<220)&&dist<1400;
  if(show){const x=(_p.x+1)/2*W2,y=(1-_p.y)/2*H2,w=l.w||(l.w=l.el.offsetWidth||60),h=l.h||(l.h=l.el.offsetHeight||18);const r=[x-w/2-3,y-h-3,x+w/2+3,y+3];
   if(placed.some(q=>!(r[2]<q[0]||r[0]>q[2]||r[3]<q[1]||r[1]>q[3])))show=false;else{placed.push(r);l.el.style.transform=`translate(${x-w/2}px,${y-h}px)`}}
@@ -2337,12 +2363,12 @@ function burnImpact(b){const n=b.n,hit=b.to,hot=new THREE.Color(b.oc);
  haze.enabled=true;haze.userData.t=0;haze.userData.p=hit.clone();
  if(b.big){TOR.t=0;TOR.n=n;TOR.m.position.set(n.pos.x,0,n.pos.z);TOR.m.scale.set(n.w*1.7+3,(n.top||n.h)*1.25+10,n.w*1.7+3);TOR.m.material.uniforms.c.value.copy(hot);TOR.m.material.uniforms.k.value.set(b.cc);TOR.m.visible=true;if(SHAKE.on)SHAKE.a=1.6}
  else if(SHAKE.on)SHAKE.a=Math.max(SHAKE.a,.35)}
-function pulseFX(b,xrp){const s=take(FXP.sparks);s.t=0;s.b=b;s.dir=Math.random()<.5;s.k=Math.min(1,Math.log10(xrp/TRADE_MIN+1)/1.3);s.m.visible=true;b.pulse=Math.min(1,b.pulse+.6+.4*s.k)}
+function pulseFX(b,xrp){const s=take(FXP.sparks);s.t=0;s.b=b;s.dir=Math.random()<.5;s.k=Math.min(1,Math.log10(xrp/TRADE_MIN+1)/1.3);s.m.visible=true}
 function lockFX(b,L){b.lock={from:b.Lv,to:Math.max(b.Lv,L),t:0};const f=take(FXP.flashes);f.t=0;f.burn=0;f.m.material.color.set(0x9ffcff);f.m.position.copy(b.curve.getPoint(.5));f.m.visible=true}
 function bridgeLook(b){const L=b.Lv,minor=b.minor;// neon is activity-only again (full intensity for every pool); locked share is shown by the gold Forever Rails layer
  if(b.actCol)b.solid.material.color.copy(b.actCol);else b.solid.material.color.set(0x3cf3ff);b.baseOp=minor?.3:.85;b.core.material.opacity=minor?.4:.95;b.solid.material.opacity=b.baseOp;if(b.flk)b.rail=Math.max(0,(1-L)/Math.max(.001,1-b.L))}
 actScore();bridges.forEach(b=>{b.baseOp=b.solid.material.opacity});
-try{if(!planet)initAmmLock({THREE,S,bridges,N,U,anim,TIER,MOBILE,pick,onVerifiedPool:refreshAmmGold})}catch(e){console.warn('amm-lock',e)}
+try{if(!planet)initAmmLock({THREE,S,bridges,N,U,anim,TIER,MOBILE,pick,onVerifiedPool:refreshAmmGold,getRailValuation:()=>railValuation})}catch(e){console.warn('amm-lock',e)}
 // ---------- promoted meme districts (memes-promote-core.mjs): every promoted rail's tubes in TWO merged draws, towers swap to ONE
 // instanced impostor draw beyond a per-tier distance. The per-bridge meshes stay (hidden) as the data source: their colours,
 // opacities, pulses and activity are copied into a tiny per-bridge texture each frame, so every existing rail behaviour still applies.
@@ -2395,7 +2421,7 @@ try { if(!Q.has('nobirds')) {
  }:null;
  window.__cityBirds=installCityBirds({scene:S,nodes:BASE_NODES,tier:TIER,anim,waterfront:water});
 } } catch(e) {console.warn('city birds optional pass',e)}
-{let af=0;anim.push(t=>{if(MOBILE&&(af++%3))return;for(const b of bridges){if(b.act==null||!b.group.visible)continue;const k=b.act,sp=.6+4.4*k*k;b.core.material.color.copy(b.actCol).lerp(WHITE_C,RAIL_CORE_WHITE);b.core.material.opacity=(b.minor?.3:.35+.65*b.Lv)*(.55+.45*(.5+.5*Math.sin(t*sp+b.r*7)))}})}
+{let af=0;anim.push(t=>{if(MOBILE&&(af++%3))return;for(const b of bridges){if(b.act==null||(!b.group.visible&&!(b.p.promoted&&Number.isFinite(b.tradePulseAt))))continue;const k=b.act,sp=.6+4.4*k*k;b.core.material.color.copy(b.actCol).lerp(WHITE_C,RAIL_CORE_WHITE);const base=(b.minor?.3:.35+.65*b.Lv)*(.55+.45*(.5+.5*Math.sin(t*sp+b.r*7)));b.core.material.opacity=Math.min(1,base+.18*railSwapPulse(t,b.tradePulseAt));if(Number.isFinite(b.tradePulseAt)&&t-b.tradePulseAt>=.9)b.tradePulseAt=undefined}})}
 
 function updFX(t,dt){
  FXP.balls.forEach(b=>{if(b.t<0)return;b.t+=dt;const k=b.t/1.5;
@@ -2418,7 +2444,10 @@ window.__evq=[];const evQ=window.__evq,seenTx=new Set(),burned={},burnedDemo={};
 
 const short=h=>h&&!/^(demo|recheck)/.test(h)?`<a href="https://livenet.xrpl.org/transactions/${h}" target="_blank" rel="noopener">tx ${h.slice(0,6)}…</a>`:'';
 function pushEvent(e){const key=e.hash&&(e.type==='trade'&&e.pool?e.hash+':'+(e.pool.amm||e.pool.a+e.pool.b):e.hash);if(key&&seenTx.has(key))return;if(key){seenTx.add(key);if(seenTx.size>2000)seenTx.delete(seenTx.values().next().value)}
- if(e.type==='trade'){spawnShip(e);if(e.xrp<TRADE_MIN&&!(e.arb&&e.xrp>=Math.min(50,TRADE_MIN)))return}
+ if(e.type==='trade'){
+  const b=RAIL_PULSE&&bridges.find(x=>x.p.amm===e.pool?.amm);
+  if(b&&isFreshRailSwap(e,b.p))b.tradePulseAt=U.t.value;
+  spawnShip(e);if(e.xrp<TRADE_MIN&&!(e.arb&&e.xrp>=Math.min(50,TRADE_MIN)))return}
  if(e.type==='burn'){const q=evQ.find(x=>x.type==='burn'&&x.token===e.token&&!!x.demo===!!e.demo);if(q){q.amount+=e.amount;q.n=(q.n||1)+1;return}}
  evQ.push(e);if(evQ.length>8){let i=evQ.findIndex(x=>x.type==='aegis');if(i<0)i=evQ.findIndex(x=>x.type==='trade');evQ.splice(i>=0?i:0,1)}}
 // Phones: burn/lock banners ride the compact notification lane instead of a wide banner across the top of the view.
@@ -2509,7 +2538,8 @@ $('copyLink').onclick=()=>{const u=new URL(location.origin+location.pathname),r1
  if(planet){u.searchParams.set('planetary','1');u.searchParams.set('city',planet.id);}
  if(!planet&&Q.get('cityclarity')==='0')u.searchParams.set('cityclarity','0');
  if(!planet&&!CIVIC_GROUND)u.searchParams.set('civicground','0');
- if(RAIL_GLOW)u.searchParams.set('railglow','1');
+ if(GLASS_TUBES&&!RAIL_GLOW)u.searchParams.set('railglow','0');
+ if(Q.get('railpulse')==='0')u.searchParams.set('railpulse','0');
  for(const profile of MAUSOLEUM_PROFILES_ACTIVE)u.searchParams.set(profile.flag,'1');
  if(mode==='explore'){u.searchParams.set('mode','explore');u.searchParams.set('pos',[P.pos.x,P.pos.z,yp.yaw].map(r1).join(','))}
  else{const tg=orbit.target;u.searchParams.set('cam',[C.position.x,C.position.y,C.position.z,tg.x,tg.y,tg.z].map(r1).join(','));if(mode==='fly')u.searchParams.set('mode','fly')}
@@ -2524,6 +2554,7 @@ let lv=0;const poll=async()=>{if(planet||document.hidden)return;try{const r=awai
  E.ts=L.ts;E.ledger=L.ledger;E.live=true;for(const [k,o] of Object.entries(L.nodes||{})){const n=N[k];if(!n)continue;Object.assign(n,o);n.mc=mcOf(n)}
  reshapeTowers();
  for(const p of E.pools){const o=p.amm&&L.pools&&L.pools[p.amm];if(o)Object.assign(p,o)}
+ railValuation=railValuationSnapshot(L);window.__ammLock?.refreshPools();
  renderTot();renderSrc();const u=window.__infoU,el=$('info');if(u&&el&&el.style.display==='block'&&(u.node||u.pool)&&!u.lot){const st=el.scrollTop;showInfo(u);el.scrollTop=st}}catch(e){}};
 setInterval(poll,15e3);setTimeout(poll,3e3);document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()})}
 

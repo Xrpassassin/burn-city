@@ -6,6 +6,15 @@ import {chromium} from 'playwright';
 const origin=new URL(process.argv[2]||'http://127.0.0.1:8080').origin;
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 const timeout=180000, now=Date.now()-1000;
+// Use a genuine city pool ID and explicit synthetic priced-reserve timestamp.
+// Old static data must never qualify merely because the lock API is fresh.
+const rawData=await fetch(origin+'/data.js').then(r=>{assert.ok(r.ok);return r.text();});
+const open=rawData.indexOf('{'),close=rawData.lastIndexOf('}'),eco=JSON.parse(rawData.slice(open,close+1));
+const chosen=eco.pools.filter(p=>!p.gone&&(p.a==='XRP'||p.b==='XRP')&&p.tvl_xrp*.64>=2500).sort((a,b)=>b.tvl_xrp-a.tvl_xrp)[0];
+assert.ok(chosen?.amm,'committed geometry contains a substantive XRP pool');
+const freshData=structuredClone(eco);freshData.live=true;freshData.warming=false;freshData.ts=new Date(now).toISOString();
+const quote=freshData.pools.find(p=>p.amm===chosen.amm);quote.tvl_priced=true;quote.tvl_verified_at=now;
+const pricedData=rawData.slice(0,open)+JSON.stringify(freshData)+rawData.slice(close+1);
 const tokens=Object.fromEntries([
  ['IMM','rH1znLFaK7wtmDGRSu4WPEqHCuofuJHdHP','IMM',36],
  ['XRPyro','rHqQ84DqPBbd5dRmhGAHrQ7eW3DCkbR9va','58525079726F0000000000000000000000000000',92]
@@ -15,17 +24,18 @@ const tokens=Object.fromEntries([
 const read=()=>{const lock=window.__ammLock,city=window.__city,v=lock.view();
  return {holes:lock.holes(),counts:lock.objs.map(o=>o.count),
  picks:city.pick.filter(o=>o.userData?.kind==='ammlock').map(o=>o.userData.token).sort(),
- tokens:v.tokens.map(({token,st,f})=>({token,st,f})),pools:v.pools.map(({amm,st,perm,tl,shown})=>({amm,st,perm,tl,shown})),
+ tokens:v.tokens.map(({token,st,f})=>({token,st,f})),pools:v.pools.map(({amm,st,perm,tl,shown,goldShare})=>({amm,st,perm,tl,shown,goldShare})),
  world:window.__bhDive.state(),burnRoof:city.N.BURN.top||city.N.BURN.h};
 };
 const out='burn-journey-shots';await mkdir(out,{recursive:true});
 try {
  for(const [tag,viewport,mobile] of [['desktop',{width:1000,height:680},false],['phone',{width:390,height:844},true],['landscape',{width:568,height:320},true]]){
   const ctx=await browser.newContext({viewport,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block',reducedMotion:mobile?'reduce':'no-preference'});
-  let poolRecord=null;
+  const amm=chosen.amm,poolRecord={[amm]:{amm,ts:new Date(now).toISOString(),t_ms:now,status:'verified',locked_pct:64,time_locked_pct:0}};let valuationFresh=false;
   await ctx.route('**/*',r=>{
    const u=new URL(r.request().url());
    if(u.origin!==origin)return r.abort();
+   if(u.pathname==='/data.js')return r.fulfill({status:200,contentType:'application/javascript',body:valuationFresh?pricedData:rawData});
    if(u.pathname==='/api/amm-lock')return r.fulfill({json:{v:1,ts:new Date(now).toISOString(),tokens,pools:poolRecord||{}}});
    if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});
    return r.continue();
@@ -41,14 +51,12 @@ try {
    await page.waitForFunction(()=>window.__ammLock.view().tokens.some(t=>t.token==='IMM'&&t.st==='verified'),null,{timeout});
   };
   await boot('');
-  // Attach a genuine city pool ID to a synthetic verified test lock record.
-  const amm=await page.evaluate(()=>window.__ammLock.view().pools[0]?.amm);
-  assert.ok(amm);
-  poolRecord={[amm]:{amm,ts:new Date(now).toISOString(),t_ms:now,status:'verified',locked_pct:64,time_locked_pct:0}};
-  await page.evaluate(()=>window.__ammLock.load());
+  const stale=await page.evaluate(read);
+  assert.ok(stale.pools.some(p=>p.amm===amm&&!p.shown&&p.perm===.64&&p.goldShare===0),'fresh lock fact with stale market data is not gold');
+  valuationFresh=true;await boot('');
   const old=await page.evaluate(read),b=old.holes.find(h=>h.token==='BURN');
   assert.ok(old.holes.some(h=>h.token==='IMM')&&old.holes.some(h=>h.token==='XRPyro'));
-  assert.ok(old.pools.some(p=>p.amm===amm&&p.shown&&p.perm===.64));
+  assert.ok(old.pools.some(p=>p.amm===amm&&p.shown&&p.perm===.64&&p.goldShare===.64),'fresh qualified gold is retained through journey mode');
   assert.ok(b.R>47&&b.R<49);
   // Public share/link camera format. Start at street level below the original BURN tower.
   await boot('&burnjourney=1&mode=fly&cam='+[b.x,4,b.z,b.x,b.y+215.62,b.z].join(','));

@@ -33,7 +33,7 @@ export class LiveFeed{
   send(o){return new Promise((res,rej)=>{if(!this.ws||this.ws.readyState!==1)return rej('nc');const id=this.reqId++;this.pending[id]={res,rej};this.ws.send(JSON.stringify({...o,id}));setTimeout(()=>{if(this.pending[id]){delete this.pending[id];rej('timeout')}},15000)})}
   dedupe(h){if(!h||this.seen.has(h))return false;this.seen.add(h);this.seenQ.push(h);if(this.seenQ.length>800)this.seen.delete(this.seenQ.shift());return true}
   handle(d){const tx=d.transaction||d.tx_json||d.tx,meta=d.meta,hash=d.hash||tx.hash;if(!tx||!meta||meta.TransactionResult!=='tesSUCCESS'||!this.dedupe(hash))return;
-    const when=d.close_time_iso?new Date(d.close_time_iso):new Date();const base={hash,ledger:d.ledger_index,when,account:tx.Account};
+    const when=d.close_time_iso?new Date(d.close_time_iso):new Date();const base={hash,ledger:d.ledger_index,when,account:tx.Account,validated:d.validated===true};
     const amt=meta.delivered_amount||meta.DeliveredAmount||tx.Amount;
     if(tx.TransactionType==='Payment'&&amt&&typeof amt==='object'){
       const t=this.burn.find(t=>t.iss===tx.Destination&&amt.issuer===t.iss&&amt.currency===t.cur);

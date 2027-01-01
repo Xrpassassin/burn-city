@@ -51,3 +51,57 @@ assert(gs.every(v=>v>=0&&v<=1));
 assert(Math.abs(gs[1]-gs[0])<.01,'junction gradient has a smooth start');
 assert(Math.abs(gs[30]-gs[31])<.01,'junction gradient reaches plateau smoothly');
 console.log('AMM endpoint lanes and bridge-to-tower gradient acceptance passed');
+
+// Qualification is independent of the factual verified percentage and the
+// strict forever plaque. All amount tests are two-sided XRP-equivalent TVL.
+const {goldRailEligibility,railValuationSnapshot,freshRailValuation,isFreshRailSwap,railSwapPulse}=await import('../client/js/amm-gold-vein-profile.mjs');
+const now=1770000000000, p={a:'XRP',b:'BURN',amm:'rA',tvl_xrp:10000,tvl_priced:true,tvl_verified_at:now};
+const record=(pct,extra={})=>({status:'verified',amm:p.amm,locked_pct:pct,t_ms:now,...extra});
+const val=(pool=p,extra={})=>railValuationSnapshot({live:true,ts:new Date(now).toISOString(),pools:[pool],...extra});
+const g=(pct,pool=p,extra={})=>goldRailEligibility(pool,record(pct,extra),now,false,val(pool));
+assert.equal(g(25).eligible,true);
+assert.equal(g(25).lockedXrp,2500);
+assert.equal(g(24.99).eligible,false);
+assert.ok(Math.abs(g(24.99).share-.2499)<1e-12);
+assert.equal(g(24.99).goldShare,0);
+assert.equal(g(15,{...p,tvl_xrp:20000}).eligible,true);
+assert.equal(g(14.99,{...p,tvl_xrp:20000}).eligible,false);
+assert.equal(g(100,{...p,tvl_xrp:2499.99}).eligible,false);
+assert.equal(g(100,{...p,tvl_xrp:2500}).eligible,true);
+assert.equal(g(94.99).forever,false);
+assert.equal(g(95,{...p,tvl_xrp:5000}).forever,true);
+assert.equal(g(100,{...p,tvl_xrp:4999.99}).forever,false);
+assert.equal(g(100,{...p,gone:true}).eligible,false);
+assert.equal(g(100,{...p,tvl_priced:false}).eligible,false);
+assert.equal(g(100,{...p,a:'IMM',tvl_priced:undefined}).eligible,false);
+assert.equal(g(100,{...p,a:'IMM',tvl_priced:true}).eligible,true);
+assert.equal(g(100,{...p,tvl_xrp:Infinity}).eligible,false);
+assert.equal(g(100,{...p,tvl_xrp:'10000'}).eligible,false);
+for(const bad of [null,NaN,Infinity,-1,101,'100'])assert.equal(g(bad).verified,false);
+for(const extra of [{status:'partial'},{status:'unverified'},{amm:'rElse'},{t_ms:now+1000},{t_ms:now-21600001}])assert.equal(g(100,p,extra).eligible,false);
+assert.equal(g(100,p,{t_ms:now-21600000}).eligible,true);
+assert.equal(goldRailEligibility(p,{...record(100),t_ms:undefined,ts:'fixture'},now,true).eligible,true);
+assert.equal(goldRailEligibility(p,{...record(100),t_ms:undefined,ts:'fixture'},now).eligible,false);
+assert.equal(goldRailEligibility(p,record(100),now,false,val(p,{live:false})).eligible,false);
+assert.equal(goldRailEligibility(p,record(100),now,false,val(p,{warming:true})).eligible,false);
+assert.equal(goldRailEligibility(p,record(100),now,false,val(p,{warming:"true"})).eligible,false);
+for(const valuation of [null,val(p,{ts:'garbled'}),val(p,{ts:new Date(now-1800001).toISOString()}),val(p,{ts:new Date(now+1).toISOString()}),val(p,{pools:{}}),val(p,{pools:{rA:{tvl_xrp:p.tvl_xrp}}}),val({...p,tvl_xrp:9999})]){
+ const r=goldRailEligibility(p,record(100),now,false,valuation);assert.equal(r.eligible,false);assert.equal(r.lockedXrp,null);assert.equal(r.share,1,'factual fresh permanent share remains visible even when pricing cannot qualify');
+}
+assert.equal(freshRailValuation(p,val(p,{pools:{rA:{tvl_xrp:10000,tvl_priced:true,tvl_verified_at:now}}}),now),true);
+const atOld={...p,tvl_verified_at:now-1800000};
+assert.equal(freshRailValuation(atOld,val(atOld,{ts:new Date(now-1800000).toISOString()}),now),true);
+for(const stamp of [null,undefined,now-7200001,now+1,'old']){
+ const q={...p,tvl_verified_at:stamp},r=g(100,q);assert.equal(r.eligible,false);assert.equal(r.share,1);
+}
+assert.equal(g(100,{...p,tvl_verified_at:now-7200000}).eligible,true);
+assert.equal(goldRailEligibility(p,record(100),now,false,val({...p,tvl_verified_at:now-1})).eligible,false);
+assert.equal(g(10,p,{time_locked_pct:90}).eligible,false);
+const swap={type:'trade',pool:p,hash:'A'.repeat(64),xrp:0.01,from:'XRP',to:'BURN',when:now-1,validated:true};
+assert.equal(isFreshRailSwap(swap,p,now),true,'small validated swap activates the same pulse as larger trade');
+assert.equal(isFreshRailSwap({...swap,validated:false,relay:1},p,now),true);
+for(const extra of [{type:'lock'},{from:null},{to:null},{to:'DOGE'},{pool:{...p,amm:'rOther'}},{xrp:0},{xrp:Infinity},{hash:'demo'},{validated:false},{demo:1},{replay:1},{when:now-30001},{when:now+2001}])
+ assert.equal(isFreshRailSwap({...swap,...extra},p,now),false);
+assert.equal(railSwapPulse(10,undefined),0);assert.equal(railSwapPulse(10,11),0);assert.equal(railSwapPulse(10,10),0);assert.ok(Math.abs(railSwapPulse(10.08,10)-1)<1e-9);assert.equal(railSwapPulse(11,10),0);
+for(let i=0;i<100;i++){const v=railSwapPulse(i/100,0);assert.ok(v>=0&&v<=1);}
+console.log('Gold rail absolute + relative eligibility, fresh-only certification, truthful below-threshold share, bounded exact live-swap pulse passed');

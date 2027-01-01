@@ -1,3 +1,4 @@
+import { goldRailEligibility,GOLD_RAIL_STALE_MS } from './amm-gold-vein-profile.mjs';
 import { emberBlackHoleEnabled } from './ember-vista.mjs';
 import { BURN_KEY as BURN_TOKEN_KEY, isJourney, landmark } from './burn-journey.mjs';
 import { verifiedBurnFraction } from './verified-burn-visual.mjs';
@@ -14,14 +15,14 @@ import { issuerReturnCard, supplyReconciliationCard, ecosystemSupplyCard } from 
 //   3) ONE InstancedMesh: thin accretion disks. Shader-only motion; no particles,
 //      textures, lights, render targets, or post-processing. Reduced motion freezes animation.
 // Cards: pool card (tap a bridge) + token card (tap a tower or a singularity) get a lock/burn section with figures, status and sources.
-// Strict gold (client/js/goldlock.js) remains a separate verified ≥95% / ≥5k XRP label, but continuous bar thickness uses verified permanent LP share for every pool.
+// Gold vein entry requires ≥15% permanent LP and ≥2,500 XRP-equivalent locked value. The strict ≥95% / ≥5k total TVL certification remains distinct.
 // Test: ?locktest (fixture covering every case, no network) · ?debug=1 -> window.__ammLock.
 const FIX_NOTE = 'locktest fixture';
 const short = a => a ? a.slice(0, 6) + '…' + a.slice(-4) : '';
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtN = x => x == null ? '—' : x >= 1e12 ? (x / 1e12).toFixed(2) + 'T' : x >= 1e9 ? (x / 1e9).toFixed(2) + 'B' : x >= 1e6 ? (x / 1e6).toFixed(2) + 'M' : x >= 1e3 ? (x / 1e3).toFixed(1) + 'k' : x >= 1 ? x.toFixed(1) : x.toPrecision(3);
 const pctS = x => x == null ? '—' : (x >= 10 ? x.toFixed(1) : x >= 1 ? x.toFixed(2) : x.toFixed(3)) + '%';
-const STALE_MS = 6 * 3600e3;
+const STALE_MS = GOLD_RAIL_STALE_MS;
 // Historical project snapshot: visual fallback, never a fresh verified audit.
 const BURN_ORIGINAL = 1_000_000_000_000_000;
 const BURN_LAST_REPORTED_OUTSTANDING = 34_843_974_557_394.52;
@@ -74,10 +75,10 @@ export function initAmmLock(c) {
   const lastGold = new Map();
   const publishLock=b=>{
     if(typeof c.onVerifiedPool!=='function')return;
-    const view=poolView(b),share=view.st==='verified'?view.perm:null;
-    if(!lastGold.has(b.p.amm)||lastGold.get(b.p.amm)!==share){
-      lastGold.set(b.p.amm,share);
-      c.onVerifiedPool(b.p.amm,share);
+    const view=poolView(b),eligibility=view.gold,key=JSON.stringify([eligibility,view.st==='unverified'?b.p.locked_pct:null]);
+    if(!lastGold.has(b.p.amm)||lastGold.get(b.p.amm)!==key){
+      lastGold.set(b.p.amm,key);
+      c.onVerifiedPool(b.p.amm,eligibility);
     }
   };
 
@@ -124,7 +125,9 @@ export function initAmmLock(c) {
 
   const poolOf = b => st.data && st.data.pools ? st.data.pools[b.p.amm] : null;
   const fresh = o => o && (st.data && st.data.fixture || Date.now() - (o.t_ms != null ? o.t_ms : Date.parse(o.ts)) <= STALE_MS);
-  const poolView = b => { const o = poolOf(b); if (!o || !fresh(o) || o.status === 'unverified') return { st: 'unverified', o, perm: 0, tl: 0 }; return { st: 'verified', o, perm: (o.locked_pct || 0) / 100, tl: (o.time_locked_pct || 0) / 100 }; };
+  const poolView = b => { const o=poolOf(b),gold=goldRailEligibility(b.p,o,Date.now(),TEST===true,c.getRailValuation?.());
+    return {st:gold.verified?'verified':'unverified',o,perm:gold.share??0,tl:gold.verified?(o.time_locked_pct||0)/100:0,gold}; };
+  const refreshPools=()=>bridges.forEach(publishLock);
   const tokOf = k => { const o = st.data && st.data.tokens ? st.data.tokens[k] : null;
     if(st.data?.fixture){if(!o||!fresh(o)||o.status==='unverified'||o.burned_pct==null)return {st:'unverified',o,f:0};return {st:o.status,o,f:o.burned_pct/100};}
     const supply = verifiedSupplyFraction(o?.supply_reconciliation,N[k]?.key);
@@ -164,7 +167,7 @@ export function initAmmLock(c) {
   function apply() {
     // Draw only VERIFIED permanent LP in the tube centre. Stale, escrow,
     // partial/unknown and reported-only percentages never look gold.
-    bridges.forEach(publishLock);
+    refreshPools();
     let visibleSingularities = 0; const live = [];
     tokNames.forEach(k => { const v = tokOf(k), n = N[k], spot = landmark({preview:journey,token:k,key:n.key,rooftop:n.top||n.h||0,fraction:v.f,status:v.st});
       const on = !!spot, R = spot?.R || 0; if(on) _v.set(n.pos.x,spot.y,n.pos.z);
@@ -187,27 +190,29 @@ export function initAmmLock(c) {
 
   async function load() {
     if (TEST) { st.data = fixture(bridges, N); st.fetched = Date.now(); apply(); return; }
-    try { const r = await fetch('/api/amm-lock', { cache: 'no-cache' }); const j = await r.json(); if (j && j.pools) { st.data = j; st.err = r.ok ? null : j.error || 'http ' + r.status; } else st.err = 'bad response'; }
-    catch (e) { st.err = e.message; }
+    try { const r = await fetch('/api/amm-lock', { cache: 'no-cache' }); const j = await r.json(); if (r.ok && j && j.pools) { st.data = j; st.err = null; } else {st.err=j?.error||'bad response';if(st.data)st.data={...st.data,pools:{}};} }
+    catch (e) { st.err = e.message;if(st.data)st.data={...st.data,pools:{}}; }
     st.fetched = Date.now(); apply();
   }
-  apply(); load(); if (!TEST) setInterval(load, 10 * 60e3);
+  apply(); load(); if (!TEST) {setInterval(load, 10 * 60e3);setInterval(refreshPools,15000);}
 
   // ---- cards (reuse #info styling: table rows, .dim) ----
   const badge = (s, stale) => s === 'manual' ? '<b style="color:#ffd27a">◐ HISTORICAL SNAPSHOT (not live verified)</b>' : s === 'verified' ? '<b style="color:#7dffa8">✓ VERIFIED on-ledger</b>' : s === 'estimated' ? '<b style="color:#ffd27a">◐ ESTIMATED (launch minus supply)</b>' : s === 'partial' ? '<b style="color:#ffd27a">◐ PARTIAL (lower bound)</b>' : `<b style="color:#c9c9d6">? UNVERIFIED${stale ? ' (stale)' : ''}</b>`;
   const CLS = { permanent: ['#ffc64a', 'permanently locked'], time_locked: ['#ff9d3c', 'time-locked'], held: ['#8fd8ff', 'held (keys exist)'], unknown: ['#c9c9d6', 'unverified'], burned: ['#b98cff', 'black hole'], designated: ['#d9a7ff', 'sent to designated address'] };
-  const legend = '<div class="dim" style="margin-top:6px;line-height:1.5"><span style="color:#8fd8ff">━</span> bridge = liquidity (thickness) + activity (blue→red) · <span style="color:#ffc64a">◯</span> gold chain halo = LP permanently locked (verified) · <span style="color:#ff9d3c">┅</span> time-locked · <span style="color:#c9c9d6">┅</span> grey = unverified · <span style="color:#b98cff">●</span> singularity = verified supply reduction (BURN falls back to a labeled historical snapshot when no fresh verified reading exists) · gold vein = strict gold (≥95% + ≥5k XRP)</div>';
+  const legend = '<div class="dim" style="margin-top:6px;line-height:1.5"><span style="color:#8fd8ff">━</span> rail thickness = total liquidity; blue→red = trading activity. <span style="color:#ffc64a">━</span> gold inner vein = ≥15% verified permanent LP and ≥2,500 XRP-equivalent locked value (two-sided TVL × permanent share). ∞ FOREVER certification requires ≥95% and ≥5,000 XRP total TVL. Time-locked and unverified LP are never gold.</div>';
   function poolHTML(p) {
-    const b = bridges.find(x => x.p === p || x.p.amm === p.amm); const v = b ? poolView(b) : { st: 'unverified' }, o = v.o, stale = o && !fresh(o);
+    const b = bridges.find(x => x.p === p || x.p.amm === p.amm); const v = b ? poolView(b) : { st: 'unverified',gold:goldRailEligibility(p,null) }, o = v.o, stale = o && !fresh(o);
     const rows = [['Total liquidity', `${fmtN(p.tvl_xrp)} XRP <span class="dim">(bridge thickness · ECO reserves)</span>`], ['Lock status', badge(v.st, stale)]];
-    if (o && v.st === 'verified') rows.push(['Permanently locked LP', `<b style="color:#ffc64a">${pctS(o.locked_pct)}</b> of LP supply · ${fmtN(o.locked_lp)} of ${fmtN(o.lp_supply)} LP tokens`]);
+    if (o && v.st === 'verified') rows.push(['Permanently locked LP', `<b style="color:${v.gold.eligible?'#ffc64a':'#8fd8ff'}">${pctS(o.locked_pct)}</b> of LP supply · ${fmtN(o.locked_lp)} of ${fmtN(o.lp_supply)} LP tokens`]);
     else rows.push(['Permanently locked LP', `<b>not verified</b>${o && o.locked_pct_min > 0 ? ` · at least ${pctS(o.locked_pct_min)} confirmed` : ''}${p.locked_pct > 0 ? ` · ${pctS(+p.locked_pct)} reported (unverified)` : ''}`]);
+    if(v.gold?.lockedXrp!==null&&v.gold?.lockedXrp!==undefined) rows.push(['Permanent locked value', `≈ ${fmtN(v.gold.lockedXrp)} XRP <span class="dim">(two-sided value at ECO price)</span>`]);
+    rows.push(['Gold rail', v.gold?.eligible?`<b style="color:#ffc64a">Eligible${v.gold.forever?' · ∞ FOREVER certified':''}</b>`:`<span class="dim">Not eligible · ${esc(v.gold?.reason||'not verified')}</span>`]);
     if (o && o.time_locked_pct > 0) rows.push(['Time-locked LP', `<span style="color:#ff9d3c">${pctS(o.time_locked_pct)}</span> <span class="dim">(Escrow, released later: not permanent)</span>`]);
     if (o && o.held_pct != null) rows.push(['Held / unchecked', `${pctS(o.held_pct)} held by accounts with keys${o.unchecked_pct > 0 ? ` · ${pctS(o.unchecked_pct)} in holders <0.1% (not checked, not counted)` : ''}`]);
     if (o && o.destinations && o.destinations.length) rows.push(['Lock destinations', o.destinations.slice(0, 6).map(d => { const c = CLS[d.cls] || CLS.unknown; return `<div><span style="color:${c[0]}">${c[1]}</span> · ${esc(short(d.acct))} · ${pctS(d.pct)} <span class="dim">${esc(d.reason)}</span></div>`; }).join('')]);
     if (o) rows.push(['Source', `<span class="dim">${esc(o.lp_supply_src || '')}${o.holders_src ? ' · ' + esc(o.holders_src) : ''} ${/^\d{4}-/.test(o.ts || '') ? ' · checked ' + esc(o.ts.slice(0, 16).replace('T', ' ')) + ' UTC' : ''}${o.reason ? ' · ' + esc(o.reason) : ''}</span>`]);
     else rows.push(['Source', `<span class="dim">${st.err ? 'lock service unavailable (' + esc(st.err) + ')' : 'not checked yet'}</span>`]);
-    return `<div class="amml" role="group" aria-label="Locked liquidity details"><h3 style="margin:10px 0 4px;font-size:13px">🔒 Locked liquidity (gold halo)</h3><table style="width:100%;table-layout:fixed">${rows.map(r => `<tr><td style="width:34%;white-space:normal;vertical-align:top">${r[0]}</td><td style="white-space:normal;overflow-wrap:anywhere;word-break:break-word">${r[1]}</td></tr>`).join('')}</table>${legend}</div>`;
+    return `<div class="amml" role="group" aria-label="Locked liquidity details"><h3 style="margin:10px 0 4px;font-size:13px">🔒 Locked liquidity</h3><table style="width:100%;table-layout:fixed">${rows.map(r => `<tr><td style="width:34%;white-space:normal;vertical-align:top">${r[0]}</td><td style="white-space:normal;overflow-wrap:anywhere;word-break:break-word">${r[1]}</td></tr>`).join('')}</table>${legend}</div>`;
   }
   function tokHTML(k) {
     const v = tokOf(k), o = v.o, stale = o && !fresh(o), n = N[k]; const rows = [['Burn status', badge(v.st, stale)]];
@@ -256,9 +261,10 @@ export function initAmmLock(c) {
     tip(u) { const v = tokOf(u.token); return `Black hole · ${u.token} · ${v.preview?.status === 'indicative_outstanding_supply' ? pctS(v.preview.fraction * 100) + ' estimated supply reduction (not audited burns)' : v.preview ? 'indicative partial issuer returns, NOT verified burn supply' : v.st === 'history_pending' ? 'issuer inaccessible; launch supply unverified (fixed marker)' : v.st === 'unverified' ? 'unverified' : pctS(v.f * 100) + (v.st === 'manual' ? ' historical net reduction (not verified)' : v.net?' net supply reduction':' of supply burned')} · tap for details`; },
     view: (DBG || TEST) ? () => ({ pools: bridges.map((b) => { const v = poolView(b), midpoint=b.curve.getPoint(.5);
       return { pair: b.p.a + '/' + b.p.b, amm: b.p.amm, st: v.st, perm: v.perm, tl: v.tl,
-        shown: v.st==='verified'&&v.perm>0, mid: midpoint.toArray(), R: b.r*1.45+.55 }; }),
+        shown: v.gold.eligible, goldShare:v.gold.goldShare, lockedXrp:v.gold.lockedXrp, forever:v.gold.forever, mid: midpoint.toArray(), R: b.r*1.45+.55 }; }),
       tokens: tokNames.map((k, i) => { const v = tokOf(k); return { token: k, st: v.st, f: v.f, pos: pickers[k] && v.f > 0 ? pickers[k].position.toArray() : null }; }) }) : undefined,
     objs: (DBG || TEST) ? [sing, disks].filter(Boolean) : undefined,
+    refreshPools,
     apply: (DBG || TEST) ? apply : undefined, load: (DBG || TEST) ? load : undefined,
   };
   // black-hole dive hooks (visual only: positions/radii exactly as drawn; hide() just skips one token's mesh while the dive's lens draws it)

@@ -7,6 +7,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ecowarm-')); process.env.DATA
 const Eco = require('./eco'), XM = require('./xrplmeta');
 
 const body = () => { let b = ''; const res = { writeHead() {}, end(x) { b = x || ''; } }; Eco.serve({ headers: {}, method: 'GET' }, res); return b; };
+const liveData = () => { let b = ''; const res = { writeHead() {}, end(x) { b = x || ''; } }; Eco.serveLive({ headers: {}, method: 'GET' }, res); return JSON.parse(b); };
 const ecoOf = b => JSON.parse(b.slice(b.indexOf('{'), b.lastIndexOf('}') + 1));
 const node = (b, name) => ecoOf(b).nodes.find(n => n.name === name);
 
@@ -17,6 +18,8 @@ const node = (b, name) => ecoOf(b).nodes.find(n => n.name === name);
   const ouro0 = base.nodes.find(n => n.name === 'OURO'), bitx0 = base.nodes.find(n => n.name === 'BITx');
   assert(ouro0 && bitx0, 'fixture tokens present in client/data.js');
   assert.strictEqual(base.warming, true); assert.strictEqual(base.live, false);
+  assert.strictEqual(liveData().warming,true);assert.strictEqual(liveData().live,false);
+  assert(Object.values(liveData().pools).every(p=>p.tvl_verified_at===null),'unread boot snapshot has no current reserve timestamp');
   assert.strictEqual(Eco.status().warm.validated, false);
 
   // 2) a last-good snapshot on /data wins over the stale base at boot
@@ -58,6 +61,9 @@ const node = (b, name) => ecoOf(b).nodes.find(n => n.name === name);
   w = Eco.status().warm; assert.strictEqual(w.validated, true, 'validated once every pool was read: ' + w.why);
   b = body(); const v = ecoOf(b);
   assert.strictEqual(v.live, true); assert.strictEqual(v.warming, undefined);
+  assert.strictEqual(liveData().warming,false);assert.strictEqual(liveData().live,true);
+  assert(Object.values(liveData().pools).some(p=>Number.isFinite(p.tvl_verified_at)),'real-priced reserve reads create timestamp');
+  assert.deepStrictEqual(Object.fromEntries(v.pools.map(p=>[p.amm,p.tvl_verified_at])),Object.fromEntries(Object.entries(liveData().pools).map(([id,p])=>[id,p.tvl_verified_at])));
   assert.strictEqual(node(b, 'OURO').mcap, 1.2e9, 'fresh market cap after validation (thin AMM -> market data)');
   const saved = JSON.parse(fs.readFileSync(Eco._goodFile(), 'utf8'));
   assert.strictEqual(saved.nodes[ouro0.key].mcap, 1.2e9, 'validated values saved as the new last good');
@@ -68,6 +74,7 @@ const node = (b, name) => ecoOf(b).nodes.find(n => n.name === name);
   // 5) a corrupt snapshot is ignored (base served, never a crash)
   fs.writeFileSync(Eco._goodFile(), '{"nodes": 5'); Eco._boot();
   assert.strictEqual(Eco.status().warm.snapshot, null); assert.strictEqual(node(body(), 'OURO').mcap_xrp, ouro0.mcap_xrp);
+  assert(Object.values(liveData().pools).every(p=>p.tvl_verified_at===null),'cached process reserve cannot certify a new warm cycle');
 
   // wiring: start() goes through boot() + warmUp(); market runs before the slow account_tx replay
   const src = fs.readFileSync(path.join(__dirname, 'eco.js'), 'utf8');

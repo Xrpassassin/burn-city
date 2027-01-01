@@ -244,10 +244,12 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight
       e.lastElementChild.textContent = `${m.name} · ${formatRange(Math.max(0, d3(f, m.p)))}`;
       // polish pass 2 (?p2cq=0): a label (e.g. "⚑ Conquest · …") never sits under the waypoint picker / HUD chrome: flip it
       // left of its diamond, else hide only its text (the diamond stays). Width is re-read only when the text length changes.
-      let side = 'r';
+      e.classList.toggle('off', !em.on); if (!em.on) e.style.setProperty('--a', (-em.angle) + 'rad');
+      let side = 'r';   // width measured only while the text shows (an .off edge marker hides it) and only when its length changes
       if (P2.cq && em.on) { const n = e.lastElementChild.textContent.length; if (e._n !== n) { e._n = n; e._w = e.offsetWidth; } side = labelSide(x, y, e._w || 120, 16, vw, vh, hudKeepouts()); }
+      else e._n = -1;
       e.classList.toggle('p2l', side === 'l'); e.classList.toggle('p2hide', side === 'hide');
-      e.style.transform = `translate(${Math.round(side === 'l' ? x + 6 - (e._w || 0) : x - 6)}px,${Math.round(y - 6)}px)`; e.classList.toggle('off', !em.on); if (!em.on) e.style.setProperty('--a', (-em.angle) + 'rad');
+      e.style.transform = `translate(${Math.round(side === 'l' ? x + 6 - (e._w || 0) : x - 6)}px,${Math.round(y - 6)}px)`;
     }
     for (const [id, e] of markEls) if (!seen.has(id)) { e.remove(); markEls.delete(id); }
   }

@@ -164,6 +164,9 @@ export function createFactionWar({ city, war, system, setFlight, getFlight, say,
   function incOn() { return !INCURSION_OFF && view?.incursion !== false; }
   function go(q, flight) {
     if (!incOn()) q = { ...q, incursion: 0 };
+    // Battlefront assaults (client/conquest/battlefront-*.mjs): attacks open the linked Galactic Assault; ?battlefront=0 or the
+    // server's BATTLEFRONT=0 (war view battlefront:false) keep the Incursion. Outpost visits and defences are unchanged.
+    else if (!q.visit && !+q.defend && view?.battlefront !== false && !/[?&]battlefront=0\b/.test(location.search)) q = { ...q, bf: 1 };
     tell('⬇ Dropping to the surface…');
     const u = new URL('./conquest/', location.href);
     for (const [k, v] of Object.entries(q)) u.searchParams.set(k, String(v));

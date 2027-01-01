@@ -136,7 +136,7 @@ export function coverPoint(st, u, threat, maxD = 26) {
     const c = nearOn(o, u.x, u.z), ox = c.x, oz = c.z;   // capsules (dressed walls/sandbags): the nearest point of the wall
     const d = Math.hypot(ox - u.x, oz - u.z); if (d > bd || (o.r < 1.2 && !o.cover)) continue;
     const ax = ox - threat.x, az = oz - threat.z, al = Math.hypot(ax, az) || 1, px = ox + ax / al * (o.r + .9), pz = oz + az / al * (o.r + .9);
-    if (Math.abs(px) > FIELD || Math.abs(pz) > FIELD) continue;
+    { const F = st.map.field ?? FIELD; if (Math.abs(px) > F || Math.abs(pz) > F) continue; }
     bd = d; best = { x: px, z: pz, rock: o };
   }
   return best;

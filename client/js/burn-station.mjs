@@ -6,6 +6,7 @@
 // Draws: hull 1, beacons 1, docking lights 1 (points), glow 1.
 import * as THREE from 'three';
 import { STATION_SPACE, STATION_SCALE, STATION_BODY } from './burn-station-core.mjs';
+import { SPACE_FX_ON } from '../space/space-fx.mjs';
 
 const ASSETS = new URL('../assets/space/burn-station/', import.meta.url);
 
@@ -19,7 +20,7 @@ export function createBurnStation({ city, root, layer = 5 }) {
   const c = city, lo = !!(c.MOBILE || c.TIER === 'low');
   const group = new THREE.Group(); group.name = 'burn_station'; group.position.set(STATION_SPACE.x, STATION_SPACE.y, STATION_SPACE.z);
   root.add(group);
-  const FILL = { value: .7 };
+  const FILL = { value: SPACE_FX_ON ? .85 : .7 };
   // docking lights: a ring of orange/cyan points around the hangar mouth (one Points draw), plus a soft glow sprite on the dock side
   const N = 24, pts = new Float32Array(N * 3), col = new Float32Array(N * 3);
   for (let i = 0; i < N; i++) { const a = i / N * Math.PI * 2; pts[i * 3] = Math.cos(a) * STATION_BODY.radius * .95; pts[i * 3 + 1] = 6; pts[i * 3 + 2] = Math.sin(a) * STATION_BODY.radius * .95; const o = i % 2 ? [1, .45, .1] : [.35, .9, 1]; col.set(o, i * 3); }
@@ -42,8 +43,10 @@ export function createBurnStation({ city, root, layer = 5 }) {
       if (m.isMeshStandardMaterial) {
         m.metalness = Math.min(m.metalness, .3); m.roughness = Math.max(m.roughness, .45);
         if (m.emissiveMap) { m.emissive.setRGB(1, 1, 1); m.emissiveIntensity = 1.6; }
-        m.customProgramCacheKey = () => 'bstfill';
-        m.onBeforeCompile = sh => { sh.uniforms.uFill = FILL; sh.fragmentShader = 'uniform float uFill;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * uFill;'); };
+        m.customProgramCacheKey = () => SPACE_FX_ON ? 'bstfill-fx' : 'bstfill';
+        // ?spacefx=0 = fill only; otherwise also a cool sky rim so the silhouette reads against space (space-fx pass, Dec 31 2026)
+        m.onBeforeCompile = sh => { sh.uniforms.uFill = FILL; sh.fragmentShader = 'uniform float uFill;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * uFill;' +
+          (SPACE_FX_ON ? '\n { float bsRim = pow(1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.), 3.); totalEmissiveRadiance += (vec3(.28,.4,.62) + diffuseColor.rgb * .6) * bsRim * .55; }' : '')); };
       }
     });
     group.add(model); layerAll();

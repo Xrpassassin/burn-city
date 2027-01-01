@@ -1,3 +1,4 @@
+import {estatesRoadArtEnabled,installEstatesRoadArt} from './estates-road-art.mjs';
 // Burn City Estates: lake + shoreline, highway + bridge with instanced car lights, and a fenced "COMING SOON" construction lot.
 // Performance-minded procedural architecture: merged geometry and one shader water surface; no external model or texture downloads.
 import * as THREE from 'three';
@@ -367,7 +368,11 @@ void main(){ vec2 q=vW.xz-lc; float uu=dot(q,ls)/${Wd.toFixed(1)}, vv=dot(q,ld)/
   sx.fillStyle='#101b24';sx.fillRect(0,0,1024,256);sx.textAlign='center';sx.fillStyle='#ffe0a2';sx.font='900 76px system-ui,sans-serif';sx.fillText('ESTATES ISLAND',512,105);sx.font='700 48px system-ui,sans-serif';sx.fillText('ENTER HERE',512,185);
   const gateSign=new THREE.Mesh(new THREE.PlaneGeometry(12,3),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(signCanvas),toneMapped:false}));gateSign.name='estates-city-entry-sign';gateSign.position.set(0,8,0);gateSign.rotation.y=Math.PI;gateway.add(gateSign);
   const gateHit=new THREE.Mesh(new THREE.BoxGeometry(12,8,2),new THREE.MeshBasicMaterial({visible:false}));gateHit.position.set(0,4,0);gateHit.userData={kind:'estate',label:'Enter Estates Island'};gateway.add(gateHit);pick.push(gateHit);
-  const proxyBridge=new THREE.Mesh(new THREE.BoxGeometry(8,.5,bridgeLength),postMat);proxyBridge.position.set(0,.55,0);gateway.add(proxyBridge);
+  const proxyBridge=new THREE.Mesh(new THREE.BoxGeometry(8,.5,bridgeLength),postMat);proxyBridge.name='estates-city-proxy-bridge-deck';proxyBridge.position.set(0,.55,0);gateway.add(proxyBridge);
+  // Keep the original batch of deck and two posts (same material). The
+  // batch transforms vertices into gateway-local coordinates: only the deck
+  // top at y=.8 receives road art; post tops/sides retain structural light.
+  if(estatesRoadArtEnabled(beachQuery,window.__cityScene))installEstatesRoadArt(postMat,U,{axis:'z',width:8,length:bridgeLength,deckTop:.8},{low,query:beachQuery});
   const railMat=new THREE.MeshStandardMaterial({color:0x83969b,metalness:.65,roughness:.35});
   for(const sideSign of [-1,1]) {
     const rail=new THREE.Mesh(new THREE.BoxGeometry(.22,.24,bridgeLength),railMat);rail.position.set(sideSign*3.65,1.65,0);gateway.add(rail);

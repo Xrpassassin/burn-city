@@ -1,3 +1,4 @@
+import {estatesRoadArtEnabled,ESTATES_SHARED_BRIDGE_ART,installEstatesRoadArt} from './estates-road-art.mjs';
 import { createEstateYardWorld } from './estates-yard-world.mjs';
 import { mountEstateYardUI } from './estates-yard-ui.mjs';
 // Live BURN City host integration for the public Estates Island traversal.
@@ -72,7 +73,7 @@ function makePanel() {
   return panel;
 }
 
-function addBridgeArchitecture(THREE, root) {
+function addBridgeArchitecture(THREE, root, roadArt) {
   const stone = new THREE.MeshStandardMaterial({ color: 0x343b42, roughness: .82 });
   const rail = new THREE.MeshStandardMaterial({ color: 0x7b8b91, metalness: .65, roughness: .38 });
   const glow = new THREE.MeshStandardMaterial({ color: 0x29dfff, emissive: 0x087eaa, emissiveIntensity: 1.6, metalness: .25, roughness: .3 });
@@ -95,6 +96,7 @@ function addBridgeArchitecture(THREE, root) {
   addBox('estates-gate-right-post', -205, 3.2, 193.2, .8, 6.4, .8, rail);
   addBox('estates-gate-header', -205, 6.25, 188, .9, .8, 11.2, glow);
   addBox('estates-gate-sign', -205, 7.3, 188, .45, .8, 7.2, stone);
+  if(roadArt)installEstatesRoadArt(stone,roadArt.U,ESTATES_SHARED_BRIDGE_ART,roadArt);
   root.userData.estatesBridgeMaterials = [stone,rail,glow];
 }
 
@@ -176,7 +178,9 @@ export async function installEstatesIslandLive({
     return true;
   }
 
-  const renderer = createEstatesIslandRenderer({ THREE, scene, manifest });
+  const roadQuery=new URLSearchParams(location.search);
+  const roadArt=estatesRoadArtEnabled(roadQuery,window.__cityScene)&&window.__city?.U?{U:window.__city.U,low:window.__city.TIER==='low',query:roadQuery,originX:OFFSET_X}:null;
+  const renderer = createEstatesIslandRenderer({ THREE, scene, manifest, roadArt });
   const root = renderer.root;
   const yardWorld=createEstateYardWorld({THREE,parent:root});
   // Fallout-style settlement builder (client/js/estates-settlement-builder.mjs): live in-world Build Mode for owned
@@ -232,7 +236,7 @@ export async function installEstatesIslandLive({
   renderer.upgradeModels?.then(m=>{if(!disposed)helicopters.setModels?.(m);});
   root.position.x = OFFSET_X;
   root.visible = false; // Do not expose the full island inside the city proxy.
-  addBridgeArchitecture(THREE, root);
+  addBridgeArchitecture(THREE, root, roadArt);
   // Live dynamic outward expansion (reveal-on-settlement, phone-bounded streaming & LOD).
   // When no expansion lots have settled, 0 blocks and 0 causeways render (0 extra draw calls).
   const expansionIsPhone = Boolean((window.innerWidth && window.innerWidth < 768) || window.matchMedia?.('(pointer: coarse)')?.matches);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { createEstatesCityLakeGeometry, CITY_LAKE_DIMENSIONS } from './estates-city-lake-geometry.mjs';
-import { PIER_START, SHIP_MODEL, SHIP_SCALES, findPartyBargeBerth, partyBargeBlocksBoat, supportedShipDeck, shipDeckModelY } from './pirate-party-barge-layout.mjs';
+import { PIER_START, SHIP_MODEL, SHIP_SCALES, findPartyBargeBerth, partyBargeBlocksBoat, supportedShipDeck, shipDeckModelY, emberGangwayEnabled, gangwayTimberBands, gangwayLanternParts } from './pirate-party-barge-layout.mjs';
 
 import { lakeDeckHeightAt } from './lake-deck-support.mjs';
 
@@ -73,3 +74,36 @@ for (const yaw of [0, .35, -.85]) {
   assert.equal(findPartyBargeBerth({ ...args, inLake: () => false }), null, 'skip placement without clear water');
 }
 console.log('party barge layout: ramp, dock clearance and boat collision passed');
+
+test('gangway visual preview is explicit and XRPL only', () => {
+  const q = new URLSearchParams('embervista=1&emberharbor=1&embergangway=1');
+  assert.ok(emberGangwayEnabled(q, 'xrpl'));
+  for (const city of ['solana','sui', undefined]) assert.equal(emberGangwayEnabled(q, city), false);
+  for (const qs of ['', 'embergangway=1', 'embervista=1&embergangway=1', 'embervista=1&emberharbor=1&embergangway=0'])
+    assert.equal(emberGangwayEnabled(new URLSearchParams(qs), 'xrpl'), false);
+});
+test('weathered top bands exactly tile ramp face without holes or overlapping seams', () => {
+  for (const span of [.5, 1.47, 2, 2.12]) for (const first of [false,true]) for (const last of [false,true]) {
+    const bands = gangwayTimberBands(span, 8, first, last);
+    assert.equal(bands[0][0], -span / 2 - (first ? .025 : 0));
+    assert.equal(bands.at(-1)[1], span / 2 + (last ? .025 : 0));
+    for (let i = 0; i < bands.length; i++) {
+      assert.ok(bands[i][0] < bands[i][1]);
+      if (i) assert.ok(Math.abs(bands[i-1][1] - bands[i][0]) < 1e-10);
+    }
+    assert.deepEqual(gangwayTimberBands(span, 8, first, last), bands);
+    assert.ok(bands.length <= 15, 'bounded top triangles per 2m section');
+  }
+});
+test('lanterns preserve former box envelope and use limited parts', () => {
+  for (const [w,h,d] of [[.38,.4,.38], [.4,.45,.4]]) {
+    const parts = gangwayLanternParts(w,h,d);
+    assert.equal(parts.length, 7);
+    assert.equal(parts.filter(p => p.at(-1) === 'light').length, 1);
+    for (const [a,b,c,x,y,z] of parts) {
+      assert.ok(Math.abs(x) + a/2 <= w/2+1e-9);
+      assert.ok(Math.abs(y) + b/2 <= h/2+1e-9);
+      assert.ok(Math.abs(z) + c/2 <= d/2+1e-9);
+    }
+  }
+});

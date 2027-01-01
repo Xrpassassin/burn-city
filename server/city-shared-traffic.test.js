@@ -1,0 +1,94 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const {makeSharedTraffic,checkedMovingRoute}=require('./city-shared-traffic');
+const {ensure}=require('./city-blockers');
+const {indexBoxes,publicLayout}=require('../client/js/city-layout-core.mjs');
+test('actual authored loop and conservative sedan footprint clear of buildings, shops and curb bays',()=>{
+ const layout=ensure().full;assert.equal(checkedMovingRoute(layout),true);
+ assert.equal(Object.hasOwn(publicLayout(layout),'streets'),false,'no new public fight-layout payload');
+ assert.equal(checkedMovingRoute({...layout,streets:[]}),false);
+ assert.equal(checkedMovingRoute({...layout,streets:[...layout.streets,{type:'line',a:{x:0,z:0},b:{x:0,z:60}}]}),false,'no traffic preview through a new junction');
+ const boxes=[...layout.boxes,{x:38.75,z:0,hx:1,hz:1}];
+ assert.equal(checkedMovingRoute({...layout,index:indexBoxes(boxes)}),false,'static route must fail closed if blocked');
+});
+test('dedicated moving row changes only with authoritative clock, bounded payload, fail-closed layout',()=>{
+ let mark=0,valid=true,layout={v:1};const a=makeSharedTraffic(()=>mark++,{view:()=>layout,validate:()=>valid,now:1000});
+ const initial=a.snapshot()[0];assert.equal(initial[0],'xrp-courier-1');assert.equal(initial[4],1);
+ a.tick(1000);assert.equal(mark,1);
+ a.tick(1333);const moving=a.snapshot()[0];assert.ok(moving[2]>initial[2]);assert.equal(moving[4],2);
+ assert.ok(Buffer.byteLength(JSON.stringify({movingTraffic:[moving]}))<100);
+ a.snapshot()[0][1]=999;assert.deepEqual(a.snapshot()[0],moving);
+ a.tick(1200);assert.equal(mark,2,'time never goes backwards');
+ valid=false;layout={v:2};a.tick(1666);assert.deepEqual(a.snapshot(),[]);assert.equal(mark,3);
+ a.tick(2000);assert.equal(mark,3);
+ valid=true;layout={v:3};a.tick(2333);assert.ok(a.snapshot()[0][4]>moving[4]);
+});
+test('optional courier contact brakes, remains at one position, rejects overlap and resumes without jump',()=>{
+ let marks=0;const layout={v:1};let clear=true;
+ const make=interaction=>makeSharedTraffic(()=>marks++,{view:()=>layout,validate:()=>true,clear:()=>clear,now:1000,interaction});
+ const passive=make(false),a=make(true),at=()=>a.snapshot()[0],p={x:38.75,y:0,z:0};
+ assert.equal(passive.contact('xrp-courier-1',p,1000),'unavailable');assert.equal(passive.snapshot()[0].length,5);
+ assert.equal(a.contact('wrong',p,1000),'unavailable');
+ assert.equal(a.contact('xrp-courier-1',{...p,y:2},1000),'unavailable');
+ clear=false;assert.equal(a.contact('xrp-courier-1',p,1000),'unavailable');clear=true;
+ assert.equal(a.contact('xrp-courier-1',{x:0,y:0,z:0},1000),'unavailable');
+ assert.equal(at()[5],'rolling');assert.equal(a.contact('xrp-courier-1',p,1000),'accepted');
+ const first=at();assert.equal(first[5],'braking');assert.equal(a.contact('xrp-courier-1',p,1000),'busy');assert.deepEqual(at(),first);
+ a.tick(1350);assert.equal(at()[5],'braking');assert.ok(at()[2]>first[2]);
+ a.tick(1700);const stopped=at();assert.equal(stopped[5],'stopped');assert.ok(Math.abs(stopped[2]-1.75)<.1);
+ assert.ok(Buffer.byteLength(JSON.stringify({movingTraffic:[stopped]}))<100);
+ a.tick(12000);assert.deepEqual(at(),stopped);assert.equal(a.contact('xrp-courier-1',p,12000),'busy');
+ a.tick(13700);assert.equal(at()[5],'departing');assert.deepEqual(at().slice(1,4),stopped.slice(1,4));
+ a.tick(14050);assert.equal(at()[5],'departing');assert.ok(at()[2]>stopped[2]);
+ a.tick(14400);assert.equal(at()[5],'rolling');assert.ok(Math.abs(at()[2]-3.5)<.1);
+ a.tick(14733);assert.ok(at()[2]>3.5);
+});
+test('interactive south-ring service approach slows for usable on-foot contact; ordinary loop unchanged',()=>{
+ const {SHARED_TRAFFIC}=require('../client/js/city-shared-traffic-core.mjs');
+ const {serviceCruise,serviceSpeed}=require('./city-shared-traffic');
+ const south=Math.PI*SHARED_TRAFFIC.radius/2;
+ assert.equal(serviceSpeed(0),5);assert.equal(serviceSpeed(south),.85);
+ const at=serviceCruise(south,2);assert.ok(Math.abs(at-south-1.7)<.001);
+ assert.ok(Math.abs(serviceCruise(serviceCruise(south,12),20)-serviceCruise(south,32))<.001);
+ assert.ok(Math.abs(serviceCruise(0,5)-25)<.001);
+ const layout={v:1};
+ const opt=makeSharedTraffic(()=>{}, {view:()=>layout,validate:()=>true,clear:()=>true,now:1000,interaction:true});
+ const plain=makeSharedTraffic(()=>{}, {view:()=>layout,validate:()=>true,now:1000});
+ const arrive=1000+((south-8)/5+8/.85)*1000;
+ opt.tick(arrive);plain.tick(arrive);
+ const a=opt.snapshot()[0];assert.ok(Math.hypot(a[1],a[2]-SHARED_TRAFFIC.radius)<.1);
+ assert.ok(Math.hypot(plain.snapshot()[0][1],plain.snapshot()[0][2]-SHARED_TRAFFIC.radius)>10);
+ assert.equal(opt.contact(SHARED_TRAFFIC.id,{x:0,y:0,z:42},arrive),'accepted');
+ opt.tick(arrive+700);const b=opt.snapshot()[0];
+ assert.equal(b[5],'stopped');assert.ok(Math.hypot(b[1]-a[1],b[2]-a[2])<.5);
+});
+
+test('one opt-in named driver remains seated on same authored rolling, stopped and departing route revision; no driver in plain/legacy preview',()=>{
+ const {SHARED_COURIER_DRIVER}=require('../client/js/city-shared-traffic-core.mjs');
+ const layout={v:1},opts={view:()=>layout,validate:()=>true,clear:()=>true,now:1000};
+ const a=makeSharedTraffic(()=>{},{...opts,interaction:true,driver:true}),legacy=makeSharedTraffic(()=>{},{...opts,interaction:true}),plain=makeSharedTraffic(()=>{},{...opts,driver:true});
+ assert.equal(plain.snapshot()[0].length,5);assert.equal(legacy.snapshot()[0].length,6);
+ const check=phase=>{const r=a.snapshot()[0];assert.equal(r[0],'xrp-courier-1');assert.equal(r[5],phase);assert.equal(r[6],SHARED_COURIER_DRIVER.id);assert.equal(a.snapshot().length,1);assert.equal(r.length,7);return r;};
+ const first=check('rolling');
+ assert.equal(a.contact('xrp-courier-1',{x:38.75,y:0,z:0},1000),'accepted');
+ assert.ok(check('braking')[4]>first[4]);
+ a.tick(1700);const stop=check('stopped');a.tick(12000);assert.deepEqual(check('stopped'),stop);
+ a.tick(13700);assert.ok(check('departing')[4]>stop[4]);
+ a.tick(14400);assert.ok(check('rolling')[4]>stop[4]);
+});
+
+test('scheduled service stop is one driver and one real sedan, stable for a nine-second dwell and resumes around the same loop',()=>{
+ const {SHARED_TRAFFIC, SHARED_COURIER_DRIVER, sharedTrafficRow}=require('../client/js/city-shared-traffic-core.mjs');
+ const opts={now:1000,interaction:true,driver:true,schedule:true};
+ const a=makeSharedTraffic(()=>{},opts),legacy=makeSharedTraffic(()=>{},{...opts,schedule:false});
+ const south=Math.PI*SHARED_TRAFFIC.radius/2, arrive=1000+((south-8)/5+8/.85)*1000;
+ a.tick(arrive+100);legacy.tick(arrive+100);
+ const stop=a.snapshot()[0];assert.equal(stop[5],'service-stop');assert.equal(stop[6],SHARED_COURIER_DRIVER.id);assert.equal(sharedTrafficRow([stop]),stop);
+ assert.equal(legacy.snapshot()[0][5],'rolling');
+ assert.ok(Math.hypot(stop[1],stop[2]-SHARED_TRAFFIC.radius)<.1);
+ a.tick(arrive+8000);assert.deepEqual(a.snapshot(),[stop],'fresh watcher receives same stopped authoritative row');
+ assert.equal(a.contact(SHARED_TRAFFIC.id,{x:0,y:0,z:42},arrive+8100),'busy');
+ a.tick(arrive+9500);const moving=a.snapshot()[0];assert.equal(moving[5],'rolling');assert.ok(moving[4]>stop[4]);assert.ok(Math.hypot(moving[1]-stop[1],moving[2]-stop[2])<1);
+ a.tick(arrive+9500+86400000);assert.ok(sharedTrafficRow(a.snapshot()),'bounded large elapsed clock jump');
+ const disabled=makeSharedTraffic(()=>{},{...opts,driver:false});disabled.tick(arrive+100);assert.equal(disabled.snapshot()[0][5],'rolling');
+});

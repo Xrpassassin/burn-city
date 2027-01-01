@@ -122,7 +122,7 @@ try{
       errors.push(name+' attempted external network '+uri.hostname);
       return route.abort();
     });
-    await page.goto(origin+'/arena/homefront.html'+
+    await page.goto(origin+'/arena/homefront-classic.html'+
       (crossOrigin?'?api='+encodeURIComponent(crossOriginApi):''),
       {waitUntil:'domcontentloaded'});
     await page.waitForFunction(()=>!document.getElementById('game')?.hidden &&
@@ -296,7 +296,7 @@ try{
       errors.push('wallet-handoff blocked unexpected external request '+url.hostname);
       return route.abort();
     });
-    await page.goto(origin+'/arena/homefront.html',{waitUntil:'domcontentloaded'});
+    await page.goto(origin+'/arena/homefront-classic.html',{waitUntil:'domcontentloaded'});
     await page.waitForFunction(()=>!document.getElementById('game')?.hidden &&
       (document.getElementById('status')?.textContent||'').includes('Playing as guest'),
       null,{timeout:60000});

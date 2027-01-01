@@ -1,0 +1,55 @@
+{
+ "id": "infantry",
+ "walkFrames": 16,
+ "idleFrame": 16,
+ "height": 1.814,
+ "walkCycleSec": 1.167,
+ "strideMetersPerCycle": 3.967,
+ "crouchFrame": 17,
+ "deathStart": 18,
+ "deathFrames": 8,
+ "deathSec": 3,
+ "classes": [
+  "trooper",
+  "heavy",
+  "sniper",
+  "engineer",
+  "officer",
+  "elite"
+ ],
+ "skinRect": [
+  0.5,
+  0,
+  0.25,
+  0.5
+ ],
+ "verts": 1593,
+ "indices": 6054,
+ "frames": 26,
+ "tris": 2018,
+ "nearTris": 14450,
+ "classTris": {
+  "trooper": 1571,
+  "heavy": 1391,
+  "sniper": 1465,
+  "engineer": 1403,
+  "officer": 1427,
+  "elite": 1406
+ },
+ "uvOffset": 0,
+ "idxOffset": 12744,
+ "posOffset": 24852,
+ "nrmOffset": 273360,
+ "clsOffset": 397614,
+ "min": [
+  -0.6200473690165584,
+  0,
+  -1.6999451511325443
+ ],
+ "size": [
+  1.100015936639558,
+  1.8140323632007256,
+  2.41634051248495
+ ],
+ "walkBake": "bake-infantry.mjs (Dec 2026)"
+}

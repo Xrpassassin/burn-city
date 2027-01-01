@@ -33,7 +33,7 @@ async function pilot(ship, mobile) {
   await page.waitForFunction(() => window.__ready && window.__citySpace?.ready && document.querySelector('#loader.done'), null, { timeout:130000 });
   const press = selector => mobile ? page.locator(selector).tap() : page.locator(selector).click();
   await press('#bcMoveGamesOpen');
-  await press('#bcMgGamesTab');
+
   await press('[data-game=space-rpg]');
   await page.waitForFunction(() => window.__citySpace.roam?.toSpace(), null, { timeout:90000 });
   await page.waitForFunction(ship => window.__citySpace.roam?.state().stage==='space' && window.__citySpace.frontier()?.flying && window.__citySpace.state().stage==='space' &&

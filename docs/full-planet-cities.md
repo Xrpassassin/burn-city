@@ -67,3 +67,23 @@ Verify the three checks together before promoting:
   renderer geometry/texture counts. These are regression checks in Chromium
   with market fixtures, not claims about physical-device GPU memory or Fly
   capacity under a full multiplayer load.
+
+## Ranked token districts (Solara and Suiren)
+
+`BURN_UNIVERSE_RANKED_CITIES=1` is an opt-in **market-data** switch for the
+already-enabled Solana and Sui routes. It does not enable a route, payment, or
+new network. Leave it unset outside staging until the 50-project phone travel
+test and a real-device smoke pass. Ethereum and Base keep their existing
+disabled rollout gate; they and BNB are later candidates, not part of this pilot.
+
+The server ranks eligible assets from the first 150 market-cap ordered entries
+in each CoinGecko ecosystem category. A candidate needs both positive reported
+circulating supply and circulating market cap and an unambiguous contract for
+that network in the provider's platform catalog. The native landmark is separate.
+Report the result as the leading **eligible indexed projects**, not as a complete
+ledger census. Market cap is global, not chain-local or FDV. Index matches use
+addresses, not tickers. Real sampled GeckoTerminal pools drive the rails; missing
+liquidity, burns or locks are not inferred. Prices and ranked results are cached
+for five minutes; both cities share a bounded platform catalog refreshed at most
+daily on demand. A provider failure can reuse the last ranked snapshot (stale) or
+fall back to the original sampled snapshot on a cold start.

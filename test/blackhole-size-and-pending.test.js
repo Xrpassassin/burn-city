@@ -2,13 +2,15 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const src=fs.readFileSync(require('node:path').join(__dirname,'../client/js/amm-lock.js'),'utf8');
-assert.match(src,/import \{ blackHoleRadius \} from '\.\/blackhole-radius\.mjs'/);
+const profile=fs.readFileSync(require('node:path').join(__dirname,'../client/js/burn-journey.mjs'),'utf8');
+assert.match(profile,/import \{blackHoleRadius\} from '\.\/blackhole-radius\.mjs'/);
 assert.match(src,/pendingIssuer && o\?\.issuer_keys_disabled===true && !!fresh\(o\)/);
 assert.match(src,/rH1znLFaK7wtmDGRSu4WPEqHCuofuJHdHP-IMM/);
 assert.match(src,/rHqQ84DqPBbd5dRmhGAHrQ7eW3DCkbR9va-58525079726F0000000000000000000000000000/);
 // Every singularity (BURN included) is sized by the shared radius module; the
 // token name only selects BURN's landmark branch there.
-assert.match(src,/const v = tokOf\(k\), n = N\[k\], on = v\.f > 0, R = blackHoleRadius\(\{fraction:v\.f,status:v\.st,token:k\}\)/);
+assert.match(src,/const v = tokOf\(k\), n = N\[k\], spot = landmark\(\{preview:journey,token:k,key:n.key,rooftop:n.top\|\|n.h\|\|0,fraction:v.f,status:v.st\}\)/);
+assert.match(profile,/const originalR=blackHoleRadius\(\{fraction,status,token\}\)/);
 assert.doesNotMatch(src,/R = k==='BURN'/,'no inline BURN radius bypassing blackhole-radius.mjs');
 // Fresh verified ledger readings must win over the historical BURN snapshot.
 const at=re=>{const m=src.search(re);assert.ok(m>=0,String(re));return m;};

@@ -1,0 +1,21 @@
+Made with ElevenMusic
+Original text-prompt-only instrumental New Songs created for BURN City on the
+owner-approved standalone ElevenMusic Free plan, 2026-12-27 UTC. No artist,
+existing song, upload, style library or reference was used. Not remixes.
+Terms: https://elevenmusic.io/terms-of-use , section 1(b), commercial usage
+of New Songs with reasonably prominent attribution; no DSP distribution on
+Free. These tracks are only included as part of the game.
+
+Title | Source track ID | Local asset | SHA-256 normalized MP3
+Ember Harbor | 6b30873fea91267a526b28c8 | city-dusk.mp3 | e3f810f4e57a0e1c060f3e1e4bf9f2f823444c99cbaaca7fdffaf61662ace1df
+Marble Groves | 6b3087456af6a48e436b2d69 | classical-plaza.mp3 | 22f038666611361f6394b040bee1b4a2eaee864409a9d5a720e93c7edbd77578
+Harbor Light Breeze | 6b30874b3e5d6202216b39ae | harbor.mp3 | b43c18c3ab4c0bdea153b8491519dda65639e10d5f9032ff5e926e760ecaff9f
+Concrete Rush | 6b308750e32a3cdc9655908e | pursuit.mp3 | 6bcfbda297677f08f84809cfe212ae75ba07c8e21bab7b43ae159f0f560e5e3d
+Each 720710 bytes, 60.029388s, stereo 44.1 kHz, normalized near -23 LUFS.
+No model API or credentials are included in the game.
+
+Source download SHA-256 before normalization and compressed re-encode:
+city-dusk: b625c644ed4af83acfe7d946208620b0f0b8e74b716b1364acf8016dd61f8d3f
+classical-plaza: b51d8818b44ef3e7cbfce9753d4050408c0f71b328afe46bfc3f331746dc7a96
+harbor: 4fe710f7a99e42eb12853c152fadab7440e1539264301e322dc0c398ad744212
+pursuit: 0e226790240ff9c52462b15e918c75743bd7b57a210043e2e86d62c25989347d

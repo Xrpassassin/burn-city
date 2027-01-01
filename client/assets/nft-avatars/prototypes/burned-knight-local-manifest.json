@@ -1,0 +1,89 @@
+{
+  "status": "developer-only prototype; not runtime approved",
+  "token": "0008C350CBA4A5AF2A8012786865E81067D054E55EB87419AB7EBCCB05B9542F",
+  "reference": "client/assets/pyretheum-gallery/firekeepers-9.webp",
+  "referenceSHA256": "122181fd0985db49d840a5c87351e759bc3cb2221af8c910d7de2e3fc87b0e6c",
+  "sourceRig": "client/assets/players/gas-mask-guy.gltf",
+  "sourceRigSHA256": "3ce1bbbfc1bca81fc233042ef5c67891f9e45e646d5ffc238606ea320578dde2",
+  "sourceMotion": "BURN City in-house clips; exact source accessor data copied",
+  "near": {
+    "asset": "client/assets/nft-avatars/prototypes/burned-knight-local-near.glb",
+    "sha256": "910800457c6ee69d30bd9697d83a20a5bbb5ee5107e450fe3c2cbc777c8454c2",
+    "bytes": 1024952,
+    "triangles": 9992,
+    "vertices": 6184,
+    "joints": 18,
+    "clips": [
+      "Jump",
+      "Sit",
+      "Ride",
+      "Idle",
+      "Walk",
+      "Run",
+      "Sprint",
+      "Air"
+    ],
+    "bounds": [
+      [
+        -0.4275134205818176,
+        0.0,
+        -0.27822962403297424
+      ],
+      [
+        0.41999998688697815,
+        1.7989888191223145,
+        0.19117975234985352
+      ]
+    ],
+    "draws": 1,
+    "atlas": [
+      1024,
+      1024
+    ],
+    "metallicRoughnessAtlas": [
+      512,
+      512
+    ],
+    "maxInfluences": 2
+  },
+  "far": {
+    "asset": "client/assets/nft-avatars/prototypes/burned-knight-local-far.glb",
+    "sha256": "f103d8f0d6fe44c54e0e0046992ef53310b5b12d1c807dbad949bfeb349cc83a",
+    "bytes": 783664,
+    "triangles": 3826,
+    "vertices": 2536,
+    "joints": 18,
+    "clips": [
+      "Jump",
+      "Sit",
+      "Ride",
+      "Idle",
+      "Walk",
+      "Run",
+      "Sprint",
+      "Air"
+    ],
+    "bounds": [
+      [
+        -0.42500001192092896,
+        0.0,
+        -0.2784987688064575
+      ],
+      [
+        0.40720000863075256,
+        1.7989888191223145,
+        0.17100000381469727
+      ]
+    ],
+    "draws": 1,
+    "atlas": [
+      1024,
+      1024
+    ],
+    "metallicRoughnessAtlas": [
+      512,
+      512
+    ],
+    "maxInfluences": 2
+  }
+}

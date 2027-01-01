@@ -25,7 +25,7 @@ for (const name of ['fence-fortified.glb','fence-doorway.glb','workbench.glb','b
 }
 assert.match(fs.readFileSync(path.join(root, 'kenney-survival', 'License.txt'), 'utf8'), /Creative Commons Zero, CC0/, 'Kenney Survival Kit license is vendored with the models');
 assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /Kenney Survival Kit 2\.0/, 'asset provenance is recorded');
-const html = fs.readFileSync(path.join(root, '../../homefront.html'), 'utf8');
+const html = fs.readFileSync(path.join(root, '../../homefront-classic.html'), 'utf8');
 assert.ok(html.includes("'../vendor/three/examples/jsm/loaders/GLTFLoader.js'"), 'Homefront GLTFLoader import resolves to the shared vendored Three.js addons');
 assert.ok(html.includes("'../vendor/three/examples/jsm/utils/SkeletonUtils.js'"), 'Homefront SkeletonUtils import resolves to the shared vendored Three.js addons');
 assert.ok(html.includes("['cookFieldFood',canAct&&usableFoodCount(inv,'rawFood')>0&&(inv.wood||0)>0]"), 'cooking requires usable raw food and wood');

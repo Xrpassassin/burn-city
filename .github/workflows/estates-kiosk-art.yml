@@ -1,0 +1,61 @@
+name: Native Estates welcome pavilion
+on:
+  pull_request:
+    paths:
+      - 'client/js/estates-island-renderer.mjs'
+      - 'client/js/estates-kiosk-art.test.mjs'
+      - 'scripts/estates-kiosk-browser.mjs'
+      - '.github/workflows/estates-kiosk-art.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kiosk-native:
+    strategy:
+      matrix:
+        view: [desktop, phone]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 2}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: Check pavilion CPU and exact existing public island geometry
+        run: |
+          node --test client/js/estates-kiosk-art.test.mjs
+          node client/js/estates-island-renderer.test.mjs
+          node client/js/estates-island-scene.test.mjs
+          node client/js/estates-island-navigation.test.mjs
+      - run: npm ci --ignore-scripts
+      - run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Genuine public Estates entrance, matched pavilion and safe return
+        env:
+          DRY_RUN: 'true'
+          PORT: '8591'
+          BURN_JOB_IN_SERVER: 'false'
+          XRPL_WSS: ws://127.0.0.1:1
+          ECO_NO_WS: '1'
+          MARKET_HOLOGRAM: '0'
+          BURN_UNIVERSE_PILOT: '1'
+          KIOSK_DEVICE: ${{ matrix.view }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/estates-kiosk"
+          export TMPDIR="$RUNNER_TEMP/estates-kiosk" TMP="$RUNNER_TEMP/estates-kiosk" TEMP="$RUNNER_TEMP/estates-kiosk"
+          export DATA_DIR=$(mktemp -d "$TMPDIR/data.XXXXXX")
+          guard=./scripts/city-officer-mart-visit-local-only.cjs
+          node --require "$guard" scripts/city-preview-server.cjs >"$TMPDIR/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8591/health >/dev/null
+          KIOSK_SHOTS="$RUNNER_TEMP/estates-kiosk/shots" node --require "$guard" scripts/estates-kiosk-browser.mjs http://127.0.0.1:8591
+          kill -0 "$pid"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: estates-kiosk-${{ matrix.view }}
+          path: |
+            ${{ runner.temp }}/estates-kiosk/shots
+            ${{ runner.temp }}/estates-kiosk/server.log
+          if-no-files-found: ignore

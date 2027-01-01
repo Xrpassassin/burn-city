@@ -13,6 +13,8 @@ export const ENTRY_ALTITUDE = 1150;          // City y where CB1 leaves the atmo
 export const SPACE_SPEED = Object.freeze({ cruise: 340, boost: 760 });
 export const BOUNDS = Object.freeze({ x: 0, y: 600, z: -4000, soft: 10500, hard: 13000 });
 export const EARTH = Object.freeze({ x: 0, y: -21300, z: 0, radius: 20000 });   // big and close below, so its curve fills the lower view
+// The in-game beacon drawn over BURN City. Cinder uses the same scene prop, never the whole planet.
+export const BURN_CITY_BEACON = Object.freeze({ id:'burn-city-beacon', x:0, y:EARTH.y + EARTH.radius + 30, z:0, radius:100 });
 export const SPAWN = Object.freeze({ x: 0, y: 300, z: 600, pitch: .1 });
 export const ISS_SPACE_ORBIT = Object.freeze({ cx: 700, cz: -1500, r: 420, y: 240, wobble: 35, period: 360 });
 export const SUN_DIR = Object.freeze(norm({ x: -.75, y: .42, z: .3 }));   // from the upper left, a little behind the entry view, so destinations ahead are lit

@@ -1,3 +1,4 @@
+import {XRPL_SKATEPARK} from './city-fixed-geography.mjs';
 // BURN City skateboarding: a ride mode on top of the normal explore controller (same pattern as the boat).
 // - Skate pieces live in one registry (box/ledge, ramp/bank, quarter pipe, stairs, rail). Each piece feeds the
 //   board's height field and grind lines, so the same pieces can later be placed across the whole city.
@@ -14,7 +15,7 @@ const PIVOT = .05;   // the board group spins about a point 5 cm up (the middle 
 const G = 22, PUSH_MAX = 9.5, MAX_V = 17, STEP_UP = .28, SUB = .2;
 const C = () => window.__city;
 const SK = window.__skate = { active: false, pieces: [], rails: [], addPiece, drive, toggle, state: null, test: {} };
-let built = false, root, board, hud, btns, tut, gearBtn;
+let built = false, root, board, hud, btns, gearBtn;
 const CELL = 16, PG = new Map(), RG = new Map(), EMPTY = [];
 const ck = (x, z) => Math.floor(x / CELL) * 73856 + Math.floor(z / CELL);
 function gridAdd(G, o, x0, z0, x1, z1) { for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++) for (let j = Math.floor(z0 / CELL); j <= Math.floor(z1 / CELL); j++) { const k = i * 73856 + j; let a = G.get(k); if (!a) G.set(k, a = []); a.push(o); } }
@@ -80,7 +81,7 @@ function solidAbove(x, z, y, ox, oz) {   // a wall: some surface here rises more
     }
     return true;
   }
-  if(!window.__estatesIslandLive?.active)for (const o of C().colliders) { if (o.r > 0 && o.h > y + STEP_UP && Math.hypot(x - o.x, z - o.z) < o.r + .3) return true; }
+  if(!window.__estatesIslandLive?.active)for (const o of C().colliders) { if(o.mineRock){if(o.mineRock.blocks(x,z,y+STEP_UP,.3))return true;continue;} if (o.r > 0 && o.h > y + STEP_UP && Math.hypot(x - o.x, z - o.z) < o.r + .3) return true; }
   return false;
 }
 
@@ -98,18 +99,23 @@ let prevJ = 0, prevK = 0, prevPop = 0, prevB = 0;
 function toggle(on) {
   const c = C(); if (!c) return;
   if (on === undefined) on = !SK.active;
+  if (on === SK.active) return;
   if (on && (c.getMode && c.getMode() !== 'explore')) return;
   if (on && window.__wildsTravelLocked && window.__wildsTravelLocked()) return;   // The Wilds: on foot only
   if (on && window.__burnTowerOpen) return;
   if (on && window.__boat && window.__boat.active) return;
+  if (on && (window.__citySpace?.state?.()?.stage || 'parked') !== 'parked') return;
   if (!built) build();
   SK.active = on;
+  document.body.classList.toggle('bc-skating', on);
   if (on) {
     st.pos.copy(c.P.pos); st.vel.set(0, 0, 0); st.h = c.input.yp.yaw; st.air = false; st.grind = null; st.flip = null; st.bail = 0; st.base = 0; st.mult = 0; st.combo = [];
     board.visible = true; hud.style.display = 'block'; if (gearBtn) gearBtn.style.display = 'block'; if (btns) btns.style.display = c.MOBILE ? 'grid' : 'none';
-    tutorial(true);
   } else {
-    c.P.pos.copy(st.pos); c.P.vel.set(0, 0, 0); board.visible = false; hud.style.display = 'none'; if (gearBtn) gearBtn.style.display = 'none'; GEAR.close(); if (btns) btns.style.display = 'none'; if (tut) tut.el.style.display = 'none';
+    c.P.pos.copy(st.pos); c.P.vel.set(0, 0, 0); board.visible = false; hud.style.display = 'none'; if (gearBtn) gearBtn.style.display = 'none'; GEAR.close(); if (btns) btns.style.display = 'none';
+    for (const key of Object.keys(touchSK)) touchSK[key] = 0;
+    btns?.querySelectorAll('button.on').forEach(b => b.classList.remove('on'));
+    prevPop = prevJ = prevK = 0;
     c.avatar.rotation.x = c.avatar.rotation.z = 0;
   }
   const sb = document.getElementById('tSkate'); if (sb) sb.classList.toggle('on', on);
@@ -128,7 +134,6 @@ function bank() {
   if (st.total > st.best) { st.best = st.total; localStorage.setItem('bc_skate_best', st.best); }
   flash(`+${got}${st.mult > 1 ? `  (${st.base} × ${st.mult})` : ''}`, 1.6, true);
   st.combo = []; st.base = 0; st.mult = 0;
-  tutStep('combo', got > 0 && SK.test.lastBank.combo.length >= 2);
 }
 function bail(why) {
   st.bail = 1.1; st.combo = []; st.base = 0; st.mult = 0; st.flip = null; st.grab = 0; st.grind = null; st.manual = 0;
@@ -179,7 +184,7 @@ function step(dt, f, s, ev, pop, grabK, grindK) {
     // balance: steering too hard throws you off (assist widens the window)
     if (ev.popDown || g.t < -.02 || g.t > 1.02) {
       const pv = ev.popDown ? 5.6 : 2.4; st.lastRail = r; st.railCD = .45; st.grind = null; st.air = true; st.airT = 0; v.y = Math.max(v.y, pv); p.y += .05;
-      SK.test.grinds = (SK.test.grinds || 0) + 1; tutStep('grind', true);
+      SK.test.grinds = (SK.test.grinds || 0) + 1;
     }
     return;
   }
@@ -219,7 +224,7 @@ function step(dt, f, s, ev, pop, grabK, grindK) {
     // ollie (press = crouch, release = pop; quick tap still pops)
     if (ev.popUp && st.bail <= 0) { ollie(); return; }
     // manual: Shift on open ground, no rail in reach
-    if (grindK && !nearRail(p, 1.1)) { if (st.manual <= 0) { st.manual = .0001; } st.manual += dt; if (Math.floor((st.manual) * 10) > Math.floor((st.manual - dt) * 10)) st.base += 5; if (st.manual > .4 && !st.combo.includes('Manual')) { addTrick('Manual', 40); tutStep('manual', true); } st.rollT = 0; }
+    if (grindK && !nearRail(p, 1.1)) { if (st.manual <= 0) { st.manual = .0001; } st.manual += dt; if (Math.floor((st.manual) * 10) > Math.floor((st.manual - dt) * 10)) st.base += 5; if (st.manual > .4 && !st.combo.includes('Manual')) { addTrick('Manual', 40); } st.rollT = 0; }
     else { if (st.manual > 0) st.manual = 0; }
     // ledge/rail grind from the ground with Shift (curbs, low ledges)
     if (grindK && tryGrind(true)) return;
@@ -237,7 +242,6 @@ function step(dt, f, s, ev, pop, grabK, grindK) {
     } else p.y = g2;
     // combo ends after rolling normally for a moment
     if (st.combo.length && st.manual <= 0) { st.rollT += dt; if (st.rollT > .75) bank(); }
-    if (Math.abs(fwd) > 1.5) tutStep('push', true);
     return;
   }
 
@@ -249,7 +253,7 @@ function step(dt, f, s, ev, pop, grabK, grindK) {
   if (!st.vert) { const sp = Math.hypot(v.x, v.z); if (sp > .1) { const a = Math.atan2(v.x, v.z) - s * .6 * dt; v.x = Math.sin(a) * sp; v.z = Math.cos(a) * sp; } }
   if (ev.jDown && !st.flip) st.flip = { kind: 'kick', t: 0, dir: 1 };
   if (ev.kDown && !st.flip) st.flip = { kind: 'heel', t: 0, dir: -1 };
-  if (st.flip) { st.flip.t += dt / .42; if (st.flip.t >= 1) { addTrick(NAMES[st.flip.kind], 100); tutStep('flip', true); st.flip = null; } }
+  if (st.flip) { st.flip.t += dt / .42; if (st.flip.t >= 1) { addTrick(NAMES[st.flip.kind], 100); st.flip = null; } }
   if (grabK && !st.flip) { st.grab += dt; if (st.grab > .35 && !st.grabbed) { st.grabbed = 1; addTrick(NAMES.grab, 60); } } else st.grab = 0;
   if (grindK || st.assist) { if (tryGrind(false)) return; }
   const ox = p.x, oz = p.z; moveXZ(dt); p.y += v.y * dt;
@@ -263,7 +267,7 @@ function step(dt, f, s, ev, pop, grabK, grindK) {
 function ollie() {
   const p = st.pos, v = st.vel; const charge = Math.min(1, st.pushT * 0 + st.crouch);
   v.y = 5.2 + 1.4 * charge; st.air = true; st.airT = 0; st.spin = 0; st.grabbed = 0; p.y += .05;
-  addTrick('Ollie', 25); tutStep('ollie', true); st.rollT = 0; st.manual = 0; SK.test.ollies = (SK.test.ollies || 0) + 1;
+  addTrick('Ollie', 25); st.rollT = 0; st.manual = 0; SK.test.ollies = (SK.test.ollies || 0) + 1;
 }
 
 function land(g) {
@@ -301,6 +305,7 @@ function moveXZ(dt) {
 }
 function pushOut(p) {
   for (const o of C().colliders) {
+    if(o.mineRock){o.mineRock.pushOut(p);continue;}
     if (!(o.r > 0) || p.y >= o.h - .05) continue; const dx = p.x - o.x, dz = p.z - o.z, m = o.r + .38;
     if (Math.abs(dx) > m || Math.abs(dz) > m) continue; const d = Math.hypot(dx, dz); if (d < m) { const k = (m - d) / (d || 1); p.x += dx * k; p.z += dz * k; }
   }
@@ -354,47 +359,59 @@ function pose(dt) {
   board.children[0].rotation.x = st.manual > 0 ? -.22 : 0;
 }
 
-// ---------------------------------------------------------------- HUD, tutorial, touch buttons
+// ---------------------------------------------------------------- HUD and touch buttons
 function updHud(dt) {
   if (st.msgT > 0) st.msgT -= dt;
   const combo = st.combo.length ? `${st.combo.slice(-4).join(' + ')}<b>${Math.round(st.base)} × ${st.mult}</b>` : '';
   hud.innerHTML = `<div class="sk-score">${st.total.toLocaleString()}<small>best ${st.best.toLocaleString()}</small></div>` +
-    `<div class="sk-combo">${combo}</div>` + (st.msgT > 0 ? `<div class="sk-msg${st.msgBig ? ' big' : ''}">${st.msg}</div>` : '') +
-    (tut && tut.el ? '' : '');
+    `<div class="sk-combo">${combo}</div>` + (st.msgT > 0 ? `<div class="sk-msg${st.msgBig ? ' big' : ''}">${st.msg}</div>` : '');
 }
-const TUT = [
-  ['push', 'Push off', 'W · or joystick up'], ['ollie', 'Ollie', 'Hold & release Space · OLLIE'],
-  ['flip', 'Kickflip in the air', 'Ollie, then J (K = heelflip) · FLIP'], ['grind', 'Grind the ember rail', 'Ollie onto a rail · Shift / GRIND helps'],
-  ['combo', 'Land a combo', 'Chain two tricks, roll away clean'],
-];
-function tutorial(show) {
-  if (!tut) { const el = document.createElement('div'); el.id = 'skTut'; document.body.appendChild(el); tut = { el, i: 0, done: localStorage.getItem('bc_skate_tut') === '1' }; }
-  if (tut.done) { tut.el.style.display = 'none'; return; }
-  tut.el.style.display = show ? 'block' : 'none'; renderTut();
-}
-function renderTut() {
-  if (!tut) return; const C2 = C(); const m = C2 && C2.MOBILE;
-  if (tut.i >= TUT.length) { tut.done = true; localStorage.setItem('bc_skate_tut', '1'); tut.el.innerHTML = '<b>You\'re skating.</b> Every ledge, stair and rail in the plaza is yours.'; setTimeout(() => tut.el.style.display = 'none', 3200); return; }
-  const [, title, hint] = TUT[tut.i]; const parts = hint.split(' · ');
-  tut.el.innerHTML = `<small>SKATE ${tut.i + 1}/${TUT.length}</small><b>${title}</b><span>${m ? (parts[1] || parts[0]) : parts[0]}</span><button id="skTutSkip">skip</button>`;
-  const b = document.getElementById('skTutSkip'); if (b) b.onclick = () => { tut.i = TUT.length; renderTut(); };
-}
-function tutStep(key, ok) { if (!ok || !tut || tut.done) return; if (TUT[tut.i] && TUT[tut.i][0] === key) { tut.i++; renderTut(); } }
-
 function css() {
   const s = document.createElement('style'); s.textContent = `
 #skHud{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 64px);transform:translateX(-50%);z-index:7;text-align:center;pointer-events:none;color:#ffe2c0;font:600 13px/1.3 system-ui,sans-serif;text-shadow:0 0 12px #ff5a1a99,0 1px 2px #000}
 #skHud .sk-score{font-size:24px;font-weight:800;letter-spacing:.04em}#skHud .sk-score small{display:block;font-size:10px;opacity:.65;font-weight:600}
 #skHud .sk-combo{margin-top:4px;font-size:13px;color:#ffd08a}#skHud .sk-combo b{display:block;font-size:18px;color:#ff8a2a}
 #skHud .sk-msg{margin-top:6px;font-size:16px;color:#fff}#skHud .sk-msg.big{font-size:22px;color:#ffb347}
-#skTut{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 26px);transform:translateX(-50%);z-index:8;background:rgba(14,8,6,.86);border:1px solid #ff7a1877;border-radius:12px;padding:8px 14px 8px;color:#ffe9d2;font:13px/1.35 system-ui,sans-serif;text-align:center;box-shadow:0 0 24px #ff4a1a44;min-width:220px}
-#skTut small{display:block;font-size:10px;color:#ffb36baa;letter-spacing:.08em}#skTut b{display:block;font-size:15px;color:#ffb36b}#skTut button{margin-top:4px;background:none;border:0;color:#ffffff77;font:11px system-ui;pointer-events:auto}
 #skBtns{position:fixed;right:calc(env(safe-area-inset-right) + 12px);bottom:calc(env(safe-area-inset-bottom) + 300px);display:none;grid-template-columns:repeat(2,minmax(48px,56px));gap:8px;z-index:7}
 #skBtns button{width:clamp(48px,13vw,56px);height:clamp(48px,13vw,56px);padding:0;border-radius:50%;border:1px solid #ff7a1888;background:radial-gradient(circle at 40% 35%,#3a1a0ccc,#120806dd);color:#ffd2a8;font:700 11px/1 system-ui,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none}
 #skBtns button.on,#skBtns button:active{background:radial-gradient(circle,#ff7a18,#7a2a08);color:#140600}
 #tSkate.on{background:#ff7a18!important;color:#140600!important}
 @media (max-height:520px){#skBtns{bottom:calc(env(safe-area-inset-bottom) + 12px);right:calc(env(safe-area-inset-right) + 190px);grid-template-columns:repeat(2,48px);gap:6px}#skBtns button{width:48px;height:48px;font-size:10px}}
 @media (max-width:390px) and (orientation:portrait){#skBtns{right:calc(env(safe-area-inset-right) + 8px);bottom:calc(env(safe-area-inset-bottom) + 280px);grid-template-columns:repeat(2,46px);gap:6px}#skBtns button{width:46px;height:46px;font-size:10px}}
+/* One skate-only action group. Gear no longer floats on top of tricks, while
+   the existing responsive Settings control can treat the group as one lane. */
+body.touch.bc-skating #skBtns{
+  box-sizing:border-box;width:min(280px,calc(100vw - var(--left,10px) - var(--right,10px)))!important;
+  grid-template-columns:repeat(5,minmax(44px,1fr))!important;gap:5px!important
+}
+body.touch.bc-skating #skBtns button{
+  width:100%!important;min-width:44px!important;min-height:44px!important;box-sizing:border-box;
+  display:flex;align-items:center;justify-content:center;letter-spacing:.035em!important
+}
+html body.touch.bc-skating #skBtns #skGearBtn{
+  position:static!important;inset:auto!important;width:100%!important;padding:0!important;margin:0!important;
+  min-width:44px!important;height:48px!important;min-height:44px!important;
+  font:800 11.5px var(--f-ui,system-ui)!important;letter-spacing:.035em!important
+}
+body.touch.bc-skating #skBtns #skGearBtn .bc-ico{display:none}
+@media(max-height:500px) and (orientation:landscape){
+  /* Between the joystick and the right-hand actions. Narrow safe areas
+     automatically wrap into another row instead of shrinking the targets. */
+  body.touch.bc-skating #skBtns{
+    left:auto!important;right:calc(var(--sa-r,0px) + 182px)!important;
+    bottom:calc(var(--sa-b,0px) + 16px)!important;transform:none!important;
+    width:min(280px,max(44px,calc(100vw - var(--sa-l,0px) - var(--sa-r,0px) - 334px)))!important;
+    grid-template-columns:repeat(auto-fit,minmax(44px,1fr))!important;gap:3px!important
+  }
+}
+@media(max-height:368px) and (orientation:landscape){
+  /* RUN owns the band just beneath the minimap on short phones. Like Fly,
+     skate keeps the wallet's existing chip and menu to the left of that band. */
+  html.hz body.touch.bc-skating :is(#bcWalletChip,#bcWalletMenu){
+    right:calc(var(--right,12px) + var(--hz-map,88px) + var(--hz-gap,8px))
+  }
+}
+
 `;
   document.head.appendChild(s);
 }
@@ -403,7 +420,7 @@ function touchButtons() {
   // a skate toggle beside the existing touch buttons, and trick buttons that only show while skating
   const tb = document.getElementById('tbtns');
   if (tb && !document.getElementById('tSkate') && !document.getElementById('gbSkate')) { const b = document.createElement('button'); b.id = 'tSkate'; b.setAttribute('aria-label', 'Skate'); b.textContent = '🛹'; tb.appendChild(b); b.addEventListener('click', e => { e.preventDefault(); toggle(); }); }
-  btns = document.createElement('div'); btns.id = 'skBtns';
+  btns = document.createElement('div'); btns.id = 'skBtns'; btns.setAttribute('role', 'group'); btns.setAttribute('aria-label', 'Skate controls'); btns.dataset.gmAvoid = '';
   const mk = (id, label, key) => { const b = document.createElement('button'); b.id = id; b.textContent = label; const on = e => { e.preventDefault(); touchSK[key] = 1; b.classList.add('on'); }, off = e => { e.preventDefault(); touchSK[key] = 0; b.classList.remove('on'); };
     b.addEventListener('pointerdown', on); b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off); b.addEventListener('pointerleave', off); btns.appendChild(b); };
   mk('skFlip', 'FLIP', 'flip'); mk('skHeel', 'HEEL', 'heel'); mk('skGrab', 'GRAB', 'grab'); mk('skGrind', 'GRIND', 'grind');
@@ -425,8 +442,8 @@ function build() {
   const c = C(); root = new THREE.Group(); root.name = 'skate'; c.S.add(root);
   hud = document.createElement('div'); hud.id = 'skHud'; hud.style.display = 'none'; document.body.appendChild(hud);
   touchButtons(); if (btns) btns.style.display = 'none';
-  gearBtn = document.createElement('button'); gearBtn.id = 'skGearBtn'; gearBtn.textContent = '🛹 Gear'; gearBtn.style.cssText = 'position:fixed;left:12px;top:calc(env(safe-area-inset-top) + 64px);z-index:9;display:none;background:#1b1210e6;color:#ffd8b8;border:1px solid #ff7a1a88;border-radius:999px;padding:7px 13px;font:700 13px system-ui,sans-serif';
-  gearBtn.onclick = e => { e.stopPropagation(); GEAR.open(); }; document.body.appendChild(gearBtn);
+  gearBtn = document.createElement('button'); gearBtn.id = 'skGearBtn'; gearBtn.type = 'button'; gearBtn.textContent = c.MOBILE ? 'GEAR' : '🛹 Gear'; gearBtn.setAttribute('aria-label', 'Skateboard gear'); gearBtn.style.cssText = 'position:fixed;left:12px;top:calc(env(safe-area-inset-top) + 64px);z-index:9;display:none;background:#1b1210e6;color:#ffd8b8;border:1px solid #ff7a1a88;border-radius:999px;padding:7px 13px;font:700 13px system-ui,sans-serif';
+  gearBtn.onclick = e => { e.stopPropagation(); GEAR.open(); }; (c.MOBILE ? btns : document.body).appendChild(gearBtn);
   addEventListener('keydown', e => { if (SK.active && e.code === 'KeyG' && !e.repeat && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName || '')) { GEAR.ui() ? GEAR.close() : GEAR.open(); } });
   // board
   // board: socketed parts from the gear registry (deck, trucks, wheels), all inside deckG so flips/grinds move them together
@@ -439,8 +456,8 @@ function build() {
 }
 
 // Ember Yard: one compact park. Everything is a registry piece, so the same pieces can dress streets later.
-const PARK = { x: -106, z: 54, yaw: 0 };
-SK.parkArea = { x: PARK.x, z: PARK.z, hx: 24, hz: 21 };   // keep-out footprint for city placement (the park itself is built lazily on first skate)
+const PARK = { x: XRPL_SKATEPARK.x, z: XRPL_SKATEPARK.z, yaw: XRPL_SKATEPARK.yaw };
+SK.parkArea = { x: PARK.x, z: PARK.z, hx: XRPL_SKATEPARK.hx, hz: XRPL_SKATEPARK.hz };   // keep-out footprint for city placement (the park itself is built lazily on first skate)
 function buildPark(c) {
   const cx = PARK.x, cz = PARK.z;
   const geo = { con: [], steel: [], ember: [], dark: [] };

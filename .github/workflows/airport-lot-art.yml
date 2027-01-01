@@ -1,0 +1,77 @@
+name: Airport parking lot art
+on:
+  pull_request:
+    paths:
+      - 'client/js/airport.js'
+      - 'client/js/airport-forecourt*.mjs'
+      - 'scripts/airport-lot-browser.mjs'
+      - 'scripts/airport-lot-surface-browser.mjs'
+      - 'scripts/airport-access-surface-browser.mjs'
+      - '.github/workflows/airport-lot-art.yml'
+permissions:
+  contents: read
+jobs:
+  lot-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      matrix:
+        device: [desktop, phone]
+    env:
+      AIRPORT_LOT_DEVICE: ${{ matrix.device }}
+      AIRPORT_LOT_SHOTS: /tmp/airport-lot-shots
+      DRY_RUN: 'true'
+      BURN_JOB_IN_SERVER: 'false'
+      XRPL_WSS: ws://127.0.0.1:1
+      ECO_NO_WS: '1'
+      MARKET_HOLOGRAM: '0'
+      PORT: '8608'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test client/js/airport-forecourt.test.mjs client/js/airport-tower-art.test.mjs client/js/airport-banner-route.test.mjs
+      - run: |
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - run: |
+          export DATA_DIR="$(mktemp -d)"
+          python3 -m http.server 8608 --bind 127.0.0.1 --directory client >/tmp/airport-lot-server.log 2>&1 &
+          trap 'kill $!' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8608/ >/dev/null
+          node --require ./scripts/city-officer-mart-visit-local-only.cjs scripts/airport-lot-browser.mjs http://127.0.0.1:8608
+      - name: Native original airport lot surface and genuine walk
+        env:
+          AIRPORT_SURFACE_DEVICE: ${{ matrix.device }}
+          AIRPORT_SURFACE_SHOTS: /tmp/airport-surface-shots
+          PORT: '8609'
+        run: |
+          export DATA_DIR="$(mktemp -d)"
+          python3 -m http.server 8609 --bind 127.0.0.1 --directory client >/tmp/airport-lot-surface-server.log 2>&1 &
+          trap 'kill $!' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8609/ >/dev/null
+          node --require ./scripts/city-officer-mart-visit-local-only.cjs scripts/airport-lot-surface-browser.mjs http://127.0.0.1:8609
+      - name: Native straight airport road and canonical shader rollback
+        env:
+          AIRPORT_ACCESS_DEVICE: ${{ matrix.device }}
+          AIRPORT_ACCESS_SHOTS: /tmp/airport-access-shots
+          PORT: '8611'
+        run: |
+          export DATA_DIR="$(mktemp -d)"
+          python3 -m http.server 8611 --bind 127.0.0.1 --directory client >/tmp/airport-access-server.log 2>&1 &
+          trap 'kill $!' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8611/ >/dev/null
+          node --require ./scripts/city-officer-mart-visit-local-only.cjs scripts/airport-access-surface-browser.mjs http://127.0.0.1:8611
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: airport-access-surface-${{ matrix.device }}
+          path: /tmp/airport-access-shots
+          if-no-files-found: ignore
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: airport-lot-surface-${{ matrix.device }}
+          path: /tmp/airport-surface-shots
+          if-no-files-found: ignore

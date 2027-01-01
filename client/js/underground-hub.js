@@ -16,6 +16,7 @@ import { worldUV, canvasTex, glowTex, flame, flicker, crystalMat, veinTex, merge
 import { UG, L, SPOTS, pillarSpots, toWorld, floorLocal } from './underground-layout.mjs';
 import { board, STORE_KEY, RPG_KEY } from './underground-quests.mjs';
 import { buildWalker, poseWalker } from './walker.js';
+import { buildFolkNpc } from './folk-npc.mjs';
 
 const C = () => window.__city;
 const S = { loaded: false, active: false, root: null, colliders: [], flames: [], portals: [], veinMats: [], lights: [], npcs: [], ember: null, drips: null, dust: null, audio: null, panel: null, api: null, tex: [], t: 0, stats: {} };
@@ -250,7 +251,7 @@ function buildLedgerHall(mdl) {
   const warm = new THREE.PointLight(0xffc890, tierN(0, 70, 90), 28, 1.3); warm.position.set(0, 6, -1); if (warm.intensity) { g.add(warm); S.lights.push(warm); }
   const vd = veinDecal(5, 5, 141, '255,120,40', .8); vd.rotation.x = -Math.PI / 2; vd.position.set(-4, .03, -3); g.add(vd);
   // Warden Ossia (quest giver)
-  npc('warden', SPOTS.warden, { suit: 0x2a2f3a, accent: 0x9fd0ff, skin: 1, hair: 0xd8d4cc }, 0x3a4152);
+  npc('warden', SPOTS.warden, { suit: 0x2a2f3a, accent: 0x9fd0ff, skin: 1, hair: 0xd8d4cc, armor: 'wardens_mail', sex: 'f' }, 0x3a4152);
 }
 function buildChapel(mdl) {
   const W = L.WEST, g = new THREE.Group(); g.position.set(W.x, Y, W.z); S.root.add(g); const HW = L.HALL_HW;
@@ -273,11 +274,14 @@ function buildChapel(mdl) {
   const sp = []; for (const a of [.9, 2.3, -.9, -2.3]) sp.push(mtx(W.x + Math.sin(a) * (W.r - 1.6), Y, W.z + Math.cos(a) * (W.r - 1.6), a)); inst(mdl.skullpile.geo, mdl.skullpile.mat, sp);
   const warm = new THREE.PointLight(0xffb070, tierN(0, 60, 80), 22, 1.3); warm.position.set(0, 5, 0); if (warm.intensity) { g.add(warm); S.lights.push(warm); }
   const vd = veinDecal(8, 8, 211, '255,110,40', .9); vd.rotation.x = -Math.PI / 2; vd.position.set(-2, .03, 0); g.add(vd);
-  npc('scribe', SPOTS.scribe, { suit: 0x3a1c14, accent: 0xff9a40, skin: 2, hair: 0x1a1210 }, 0x4a2418);
+  npc('scribe', SPOTS.scribe, { suit: 0x3a1c14, accent: 0xff9a40, skin: 2, hair: 0x1a1210, armor: 'scribes_mantle', hairStyle: 1 }, 0x4a2418);
 }
 function npc(id, spot, look, robe) {
-  const c = C(), w = buildWalker({ ...look, lite: c.MOBILE }); w.position.set(spot.x, Y, spot.z); w.rotation.y = Math.atan2(-(spot.face.x - spot.x), -(spot.face.z - spot.z)); S.root.add(w);
-  const rm = new THREE.MeshStandardMaterial({ color: robe, roughness: .85 }); const r = new THREE.Mesh(new THREE.CylinderGeometry(.24, .5, 1.05, 12, 1, true), rm); r.position.y = .52; w.add(r);
+  const c = C(), w = buildFolkNpc({ ...look, lite: c.MOBILE }); w.position.set(spot.x, Y, spot.z); w.rotation.y = Math.atan2(-(spot.face.x - spot.x), -(spot.face.z - spot.z)); S.root.add(w);
+  if (w.userData.folkNpc) { const mk = new THREE.Sprite(new THREE.SpriteMaterial({ map: markerTex('!', '#ffb040'), transparent: true, depthWrite: false, toneMapped: false })); mk.scale.setScalar(.75); mk.position.set(spot.x, Y + 2.55, spot.z); S.root.add(mk);
+    S.npcs.push({ id, mind:attachJobNpc('undercroft-'+id,id,id==='warden'?'Warden Ossia':'Cinder-Scribe Varro','undercroft'), g: w, mk, spot }); collider(spot.x, spot.z, .55, 2); return; }   // the folk outfit is the robe / mail
+  const rm = new THREE.MeshStandardMaterial({ color: robe, roughness: .85 });
+  const r = new THREE.Mesh(new THREE.CylinderGeometry(.24, .5, 1.05, 12, 1, true), rm); r.position.y = .52; w.add(r);
   const hood = new THREE.Mesh(new THREE.SphereGeometry(.2, 12, 8, 0, Math.PI * 2, 0, Math.PI * .62), rm); hood.position.y = 1.62; hood.scale.set(1.1, 1.15, 1.2); w.add(hood);
   const mk = new THREE.Sprite(new THREE.SpriteMaterial({ map: markerTex('!', '#ffb040'), transparent: true, depthWrite: false, toneMapped: false })); mk.scale.setScalar(.75); mk.position.set(spot.x, Y + 2.55, spot.z); S.root.add(mk);
   S.npcs.push({ id, mind:attachJobNpc('undercroft-'+id,id,id==='warden'?'Warden Ossia':'Cinder-Scribe Varro','undercroft'), g: w, mk, spot }); collider(spot.x, spot.z, .55, 2);

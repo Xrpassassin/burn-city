@@ -13,7 +13,7 @@ process.env.JETPACK_FREE_CITY = configured;
 const Pay = require('../server/payments');
 const Wardrobe = require('../server/avatar-wardrobe');
 const Looks = require('../server/player-look');
-const { WARDROBE, SKIN_PRICE_DROPS } = require('../client/js/wardrobe-catalog.mjs');
+const { WARDROBE, FREE_HUMAN_LOOKS, FREE_WOLF_LOOKS, wardrobeItem, SKIN_PRICE_DROPS } = require('../client/js/wardrobe-catalog.mjs');
 
 async function main() {
   const owner = 'rNbR4Gw9d9JRLdkb4rAhkWDcJyKRk39FoA';
@@ -22,6 +22,9 @@ async function main() {
     assert.equal(Wardrobe.state(account).owned.length, WARDROBE.length + Number(account === owner));
     assert.equal(Wardrobe.state(account).selected, 'human');
   }
+  const dad = 'rpUaH8G4H1o1np8YBDHZMHGYJwyoR6EgST';
+  assert.equal(Wardrobe.state(dad).exempt, true, 'restored complimentary jetpack UI message');
+  assert.equal(Wardrobe.state(dad).owned.length, WARDROBE.length, 'existing free wardrobe retained');
   assert(Wardrobe.state(owner).owned.includes('hover-mage'));
   assert(Wardrobe.equip(owner, 'hover-mage'));
   assert.equal(Wardrobe.equipped(owner), 'hover-mage');
@@ -38,7 +41,16 @@ async function main() {
   Jetpack._db().prepare('INSERT INTO jp_grants VALUES(?,?,?,?,?)').run(other, 'city', 'paid', null, Date.now());
   assert(Jetpack.ownsCity(other));
   assert.equal(Wardrobe.state(other).exempt, false);
-  assert.deepEqual(Wardrobe.state(regular).owned, ['human']);
+  assert.deepEqual(Wardrobe.state(regular).owned, [...FREE_HUMAN_LOOKS, ...FREE_WOLF_LOOKS].map(({ id }) => id));
+  assert.equal(FREE_HUMAN_LOOKS.length, 6);
+  for (const { id, wire } of FREE_HUMAN_LOOKS) {
+    assert(Wardrobe.canEquip(null, id));
+    assert(Wardrobe.equip(regular, id));
+    assert.equal(Wardrobe.state(regular).selected, id);
+    assert.equal(Looks.authorizedPm(wire, null), wire);
+    assert.equal(Pay.newPurchase(regular, wardrobeItem(id)), null, 'free looks are not purchasable');
+  }
+  assert(Wardrobe.equip(regular, 'human'));
   assert.equal(Wardrobe.equip(regular, 'ashenborn'), false);
   assert.equal(Looks.authorizedPm('ash', regular), 'h');
   assert.equal(Looks.authorizedPm('ash', configured), 'ash');

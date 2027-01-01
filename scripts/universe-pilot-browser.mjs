@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+// Universe moved off the main HUD into the Movement & games menu (BURN Universe entry).
+async function openUniverseFromMenu(page){await page.locator('#bcMoveGamesOpen').evaluate(el=>el.click());if(!(await page.locator('#bcMgUniverse').isVisible()))await page.locator('#bcMgMovementTab').evaluate(el=>el.click()).catch(()=>{});await page.locator('#bcMgUniverse').click();}
 const require=createRequire((process.env.PLAYWRIGHT_DIR||process.cwd())+'/node_modules/');
 const {chromium}=require('playwright');
 const base=process.argv[2]||'http://127.0.0.1:8080';
+// This smoke explicitly verifies paused legacy modes, independent of server deployment defaults.
+const PAUSED_LEGACY=Object.freeze({homefront:false,blacktide:false,'eternal-grind':false});
 const fixture=chain=>{
  const native={id:chain==='base'?'ethereum':chain,name:({sui:'Sui',solana:'Solana'})[chain]||'Ethereum',symbol:({sui:'SUI',solana:'SOL'})[chain]||'ETH',marketCapUsd:1e10,liquidityUsd:3e7};
  const projects=Array.from({length:50},(_,i)=>({id:'token-'+i,name:'Fixture '+(i+1),symbol:'T'+(i+1),marketCapUsd:2e9-i*1e7,liquidityUsd:2e7-i*1e5}));
@@ -19,6 +23,7 @@ try {
   await context.route('**/*',r=>{
    const u=new URL(r.request().url());
    if(u.origin!==new URL(base).origin)return r.abort();
+   if(u.pathname==='/api/experience-availability')return r.fulfill({status:200,json:PAUSED_LEGACY});
    if(u.pathname==='/api/universe/routes'){
     let city='';
     try{city=new URL(r.request().headers().referer||'').searchParams.get('city')||'';}catch{}
@@ -32,10 +37,13 @@ try {
   const page=await context.newPage();page.on('pageerror',err=>console.warn('page:',err.message));
   const common='/?q=low&noenv=1&synccompile=1&noaegis=1&noguide=1&hubtest=1&live=0';
   const query=common+'&universe=pilot&universeWave=2';
-  await page.goto(base+query,{waitUntil:'domcontentloaded'});
+  const availability=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/experience-availability');
+  const [pausedResponse]=await Promise.all([availability,page.goto(base+query,{waitUntil:'domcontentloaded'})]);
+  assert.equal(pausedResponse.status(),200);
+  assert.deepEqual(await pausedResponse.json(),PAUSED_LEGACY,'explicit paused legacy fixture');
   await page.waitForFunction(()=>window.__ready&&window.__universePreview&&document.querySelector('#loader.done'),{},{timeout:120000});
   const panel=page.locator('#universe-preview');
-  await page.getByRole('button',{name:'Universe',exact:true}).click();
+  await openUniverseFromMenu(page);
   const measure=()=>page.evaluate(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const g=window.__R.info.memory;
    return {gpuGeo:g.geometries,gpuTex:g.textures,jsMiB:performance.memory?+(performance.memory.usedJSHeapSize/1048576).toFixed(1):null,cityGroups:window.__S.children.filter(c=>c.name.startsWith('universe:')).length,
     ownColliders:window.__city.colliders.filter(c=>Math.hypot(c.x+610,c.z-525)<190).length};});
@@ -68,11 +76,10 @@ try {
   }
   await click('Hide');
   await page.locator('#bcMoveGamesOpen').evaluate(el=>el.click());
-  await page.locator('#bcMgGamesTab').click();
   assert.ok(await page.locator('#bcMoveGamesPanel [data-game="vael-ithren"]').isVisible());
   assert.ok(await page.locator('#bcMoveGamesPanel [data-game="chicken-run"]').isVisible());
   assert.equal(await page.locator('#bcMoveGamesPanel [data-game="blacktide"],#bcMoveGamesPanel [data-game="homefront"],#bcMoveGamesPanel [data-game="eternal-grind"]').count(),0);
-  await page.getByRole("button",{name:"Close menu",exact:true}).click();
+  await page.locator("#gmClose").click();
   await page.evaluate(()=>window.__universePreview.land('xrpl'));
   const after=await measure();
   assert.equal(after.cityGroups,0);
@@ -92,7 +99,7 @@ try {
     const landing=page.getByRole('button',{name:new RegExp('Land on '+name)});
     await landing.click({timeout:15000});
     await page.waitForFunction(id=>window.__ready&&window.__planetCity===id&&window.__cityRoom===id&&window.__citySpace?.ready&&window.__S.children.filter(o=>String(o.name||'').startsWith('universe:')).length===0,id,{timeout:130000});
-    await page.getByRole('button',{name:'Universe',exact:true}).click();
+    await openUniverseFromMenu(page);
     await panel.getByRole('button',{name:'Launch to orbit',exact:true}).click();
     await page.waitForFunction(()=>window.__citySpace.roam.toSpace(),{},{timeout:40000});
     await page.waitForFunction(()=>window.__citySpace.roam.state().stage==='space',{},{timeout:40000});
@@ -107,7 +114,7 @@ try {
    await page.goto(base+common+'&city=solana',{waitUntil:'domcontentloaded'});
    await ready('solana');
    assert.equal(await page.evaluate(()=>localStorage.getItem('bc_universe_home_v1')),null);
-   await page.getByRole('button',{name:'Universe',exact:true}).click();
+   await openUniverseFromMenu(page);
    await click('Copy city link');
    await panel.getByRole('textbox',{name:'City link'}).waitFor();
    assert.equal(await panel.getByRole('textbox',{name:'City link'}).inputValue(),base+'/?city=solana');
@@ -118,7 +125,7 @@ try {
    assert.equal(await page.evaluate(()=>localStorage.getItem('bc_universe_home_v1')),'solana');
    await page.goto(base+common,{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>window.__ready&&window.__planetCity==='solana',{},{timeout:120000});
-   await page.getByRole('button',{name:'Universe',exact:true}).click();await click('Reset home');
+   await openUniverseFromMenu(page);await click('Reset home');
    assert.equal(await page.evaluate(()=>localStorage.getItem('bc_universe_home_v1')),null);
   }
   await context.close();

@@ -16,6 +16,10 @@ try{
   {name:'mobile',viewport:{width:390,height:844},mobile:true}
  ]){
   const context=await browser.newContext({viewport:v.viewport,isMobile:v.mobile,hasTouch:v.mobile,deviceScaleFactor:1});
+  // This acceptance is local synthetic ledger visualization, not a live feed
+  // test. The actual client relay event below exercises the same event queue.
+  // Suppress unrelated real socket relays so amounts/time are deterministic.
+  await context.routeWebSocket('**/*',route=>route.close());
   const page=await context.newPage();
   page.on('pageerror',e=>issues.push(v.name+': '+e.message));
   page.on('console',m=>{if(m.type()==='error'&&/THREE.WebGLProgram|Shader Error|VALIDATE_STATUS|FRAGMENT|VERTEX_SHADER/i.test(m.text()))issues.push(v.name+': '+m.text());});
@@ -23,12 +27,16 @@ try{
   // The game's documented noguide and shot flags prevent a delayed first-run
   // guide from opening AFTER the screenshot is taken. No production UI hidden.
   await page.goto('http://127.0.0.1:8080/?debug=1&locktest=1&noguide=1&shot=1&weather=clear',{waitUntil:'domcontentloaded',timeout:45000});
-  // A created shader mesh is not evidence that the city is visible. Wait for
-  // the full first render AND the 0.9s splash dismissal in WebKit/Chromium.
-  await page.waitForFunction(()=>window.__ready===true&&window.__ammGold?.mesh?.geometry?.attributes?.gShare&&
-    window.__swirl?.n>0&&window.__ammLock?.test&&
-    document.getElementById('loader')?.classList.contains('done'),null,{timeout:90000});
-  await page.waitForFunction(()=>getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:12000});
+  // A created shader mesh is not evidence that the city is visible. Require
+  // the rendered world AND computed loader visibility in the same startup poll.
+  // On software WebGL a second polling command can be delayed even after the
+  // first result has a hidden loader. Keep the original 90s startup budget.
+  await page.waitForFunction(()=>{
+    const loader=document.getElementById('loader');
+    return window.__ready===true&&window.__ammGold?.mesh?.geometry?.attributes?.gShare&&
+      window.__swirl?.n>0&&window.__ammLock?.test&&loader?.classList.contains('done')&&
+      getComputedStyle(loader).visibility==='hidden';
+  },null,{timeout:90000,polling:100});
   // Browser QA may exercise Skip when the guide is explicitly opened. In
   // automated screenshots the supported noguide=1 flag makes it stay closed.
   const skip=page.getByRole('button',{name:'Skip',exact:true});
@@ -40,8 +48,11 @@ try{
   const state=await page.evaluate(()=>{
    const gold=window.__ammGold.mesh,values=gold.geometry.getAttribute('gShare').array,
     fades=gold.geometry.getAttribute('gFade')?.array;
-   const shares=[...new Set(Array.from(values).map(x=>Math.round(x*1000)/1000))];
-   return {goldSegments:window.__ammGold.segments,goldType:gold.type,shareValues:shares,
+   const shareSet=new Set();
+   for(let i=0;i<values.length;i++)shareSet.add(Math.round(values[i]*1000)/1000);
+   let fadeMin=Infinity,fadeMax=-Infinity;
+   if(fades)for(let i=0;i<fades.length;i++){const v=fades[i];if(v<fadeMin)fadeMin=v;if(v>fadeMax)fadeMax=v;}
+   return {goldSegments:window.__ammGold.segments,goldType:gold.type,shareValues:[...shareSet],
     goldVeins:window.__swirl.veins?.length,spirals:window.__swirl.n,
     expectedSpirals:window.__swirl.expected,missingSpirals:window.__swirl.missing,
     poolCount:window.__city?.bridges?.length,
@@ -49,7 +60,7 @@ try{
     minorSpirals:window.__swirl.minor,
     towerCounts:window.__swirl.perTower,
     lockDraws:window.__ammLock.draws(),
-    tailFade:fades?{min:Math.min(...fades),max:Math.max(...fades)}:null,
+    tailFade:fades?{min:fadeMin,max:fadeMax}:null,
     ringFree:window.__ammLock.objs?.every(m=>m.geometry?.type!=='TorusGeometry')??false,
     bodyColor:window.__swirl.paths?.[0]?.b?.actCol?.getHexString?.(),
     canvas:document.querySelectorAll('canvas').length,
@@ -110,7 +121,54 @@ try{
   assert.equal(busy.actual,busy.expected);
   await page.waitForTimeout(400);
   await page.screenshot({path:output+'/'+process.env.AMM_BROWSER+'-'+v.name+'-crowded-tower.png',fullPage:false});
-  facts.push({viewport:v.name,...state,closeup:junction,busy});
+  // After all original geometry screenshots, exercise the actual nearby-AMM
+  // relay → pushEvent → runEvent → visible native notification pipeline.
+  // No XRPL transaction or wallet operation: synthetic values in this local page.
+  const fixtures=await page.evaluate(()=>{
+    const seen=new Set(),pools=[];
+    for(const b of [...window.__city.bridges].sort((a,b)=>(b.p.tvl_xrp||0)-(a.p.tvl_xrp||0))){
+      const key=b.p.a+'/'+b.p.b;if(!b.p.amm||seen.has(key))continue;seen.add(key);pools.push(b.p);if(pools.length===4)break;
+    }
+    const ms=Date.UTC(2024,10,5,18,46,30),time=new Date(ms).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+    const data=[{mode:'ms',expected:time},{mode:'date',expected:time},{mode:'missing',expected:'Time unknown'},{mode:'malformed',expected:'Time unknown'}];
+    const before=window.__onLive;window.__ammTimeQA={events:[],errors:[]};
+    addEventListener('error',e=>window.__ammTimeQA.errors.push(String(e.message)));
+    window.__onLive=e=>{if(String(e.hash).startsWith('demo-time-'))window.__ammTimeQA.events.push({hash:e.hash,amm:e.pool?.amm,xrp:e.xrp,when:e.when instanceof Date?e.when.getTime():e.when,kind:e.kind});if(typeof before==='function')before(e)};
+    return pools.map((p,i)=>({...data[i],hash:'demo-time-'+data[i].mode,amm:p.amm,xrp:501+i,from:p.a,to:p.b,ms}));
+  });
+  assert.equal(fixtures.length,4);
+  const relayTimes=[];
+  for(const f of fixtures){
+    await page.evaluate(f=>{
+      const row={hash:f.hash,amm:f.amm,xrp:f.xrp,from:f.from,to:f.to,kind:'OfferCreate',arb:false,hops:1};
+      if(f.mode==='ms')row.t=f.ms;else if(f.mode==='date')row.t=new Date(f.ms);else if(f.mode==='malformed')row.t='not-a-time';
+      dispatchEvent(new CustomEvent('bc-amm-trades',{detail:{t:'ammx',x:[row]}}));
+    },f);
+    const result=await page.waitForFunction(({hash,expected,xrp})=>{
+      const q=window.__ammTimeQA,event=q.events.find(e=>e.hash===hash);
+      if(q.errors.length)return {errors:q.errors,event};
+      if(!event)return false;
+      const toast=[...document.querySelectorAll('#bcNotifyLane.on>.toast.in')].find(n=>n.textContent.includes(xrp+' XRP')&&n.textContent.includes(expected)&&n.getBoundingClientRect().width>0&&getComputedStyle(n).visibility!=='hidden'&&!n.classList.contains('bc-note-out'));
+      return toast?{event,text:toast.textContent,errors:q.errors}:false;
+    },f,{timeout:30000}).then(h=>h.jsonValue()).catch(async error=>{
+      console.error('AMM_TIME_NATIVE_DIAGNOSTIC',JSON.stringify({fixture:f,state:await page.evaluate(()=>({qa:window.__ammTimeQA,queue:window.__bcNotify?.queue?.size,quiet:window.__bcNotify?.isQuiet(),lane:document.querySelector('#bcNotifyLane')?.className,toasts:[...document.querySelectorAll('#bcNotifyLane>.toast')].map(n=>({text:n.textContent,className:n.className,rect:n.getBoundingClientRect().toJSON()}))}))}));
+      throw error;
+    });
+    assert.deepEqual(result.errors,[],'relay time display must not throw: '+JSON.stringify(result));
+    assert.equal(result.event.amm,f.amm);assert.equal(result.event.xrp,f.xrp);assert.equal(result.event.kind,'OfferCreate');
+    if(f.mode==='ms'||f.mode==='date')assert.equal(result.event.when,f.ms);
+    else if(f.mode==='missing')assert.equal(result.event.when,undefined);
+    else assert.equal(result.event.when,'not-a-time');
+    assert(result.text.includes(f.expected),JSON.stringify(result));
+    relayTimes.push({mode:f.mode,time:f.expected,text:result.text});
+    console.log('AMM relay time',v.name,JSON.stringify(relayTimes.at(-1)));
+    // shot=1 intentionally keeps notifications until the user dismisses them.
+    // Use the genuine native dismissal instead of filling the 1/2-slot lane.
+    const message=page.locator('#bcNotifyLane>.toast.in').filter({hasText:f.xrp+' XRP'});
+    if(v.mobile)await message.tap();else await message.click();
+    await page.waitForFunction(xrp=>![...document.querySelectorAll('#bcNotifyLane>.toast.in')].some(n=>n.textContent.includes(xrp+' XRP')),f.xrp,{timeout:10000});
+  }
+  facts.push({viewport:v.name,...state,closeup:junction,busy,relayTimes});
   await context.close();
  }
  assert.equal(issues.length,0,'no WebGL shader compilation errors: '+issues.join(' | ').slice(0,6000));

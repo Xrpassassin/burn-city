@@ -6,8 +6,10 @@ const UP=require('./estate-upgrade-payouts');
 const N=require('bignumber.js');
 const DAY=86400000;
 function walletRewardsReceived(db,owner,exists){
- let img=0n,xrp=0n,complete=true;const seen=new Set();
- const proof=hash=>{if(!/^[A-Fa-f0-9]{64}$/.test(hash||'')||seen.has(hash)){complete=false;return false;}seen.add(hash);return true;};
+ let img=0n,xrp=0n,monthlyImg=new N(0),rlusd=new N(0),complete=true;const seen=new Set();
+ const proof=hash=>{const key=String(hash||'').toUpperCase();if(!/^[A-F0-9]{64}$/.test(key)||seen.has(key)){complete=false;return false;}seen.add(key);return true;};
+ const positiveUnits=n=>typeof n==='string'&&/^\d+$/.test(n);
+
  if(exists('estate_hourly_payouts'))for(const r of db.prepare("SELECT delivered,tx_hash FROM estate_hourly_payouts WHERE owner=? AND state='confirmed'").all(owner)){
   if(!proof(r.tx_hash))continue;
   try{const d=JSON.parse(r.delivered);if(typeof d==='string'&&/^\d+$/.test(d))xrp+=BigInt(d);
@@ -21,13 +23,42 @@ function walletRewardsReceived(db,owner,exists){
   else{if(!/^\d+$/.test(r.amount_drops)){complete=false;continue;}xrp+=BigInt(r.amount_drops);}
  }else complete=false;
  if(exists('estate_px_payouts'))for(const r of db.prepare("SELECT amount_units,tx_hash FROM estate_px_payouts WHERE acct=? AND state='paid'").all(owner)){
-  if(proof(r.tx_hash))img+=BigInt(r.amount_units);
+  if(!positiveUnits(String(r.amount_units))){complete=false;continue;}if(BigInt(r.amount_units)>0n&&proof(r.tx_hash))img+=BigInt(r.amount_units);
  }
  if(exists('estate_pollux_xrp_payments'))for(const r of db.prepare("SELECT amount_drops,tx_hash FROM estate_pollux_xrp_payments WHERE owner=? AND state='paid'").all(owner)){
-  if(proof(r.tx_hash))xrp+=BigInt(r.amount_drops);
+  if(!positiveUnits(String(r.amount_drops))){complete=false;continue;}if(BigInt(r.amount_drops)>0n&&proof(r.tx_hash))xrp+=BigInt(r.amount_drops);
  }
- return {complete,imgUnits:complete?img.toString():null,xrpDrops:complete?xrp.toString():null,basis:'confirmed_wallet_deliveries_all_properties',netInvestmentProfit:false};
+ if(exists('estate_pollux_img_shares'))for(const r of db.prepare("SELECT img_units,carry_units,tx_hash FROM estate_pollux_img_shares WHERE owner=? AND state='paid'").all(owner)){
+  if(!positiveUnits(r.img_units)||!positiveUnits(r.carry_units)){complete=false;continue;}
+  // Zero allocations are marked paid without a wallet transaction.
+  const units=BigInt(r.img_units)+BigInt(r.carry_units);
+  if(units>0n&&proof(r.tx_hash))img+=units;
+ }
+ if(exists('estate_mp_payouts'))for(const r of readMonthlyPayments(db,owner,exists,true)){
+  if(r.state!=='paid'||!proof(r.hash)){complete=false;continue;}
+  const amount=new N(r.amount);
+  if(!amount.isFinite()||!amount.gt(0)){complete=false;continue;}
+  if(r.currency==='IMG')monthlyImg=monthlyImg.plus(amount);
+  else if(r.currency==='RLUSD')rlusd=rlusd.plus(amount);else complete=false;
+ }
+ // Keep exact monthly decimals even if that older rail paid finer than micro-IMG.
+ return {complete,imgUnits:complete?img.toString():null,imgAmount:complete?new N(img.toString()).div(1000000).plus(monthlyImg).toFixed():null,
+  xrpDrops:complete?xrp.toString():null,rlusdAmount:complete?rlusd.toFixed():null,basis:'confirmed_wallet_deliveries_all_properties',netInvestmentProfit:false};
 }
+function readMonthlyPayments(db,owner,exists,allPaid=false){
+ if(!exists('estate_mp_payouts'))return [];
+ if(!exists('estate_mp_txs')){
+  if(allPaid)return db.prepare("SELECT period,currency,amount,'unverified' state,NULL hash FROM estate_mp_payouts WHERE acct=? AND state='paid'").all(owner);
+  return [];
+ }
+ return db.prepare(`SELECT p.period,p.currency,p.amount,
+  CASE WHEN p.state='paid' AND (t.hash IS NULL OR t.state<>'validated' OR t.result IS NOT 'tesSUCCESS') THEN 'unverified' ELSE p.state END state,
+  CASE WHEN t.state='validated' AND t.result='tesSUCCESS' THEN t.hash ELSE NULL END hash
+  FROM estate_mp_payouts p LEFT JOIN estate_mp_txs t ON t.hash=p.tx_hash
+   AND t.step='payout:'||p.period||':'||p.acct||':'||p.currency
+  WHERE p.acct=? ${allPaid?"AND p.state='paid'":"ORDER BY p.period DESC,p.currency LIMIT 20"}`).all(owner);
+}
+
 function readEstatePortfolio({db,owner,now=Date.now()}){
  if(!/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(owner||'')||!Number.isSafeInteger(now)||now<0)throw Error('invalid_portfolio_request');
  const exists=name=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
@@ -64,7 +95,7 @@ function readEstatePortfolio({db,owner,now=Date.now()}){
  return {asOfMs:now,windowStartMs:from,windowHours:24,totalShareUnits,portfolioShareUnits:owned.reduce((n,p)=>n+p.share_units+(upNow.get(p.property_id)||0),0),upgradePayoutsEnabled:UP.enabled(),
   dataThroughMs:checkpoint?.scanned_through_ms||null,scannerCurrent:!!checkpoint&&now-checkpoint.scanned_through_ms<=60000,
   imgHistoryAvailable:imgAvailable,xrpHistoryAvailable:xrpAvailable,
-  walletReceived:walletRewardsReceived(db,owner,exists),
+  walletReceived:walletRewardsReceived(db,owner,exists),monthlyPayments:readMonthlyPayments(db,owner,exists),
   properties:[...rows.values()].map(p=>({...p,imgAverageHourlyUnits:imgAvailable?(BigInt(p.imgAllocated24hUnits)/24n).toString():null,xrpAverageHourlyDrops:xrpAvailable?(BigInt(p.xrpAllocated24hDrops)/24n).toString():null})),
   basis:'recorded_property_allocations_last_24h',paymentsCombinedByWallet:true,rewardsGuaranteed:false};
 }

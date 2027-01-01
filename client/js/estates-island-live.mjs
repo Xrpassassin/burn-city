@@ -1,3 +1,6 @@
+import {estatesRoadArtEnabled,ESTATES_SHARED_BRIDGE_ART,installEstatesRoadArt} from './estates-road-art.mjs';
+import { createEstateYardWorld } from './estates-yard-world.mjs';
+import { mountEstateYardUI } from './estates-yard-ui.mjs';
 // Live BURN City host integration for the public Estates Island traversal.
 import { mountEstatePrestige } from './estate-prestige-ui.mjs';
 import { trustedServer } from './trusted-server.mjs';
@@ -17,6 +20,9 @@ import { mountEstateOwnership } from './estate-ownership-ui.mjs';
 import { mountEstatePurchase } from './estate-purchase-ui.mjs';
 import { buildEstatesIslandScene } from './estates-island-scene.mjs';
 import { createEstatesIslandRenderer } from './estates-island-renderer.mjs';
+import { buildEstateExpansion } from './estates-expansion-layout.mjs';
+import { createEstatesExpansionRenderer } from './estates-expansion-renderer.mjs';
+import { issuedEstateLotVisibility } from './estates-expansion-visibility.mjs';
 import { createEstatesIslandController } from './estates-island-controller.mjs';
 import { estateWalkingGuidance } from './estates-walking-guidance.mjs';
 import { estateRoadWaypoints, estateNextWaypoint } from './estates-road-waypoints.mjs';
@@ -67,7 +73,7 @@ function makePanel() {
   return panel;
 }
 
-function addBridgeArchitecture(THREE, root) {
+function addBridgeArchitecture(THREE, root, roadArt) {
   const stone = new THREE.MeshStandardMaterial({ color: 0x343b42, roughness: .82 });
   const rail = new THREE.MeshStandardMaterial({ color: 0x7b8b91, metalness: .65, roughness: .38 });
   const glow = new THREE.MeshStandardMaterial({ color: 0x29dfff, emissive: 0x087eaa, emissiveIntensity: 1.6, metalness: .25, roughness: .3 });
@@ -90,7 +96,49 @@ function addBridgeArchitecture(THREE, root) {
   addBox('estates-gate-right-post', -205, 3.2, 193.2, .8, 6.4, .8, rail);
   addBox('estates-gate-header', -205, 6.25, 188, .9, .8, 11.2, glow);
   addBox('estates-gate-sign', -205, 7.3, 188, .45, .8, 7.2, stone);
+  if(roadArt)installEstatesRoadArt(stone,roadArt.U,ESTATES_SHARED_BRIDGE_ART,roadArt);
   root.userData.estatesBridgeMaterials = [stone,rail,glow];
+}
+
+// Only a validated automatic trip waits. Suspend all scheduling while hidden,
+// including an idle turn queued before the tab went into the background.
+export function waitForEstateArrival(ready, signal, host=window) {
+  return new Promise(resolve=>{
+    const doc=host.document;
+    let cancel;
+    function finish(allowed){
+      cancel?.();
+      doc.removeEventListener('visibilitychange',schedule);
+      host.removeEventListener('pagehide',stop);
+      signal.removeEventListener('abort',stop);
+      resolve(allowed);
+    }
+    function stop(){finish(false)}
+    function arrive(){
+      if(signal.aborted)return;
+      if(doc.hidden||!ready())return schedule();
+      finish(true);
+    }
+    function schedule(){
+      cancel?.();cancel=null;
+      if(doc.hidden||signal.aborted)return;
+      if(!ready()){
+        const id=host.requestAnimationFrame(schedule);
+        cancel=()=>host.cancelAnimationFrame(id);
+      }else if(host.requestIdleCallback){
+        const id=host.requestIdleCallback(arrive,{timeout:1000});
+        cancel=()=>host.cancelIdleCallback(id);
+      }else{
+        const id=host.setTimeout(arrive,0);
+        cancel=()=>host.clearTimeout(id);
+      }
+    }
+    if(signal.aborted)return stop();
+    signal.addEventListener('abort',stop);
+    host.addEventListener('pagehide',stop);
+    doc.addEventListener('visibilitychange',schedule);
+    schedule();
+  });
 }
 
 export async function installEstatesIslandLive({
@@ -99,7 +147,7 @@ export async function installEstatesIslandLive({
   setWalkerModel = null, buildNftLook = null, disposeNftLook = null,
   getPitch = () => 0, setPitch = () => {}, domElement = null,
   isInteractPressed = () => false,
-  cityGate = CITY_GATE,
+  cityGate = CITY_GATE, cityRevealed = null,
   onStatus = () => {}
 } = {}) {
   if (!THREE || !scene || !player?.pos || !avatar || !camera || typeof getYaw !== 'function' ||
@@ -119,11 +167,30 @@ export async function installEstatesIslandLive({
   // Resolve property deep links against the same manifest that builds the 3D lots.
   // Never trust query-supplied coordinates or property metadata.
   const requestedPropertyId = new URLSearchParams(location.search).get('estateProperty');
-  const requestedLot = requestedPropertyId ? manifest.lots.find(l => l.propertyId === requestedPropertyId) : null;
-  let targetLot=requestedLot;
+  const linkedLot = requestedPropertyId ? manifest.lots.find(l => l.propertyId === requestedPropertyId) : null;
+  let targetLot=linkedLot;
+  let pendingTrip=linkedLot&&cityRevealed?new AbortController():null;
+  function cancelTrip(){
+    if(!pendingTrip)return false;
+    pendingTrip.abort();
+    pendingTrip=null;
+    if(targetLot===linkedLot)targetLot=null;
+    return true;
+  }
 
-  const renderer = createEstatesIslandRenderer({ THREE, scene, manifest });
+  const roadQuery=new URLSearchParams(location.search);
+  const roadArt=estatesRoadArtEnabled(roadQuery,window.__cityScene)&&window.__city?.U?{U:window.__city.U,low:window.__city.TIER==='low',query:roadQuery,originX:OFFSET_X}:null;
+  const renderer = createEstatesIslandRenderer({ THREE, scene, manifest, roadArt });
   const root = renderer.root;
+  const yardWorld=createEstateYardWorld({THREE,parent:root});
+  // Fallout-style settlement builder (client/js/estates-settlement-builder.mjs): live in-world Build Mode for owned
+  // estate yards + home interiors, synced to everyone over the Estates presence WebSocket. Lazy-loaded.
+  let settlement=null;
+  import('./estates-settlement-builder.mjs').then(({installEstateSettlementBuilder})=>{
+    if(disposed)return;
+    settlement=installEstateSettlementBuilder({THREE,islandRoot:root,interiorRoot:secretInterior.root,interiorOrigin:secretInterior.origin,apiBase,domElement:domElement||renderer.domElement||document.querySelector('canvas'),camera,
+      getState:()=>({active,x:player.pos.x-OFFSET_X,z:player.pos.z,token:currentWalletToken(),interior:secretSession?{propertyId:secretSession.propertyId,roomId:secretSession.roomId}:null,presenceOpen:!!presenceSocket&&presenceSocket.readyState===1})});
+  }).catch(e=>console.warn('[Estates] settlement builder unavailable',e));
   const secretInterior=createEstatesSecretInteriorRenderer({THREE,scene});
   // Walk-in interiors are first person (t448u): eye-height camera, body hidden via player.fp,
   // centre reticle aims at doors / stairs / the design tablet. The previous view is restored on exit.
@@ -154,7 +221,9 @@ export async function installEstatesIslandLive({
   function tickHouseNight(){
     const tod=document.getElementById('tod');
     const day=tod?Number(tod.value):0;
-    renderer.setNight?.(Number.isFinite(day)?day<.42:true);
+    const isNight=Number.isFinite(day)?day<.42:true;
+    renderer.setNight?.(isNight);
+    expansionRenderer?.setNight(isNight);
   }
 
   let ownershipKnown=false,ownedPropertyIds=new Set();
@@ -167,7 +236,57 @@ export async function installEstatesIslandLive({
   renderer.upgradeModels?.then(m=>{if(!disposed)helicopters.setModels?.(m);});
   root.position.x = OFFSET_X;
   root.visible = false; // Do not expose the full island inside the city proxy.
-  addBridgeArchitecture(THREE, root);
+  addBridgeArchitecture(THREE, root, roadArt);
+  // Live dynamic outward expansion (reveal-on-settlement, phone-bounded streaming & LOD).
+  // When no expansion lots have settled, 0 blocks and 0 causeways render (0 extra draw calls).
+  const expansionIsPhone = Boolean((window.innerWidth && window.innerWidth < 768) || window.matchMedia?.('(pointer: coarse)')?.matches);
+  let expansionState = { expansionCount: 0, released: null, settledPropertyIds: [] };
+  let expansionSettledSet = new Set();
+  let expansionPlan = buildEstateExpansion({ released: {}, legacyProperties: catalog.properties || [] });
+  let expansionFetching = false, expansionRefreshAt = 0;
+  let expansionRenderer = null;
+  try {
+    if (THREE?.InstancedMesh && THREE?.Object3D) {
+      expansionRenderer = createEstatesExpansionRenderer({
+        THREE, scene: root, expansion: expansionPlan, live: true,
+        maxBlocks: expansionIsPhone ? 2 : 4,
+        lodDistance: expansionIsPhone ? 120 : 180,
+        isLotVisible: id => expansionSettledSet.has(id),
+      });
+    }
+  } catch (e) { console.warn('[estates-expansion] renderer unavailable:', e?.message || e); }
+  const expansionWalkable = (x, z, r) => expansionPlan.lots.length > 0 && expansionPlan.isWalkable(x, z, r);
+  const expansionCollisionLots = (x, z, margin) => expansionPlan.lots.length > 0
+    ? expansionPlan.collisionLots(x, z, margin).filter(l => expansionSettledSet.has(l.propertyId))
+    : [];
+  async function refreshExpansion(force = false) {
+    if (disposed || expansionFetching || (!force && Date.now() < expansionRefreshAt)) return;
+    expansionFetching = true;
+    expansionRefreshAt = Date.now() + 30000;
+    try {
+      const res = await fetch(apiBase + '/api/estates/expansion', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (disposed || !data || typeof data.released !== 'object') return;
+      const ids = Array.isArray(data.settledPropertyIds) ? data.settledPropertyIds : [];
+      const nextSettled = new Set(ids);
+      const nextPlan = buildEstateExpansion({
+        released: data.expansionCount > 0 ? data.released : {},
+        legacyProperties: catalog.properties || [],
+      });
+      expansionState = data;
+      expansionSettledSet = nextSettled;
+      expansionPlan = nextPlan;
+      if (expansionRenderer) {
+        const vis = issuedEstateLotVisibility(ids);
+        expansionRenderer.syncState({
+          expansion: expansionPlan,
+          isLotVisible: vis,
+          position: active ? { x: player.pos.x - OFFSET_X, z: player.pos.z, radius: expansionIsPhone ? 140 : 220 } : null,
+        });
+      }
+    } catch {} finally { expansionFetching = false; }
+  }
   // Low-cost property locator: one emissive marker and a pulsing ring, attached
   // to the authoritative lot position in island-local coordinates.
   let selectedLotBeacon=null;
@@ -256,6 +375,7 @@ export async function installEstatesIslandLive({
     const row = document.createElement('div'); row.className='actions';
     for (const action of actions) {
       const b=document.createElement('button'); b.textContent=action.label;
+      if(action.yard){b.dataset.estateYard='';b.hidden=!yardWorld.enabled;}
       if(action.primary)b.className='primary';
       b.addEventListener('click',action.run); row.appendChild(b);
     }
@@ -360,6 +480,7 @@ export async function installEstatesIslandLive({
       [{label:'Navigate to property',primary:true,run:()=>{const lot=manifest.lots.find(l=>l.id===property.lotId);if(lot){targetLot=lot;if(selectedLotBeacon){selectedLotBeacon.group.position.set(lot.position.x,.4,lot.position.z);selectedLotBeacon.group.visible=active;}if(guidanceHud)guidanceHud.style.display='block';hidePanel();}}},
        showHomeAllowed(property.propertyId)?{label:'Tour this show home',primary:true,run:()=>void enterSecretRoom(property.propertyId,'home',{tour:true})}:
         {label:'Enter home · owner or invited guest',primary:true,run:()=>void enterSecretRoom(property.propertyId,'home')},
+       ...(catalogued?[{label:'Edit yard',yard:true,run:()=>void openYard(property)}]:[]),
        {label:'Explore other private rooms',run:()=>void openSecretRoomMenu(property.propertyId)},
        {label:'Board estate helicopter',run:()=>void boardEstateHelicopter(property.propertyId)},
        {label:'Hangar logbook & customization',run:()=>showEstateHangar(property.propertyId)},
@@ -438,7 +559,7 @@ export async function installEstatesIslandLive({
   };
   let runSpeed = 4.5;
   const controller = createEstatesIslandController({
-    manifest, actor:localActor, camera:localCamera,
+    manifest, actor:localActor, camera:localCamera, yardBlocks:yardWorld.blocks,expansionWalkable,expansionCollisionLots,
     input:({dt,yaw,moveX,moveZ}) => {
       return {delta:islandMoveDelta({dt,yaw,moveX,moveZ},runSpeed)};
     },
@@ -473,6 +594,69 @@ export async function installEstatesIslandLive({
   let verifiedAppearances=[],previewProperty=null,previewLevel=null,lastAppearanceFetch=0,appearanceFetching=false;
   let verifiedFreeStyles=[],stylePreviewProperty=null,stylePreview=null,lastFreeStyleFetch=0,freeStyleFetching=false;
   let lastOwnershipFetch=0,ownershipFetching=false,ownershipRefreshQueued=false;
+  let yardTray=null,yardOpening=false,yardZones=false,yardFetching=false,yardRefreshAt=0,yardGeneration=0;
+  async function refreshYards(){
+    if(!active||disposed||yardFetching||Date.now()<yardRefreshAt)return;
+    yardFetching=true;yardRefreshAt=Date.now()+20000;
+    const generation=yardGeneration;
+    try{
+      const res=await fetch(apiBase+'/api/estates/yards',{cache:'no-store',signal:AbortSignal.timeout(8000)});
+      if(!res.ok)return;
+      const world=await res.json();
+      if(world.enabled===false)yardRefreshAt=Infinity;
+      if(world.enabled&&!yardZones){
+        const zones=await fetch(new URL('../data/estates-yard-zones-v1.json',import.meta.url),{signal:AbortSignal.timeout(8000)});
+        if(!zones.ok)return;
+        yardWorld.setZones(await zones.json());yardZones=true;
+      }
+      if(active&&!disposed&&generation===yardGeneration){
+        yardWorld.setWorld(world);
+        renderer.setYardUpgradeMoves?.(yardWorld.upgradeMovesMap(),yardWorld.zones);
+        const yardButton=panel.querySelector('[data-estate-yard]');
+        if(yardButton)yardButton.hidden=!yardWorld.enabled;
+      }
+    }catch{}finally{yardFetching=false;}
+  }
+  async function yardRequest(propertyId,token,payload){
+    const res=await fetch(apiBase+'/api/estates/yard'+(payload?'':'?'+new URLSearchParams({propertyId})),{
+      cache:'no-store',method:payload?'POST':'GET',signal:AbortSignal.timeout(9000),
+      headers:{authorization:'Bearer '+token,'content-type':'application/json'},
+      ...(payload?{body:JSON.stringify({propertyId,...payload})}:{})
+    });
+    const result=await res.json();
+    if(token!==currentWalletToken())throw Error('Your wallet changed. Reopen the editor.');
+    if(!res.ok||!result.ok)throw Error({
+      yard_revision_conflict:'This yard changed in another session. Reopen the editor to load the latest build.',
+      property_owner_required:'Only the owning wallet can edit this yard.',
+      sign_in_with_xaman:'Sign in with the owning wallet to edit.',
+      invalid_yard:'That layout no longer fits. Check your unlocked space.',
+      yard_grid_changed:'The build grid changed. Refresh BURN City and try again.'
+    }[result.error]||'The yard is unavailable. Try again shortly.');
+    return result;
+  }
+  async function openYard(property){
+    if(!active||disposed||yardTray||yardOpening)return;
+    const id=property.propertyId,token=currentWalletToken(),yard=yardWorld.yardFor(id);
+    if(!yard)return;
+    if(!token){showPanel('EDIT YARD','Sign in with the owning Xaman wallet to build here.',[{label:'Back',run:()=>showLotInspection(property)}]);return;}
+    const generation=yardGeneration;yardOpening=true;
+    try{
+      const initial=await yardRequest(id,token);
+      if(!active||disposed||generation!==yardGeneration||secretSession||flightSession)return;
+      if(document.pointerLockElement)document.exitPointerLock?.();
+      hidePanel();worldPrompt.hide();
+      yardTray=mountEstateYardUI({yard,initial,onPreview:(ghost,props,opts)=>{yardWorld.setPreview(id,ghost,props,opts);if(opts?.upgradeMoves){const m=yardWorld.upgradeMovesMap();if(opts.upgradeMoves.length)m.set(id,opts.upgradeMoves);else m.delete(id);renderer.setYardUpgradeMoves?.(m,yardWorld.zones);}},
+        save:async payload=>{
+          if(!active||token!==currentWalletToken())throw Error('Reconnect your owning wallet and reopen the editor.');
+          const updated=await yardRequest(id,token,payload);
+          yardGeneration++;yardRefreshAt=0;void refreshYards();
+          return updated;
+        },
+        onClose:()=>{yardTray=null;yardWorld.setPreview();renderer.setYardUpgradeMoves?.(yardWorld.upgradeMovesMap(),yardWorld.zones);}
+      });
+    }catch(e){if(active&&!disposed&&generation===yardGeneration)showPanel('EDIT YARD',e.message,[{label:'Back',run:()=>showLotInspection(property)}]);}
+    finally{yardOpening=false;}
+  }
   let lastTycoonFetch=0,tycoonFetching=false,verifiedTycoonProperties=[];
   async function refreshTycoon(force=false){
     if(disposed||tycoonFetching||(!force&&Date.now()-lastTycoonFetch<30000))return;
@@ -533,6 +717,7 @@ export async function installEstatesIslandLive({
       if(!response.ok)return;const result=await response.json();
       if(disposed||!Array.isArray(result.properties))return;
       verifiedAppearances=result.properties;
+      renderer.setYardLevels(verifiedAppearances);
       applyAppearance();
     }catch{}finally{appearanceFetching=false;}
   }
@@ -1075,6 +1260,7 @@ export async function installEstatesIslandLive({
         presenceTimer=setInterval(()=>{if(socket.readyState===WebSocket.OPEN&&active)socket.send(JSON.stringify({t:'p',x:player.pos.x-OFFSET_X,y:player.pos.y,z:player.pos.z,r:avatar.rotation.y}));},125);
       };
       socket.onmessage=event=>{let msg;try{msg=JSON.parse(event.data);}catch{return;}
+        if(msg.type==='estate_settlement_update'){settlement?.applyLive(msg);return;}   // live settlement edits from any owner
         if(msg.t==='w'&&msg.instanceId===instanceId&&Array.isArray(msg.peers)){clearPeers();for(const peer of msg.peers)updatePeer(peer.id,peer);}
         else if(msg.t==='j'||msg.t==='p')updatePeer(msg.id,msg);
         else if(msg.t==='k')setPeerLook(msg.id,msg.lk);   // a peer switched body (Settings > Player) or NFT
@@ -1110,6 +1296,7 @@ export async function installEstatesIslandLive({
   }
   async function enterIsland(destinationPropertyId=null) {
     if (disposed || active || entering) return false;
+    cancelTrip();
     void refreshAppearance(true);void refreshOwnership(true);void refreshTycoon(true);
     entering=true; hidePanel();
     let admission;
@@ -1121,7 +1308,7 @@ export async function installEstatesIslandLive({
       if(disposed){void leaseRequest('leave',{leaseToken:admission.leaseToken},true).catch(()=>{});return;}
     } catch(error) {
       if(!disposed) showPanel('ESTATES CONNECTION FAILED','The island could not be reached. You are still in BURN City.',
-        [{label:'Retry entry',primary:true,run:typeof destinationPropertyId==='string'?()=>teleportToProperty(destinationPropertyId):enterIsland},{label:'Not now',run:hidePanel}]);
+        [{label:'Retry entry',primary:true,run:typeof destinationPropertyId==='string'?()=>teleportToProperty(destinationPropertyId):()=>enterIsland()},{label:'Not now',run:hidePanel}]);
       onStatus({state:'entry-failed',message:String(error?.message||error)});
       return false;
     } finally { entering=false; }
@@ -1136,6 +1323,8 @@ export async function installEstatesIslandLive({
     returnPosition = {x:player.pos.x,y:player.pos.y,z:player.pos.z};
     returnCamera = {position:camera.position.clone(),quaternion:camera.quaternion.clone()};
     active=true; root.visible=true; islandControls(true); nearCityGate=false; hidePanel(); directoryButton.style.display='block';
+    yardRefreshAt=0;void refreshYards();
+    expansionRefreshAt=0;void refreshExpansion(true);
     if(root.userData.propertyDeepLinkHint)root.userData.propertyDeepLinkHint.style.display='none';
     exitButton.style.display='block';
     hideCityScene();
@@ -1196,7 +1385,7 @@ export async function installEstatesIslandLive({
     if(secretSession)leaveSecretInterior(false);
     if(flightSession)endHelicopterFlight(true,false);
     fadeHold();
-    active=false; root.visible=false; hidePanel(); controllerRef.dispose();islandControls(false);worldPrompt.hide();interiorHud.hide();
+    yardGeneration++; active=false; root.visible=false; hidePanel(); controllerRef.dispose();yardTray?.close();islandControls(false);worldPrompt.hide();interiorHud.hide();
     if(guidanceHud)guidanceHud.style.display='none';
     if(selectedLotBeacon)selectedLotBeacon.group.visible=false;
     exitButton.style.display='none'; directoryButton.style.display='none'; directoryOpen=false;
@@ -1225,12 +1414,18 @@ export async function installEstatesIslandLive({
       if(near&&!nearCityGate) {
         nearCityGate=true;
         showPanel('ESTATES ISLAND','Enter the public island neighborhood from the Estates entrance.',
-          [{label:'Enter Estates Island',primary:true,run:enterIsland},{label:'Not now',run:hidePanel}],
+          [{label:'Enter Estates Island',primary:true,run:()=>enterIsland()},{label:'Not now',run:hidePanel}],
           'Explicit entry · public paths · private lots remain permission-controlled.');
       } else if(!near&&nearCityGate) { nearCityGate=false; hidePanel(); }
       if(edge&&near) { enterIsland(); return true; }
       return false;
     }
+    void refreshYards();
+    void refreshExpansion();
+    yardWorld.tick(player.pos.x-OFFSET_X,player.pos.z);
+    settlement?.tick();
+    if(expansionPlan.lots.length>0)expansionRenderer?.update({x:player.pos.x-OFFSET_X,z:player.pos.z},{radius:expansionIsPhone?140:220});
+    if(yardTray)return true;
     renderer.tickUpgrades?.(dt);
     tickHouseNight();
     if(secretSession)return tickSecretInterior(dt,moveForward,moveSide,running,desiredDelta,edge);
@@ -1259,7 +1454,7 @@ export async function installEstatesIslandLive({
     // Rebuild controller after its previous instance was disposed on exit.
     if(!controllerRef.isActive) {
       controllerRef=createEstatesIslandController({
-        manifest,actor:localActor,camera:localCamera,
+        manifest,actor:localActor,camera:localCamera,yardBlocks:yardWorld.blocks,expansionWalkable,expansionCollisionLots,
         input:({dt,yaw,moveX,moveZ})=>({delta:islandMoveDelta({dt,yaw,moveX,moveZ},runSpeed)}),
         cameraLookAt:target=>camera.lookAt(target.x+OFFSET_X,target.y,target.z),
         cameraDistance:7,cameraHeight:2.6,lookHeight:1.25,
@@ -1310,15 +1505,15 @@ export async function installEstatesIslandLive({
     return true;
   }
   // Public island is rendered at the city offset, with a continuous bridge; the city-side interaction is explicit.
-  if (requestedLot) {
+  if (linkedLot) {
     const hint=document.createElement('aside');
     hint.id='bcEstatePropertyHint';
     hint.style.cssText='position:fixed;right:12px;top:72px;z-index:1100;max-width:min(330px,85vw);padding:12px;border:1px solid #ffbd68aa;border-radius:12px;background:#101925ed;color:#f4e8d6;font:13px/1.45 system-ui';
     const heading=document.createElement('strong');heading.textContent='Estates property location';
     const body=document.createElement('p');
-    body.textContent=requestedLot.address+' · '+requestedLot.district+'. Travel directly to the public approach outside this home.';
-    const travel=document.createElement('button');travel.textContent='Teleport to property';travel.addEventListener('click',()=>void teleportToProperty(requestedLot.propertyId));
-    const close=document.createElement('button');close.textContent='Dismiss';close.addEventListener('click',()=>hint.remove());
+    body.textContent=linkedLot.address+' · '+linkedLot.district+'. Travel directly to the public approach outside this home.';
+    const travel=document.createElement('button');travel.textContent='Teleport to property';travel.addEventListener('click',()=>void teleportToProperty(linkedLot.propertyId));
+    const close=document.createElement('button');close.textContent='Dismiss';close.addEventListener('click',()=>{cancelTrip();hint.remove()});
     hint.append(heading,body,travel,close);document.body.append(hint);
     // Arrival is outside the home; admission and private access remain enforced.
     root.userData.propertyDeepLinkHint=hint;
@@ -1336,13 +1531,14 @@ export async function installEstatesIslandLive({
     tick,
     teleportToProperty,
     frameProperty,
-    returnToCity(){if(disposed||!active)return false;leaveIsland();return true;},
+    returnToCity(){if(disposed)return false;if(!active)return cancelTrip();leaveIsland();return true;},
     enterFromCity(){if(disposed||active||entering)return false;void enterIsland();return true;},
     dispose(){
       if(disposed)return false;
+      cancelTrip();
       if(secretSession)leaveSecretInterior(false);
       if(flightSession)endHelicopterFlight(true,false);
-      disposed=true; firstPerson.exit(); islandControls(false);releaseLease(); restoreCityScene(); window.__estatesCityPresencePaused=false;window.__cityNet?.setPaused(false); hidePanel(); worldPrompt.dispose(); interiorHud.dispose(); exitButton.remove(); directoryButton.remove(); controllerRef.dispose(); renderer.dispose();secretInterior.dispose();fade.remove();helicopters.dispose();flightHud.remove();window.removeEventListener('keydown',pilotKeyDown);window.removeEventListener('keyup',pilotKeyUp);window.removeEventListener('blur',releasePilotInput);document.removeEventListener('visibilitychange',onPilotVisibility);
+      disposed=true; settlement?.dispose(); yardTray?.close();yardWorld.dispose();expansionRenderer?.dispose();firstPerson.exit(); islandControls(false);releaseLease(); restoreCityScene(); window.__estatesCityPresencePaused=false;window.__cityNet?.setPaused(false); hidePanel(); worldPrompt.dispose(); interiorHud.dispose(); exitButton.remove(); directoryButton.remove(); controllerRef.dispose(); renderer.dispose();secretInterior.dispose();fade.remove();helicopters.dispose();flightHud.remove();window.removeEventListener('keydown',pilotKeyDown);window.removeEventListener('keyup',pilotKeyUp);window.removeEventListener('blur',releasePilotInput);document.removeEventListener('visibilitychange',onPilotVisibility);
       for(const mat of root.userData.estatesBridgeMaterials??[])mat.dispose?.();
       root.userData.propertyDeepLinkHint?.remove(); guidanceHud?.remove();
       if(selectedLotBeacon){selectedLotBeacon.group.removeFromParent();for(const g of selectedLotBeacon.geometries)g.dispose();for(const m of selectedLotBeacon.materials)m.dispose();}
@@ -1353,12 +1549,24 @@ export async function installEstatesIslandLive({
     get interiorActive(){return active&&!!secretSession;},
     get manifest(){return manifest;}
   });
+  // Publish manual actions before waiting. A gate click, return or dismissal
+  // consumes the pending trip even if the player then leaves the island.
   window.__estatesIslandLive=api;
+  let requestedLot=linkedLot;
+  if(pendingTrip){
+    const proceed=await waitForEstateArrival(cityRevealed,pendingTrip.signal);
+    if(!proceed||!pendingTrip)requestedLot=null;
+  }
+  pendingTrip=null;
+  if(disposed)return api;
   // Read-only browser diagnostic to distinguish missing deploys from failed scene activation.
   const estateIsland=document.documentElement.dataset.estateIsland||'burn-city-estates-island';
+  window.__estatesExpansionDiagnostics=Object.freeze({get stats(){return expansionRenderer?.getStats()??null;},get expansionCount(){return expansionState.expansionCount||0;},get revealMode(){return 'settled_only';},get isPhone(){return expansionIsPhone;}});
   window.__estatesIslandDiagnostics=Object.freeze({build:'estates-entry-20261026-pr300',scene:estateIsland,lake:'continuous-ring',get loaded(){return !disposed},get active(){return active},get visible(){return root.visible}});
   onStatus({state:'ready',catalogProperties:catalog.properties?.length??0,lotAnchors:manifest.lots.length,publicTraversal:true,privateAccess:'permission-gated'});
-  void refreshOwnership(true);
+  // Deep-link entry already starts the public read in enterIsland. Keep
+  // the initial read for ordinary startup and unavailable approaches.
   if(requestedLot)await teleportToProperty(requestedLot.propertyId);
+  if(!lastOwnershipFetch)void refreshOwnership(true);
   return api;
 }

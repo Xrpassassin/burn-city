@@ -1,10 +1,12 @@
+import { solidFootprint } from './zombies-solid-footprint.mjs';
 // Burn City Arena: Zombie Survival map layer (zones, doors, wall-buys, mystery box, perk machines) + interaction prompts.
 // Built once from the server's layout; per-frame work is just visibility toggles + a few transforms. No lights, no textures
 // beyond small canvas labels, so it stays cheap on phones and Safari.
 import * as THREE from 'three';
 import { addRefineryEnv, woodTex } from './codenv.js';
 import {addZombiesRoomDressing} from './zombies-room-dressing.mjs';
-import {addZombiesRuinedArchitecture} from './zombies-ruined-architecture.mjs';
+import {addZombiesRuinedArchitecture,zombieConcreteScan} from './zombies-ruined-architecture.mjs';
+import {addZombiesIncidentAtmosphere} from './zombies-map-incident.mjs';
 import {addZombiesWreckage} from './zombies-wreckage.mjs';
 import {addZombiesBioContainment} from './zombies-bio-containment.mjs';
 import {zombieWallFireDecision} from './zombies-room-dressing-plan.mjs';
@@ -41,9 +43,28 @@ export function createCodWorld(scene, L, { low = false } = {}) {
       boxV(WX(c) - 1, WX(e) + 1, 0, H, WZ(r) - 1, WZ(r) + 1, wallBot, wallTop); c = e + 1; } }
   for (const w of L.windows) { const x = w.x, z = w.z; boxV(x - 1, x + 1, 0, 0.6, z - 1, z + 1, wallBot, wallTop); boxV(x - 1, x + 1, 2.5, H, z - 1, z + 1, wallBot, wallTop);   // window opening 0.6..2.5 m
     if (w.ax === 'x') { boxV(x - 1, x - 0.75, 0.6, 2.5, z - 1, z + 1, wallBot, wallTop); boxV(x + 0.75, x + 1, 0.6, 2.5, z - 1, z + 1, wallBot, wallTop); } else { boxV(x - 1, x + 1, 0.6, 2.5, z - 1, z - 0.75, wallBot, wallTop); boxV(x - 1, x + 1, 0.6, 2.5, z + 0.75, z + 1, wallBot, wallTop); } }
-  for (const [c0, c1, r0, r1, h, st] of L.obst) { if (st === 'rocket' || st === 'spinner') continue; const [b, t] = STY[st] || STY.pillar; boxV(WX(c0) - (st === 'pillar' ? 0.6 : 0.95), WX(c1) + (st === 'pillar' ? 0.6 : 0.95), 0, h, WZ(r0) - (st === 'pillar' ? 0.6 : 0.95), WZ(r1) + (st === 'pillar' ? 0.6 : 0.95), C2.setHex(b).clone(), new THREE.Color(t)); }
-  const wg = g(new THREE.BufferGeometry()); wg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); wg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); wg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  const wallMat = basic(0xffffff, { vertexColors: true, map: TEX('wall') }); root.add(new THREE.Mesh(wg, wallMat));
+  function surfaceGeometry(name, material) {
+    if(!pos.length)return;
+    const mesh=new THREE.Mesh(g(new THREE.BufferGeometry()),material); mesh.name=name;
+    mesh.geometry.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+    mesh.geometry.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
+    mesh.geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    root.add(mesh); pos.length=col.length=uv.length=0;
+  }
+  // The same solid wall faces get concrete; crates and machines keep their old material.
+  // No separate visual walls, new blockers, or physics surfaces.
+  const wallMat=basic(0xffffff,{vertexColors:true,map:zombieConcreteScan() || TEX('wall')});
+  const obstacleMat=basic(0xffffff,{vertexColors:true,map:TEX('wall')});
+  surfaceGeometry('zombies-structural-walls',wallMat);
+  for (const solid of L.obst) {
+    const [, , , , h, st] = solid;
+    const { x0,x1,z0,z1 } = solidFootprint(L,solid);
+    const [b,t] = STY[st] || STY.pillar;
+    // The launch platform/spin well get a visible collision base underneath their landmark.
+    const base = st === 'rocket' ? .64 : st === 'spinner' ? .48 : h;
+    boxV(x0,x1,0,base,z0,z1,C2.setHex(b).clone(),new THREE.Color(t));
+  }
+  surfaceGeometry('zombies-structural-obstacles',obstacleMat);
   // ===== upper level (the Gantry): taller outer walls with vents, steel catwalk slabs, ramps, guard rails, outside ledges for the vent crawlers =====
   let slabMat = null, upLabel = null; const upFlame = new Set();
   if (UP) { const A = { pos: [], uv: [], col: [] }, S = { pos: [], uv: [], col: [] }, RL = { pos: [], col: [] }, cA = new THREE.Color(), steelB = new THREE.Color(0x1c1a1c), steelT = new THREE.Color(0x4a4448), railC = new THREE.Color(0xd8901c), railD = new THREE.Color(0x5a3a10);
@@ -84,7 +105,7 @@ export function createCodWorld(scene, L, { low = false } = {}) {
     const uz = L.zones[UP.zone]; if (uz) { upLabel = label(uz.n, uz.col, 512, low ? 5 : 6.8); const [c0, c1, r0, r1] = uz.r; upLabel.position.set((WX(c0) + WX(c1)) / 2, H2 + 1.4, (WZ(r0) + WZ(r1)) / 2); upLabel.material.opacity = 0.8; root.add(upLabel); }
     for (let r = 0; r < GH; r++) for (let c = 0; c < GW; c++) if (UG[r][c] === -1) upFlame.add(r * GW + c); }
   // time of day + weather for procedural maps (classic map: env null, unchanged look)
-  const ENV = L.env, LF = !ENV ? 1 : ENV.tod === 'day' ? 1.3 : ENV.tod === 'dusk' ? 0.95 : 0.62; wallMat.color.setScalar(LF);
+  const ENV = L.env, LF = !ENV ? 1 : ENV.tod === 'day' ? 1.3 : ENV.tod === 'dusk' ? 0.95 : 0.62; wallMat.color.setScalar(LF * 1.23); obstacleMat.color.setScalar(LF);
   const SKY = !ENV ? null : L.kind === 'cosmodrome' ? [0x1a0804, 0x2a1008, 16, 130] : ENV.tod === 'day' ? [0x9a8a76, 0x7a6a58, 20, 115] : ENV.tod === 'dusk' ? [0x3a160a, 0x2e140a, 14, 95] : [0x020208, 0x050409, 9, 68];
   // floors: one plane per room, tinted by the room's colour (dark until opened); glowing trim line along the top of every wall
   const floors = L.zones.map((z, i) => { if (z.lv) return null; const [c0, c1, r0, r1] = z.r, fw = (c1 - c0 + 1) * CELL, fh = (r1 - r0 + 1) * CELL, fgeo = new THREE.PlaneGeometry(fw, fh).rotateX(-Math.PI / 2), fu = fgeo.attributes.uv; for (let k = 0; k < fu.count; k++) fu.setXY(k, fu.getX(k) * fw / 6, fu.getY(k) * fh / 6); const m = new THREE.Mesh(g(fgeo), basic(0x101010, { map: TEX('floor') }));
@@ -155,6 +176,7 @@ export function createCodWorld(scene, L, { low = false } = {}) {
   // seeded wall-mounted dressing works for handcrafted and random layouts,
   // but never changes the server grid, collision, zombie spawns or exits.
   const roomDressing=addZombiesRoomDressing(root,L,{low,g,basic});
+  const incident=addZombiesIncidentAtmosphere(root,L,{low,g,basic});
   // Broken wall-anchored roof panels, cable runs and actual-boardable-window
   // glass. Reuses original geometry/material pools and CC0 scan. Cosmetic only.
   const ruinedArchitecture=addZombiesRuinedArchitecture(root,L,{low,g,basic});
@@ -264,7 +286,7 @@ export function createCodWorld(scene, L, { low = false } = {}) {
     const rg = g(new THREE.BufferGeometry()); rg.setAttribute('position', new THREE.BufferAttribute(rpos, 3)); const rm = new THREE.LineBasicMaterial({ color: 0x9ab4d0, transparent: true, opacity: 0.45, depthWrite: false }); mats.push(rm); rain = new THREE.LineSegments(rg, rm); rain.frustumCulled = false; root.add(rain); }
   function tickEnv(dt) { if (rain) { for (let k = 0; k < RN; k++) { const j = k * 6; let y = rpos[j + 1] - dt * 22; if (y < 0) y += 14; rpos[j + 1] = y; rpos[j + 4] = y - 0.7; } rain.geometry.attributes.position.needsUpdate = true;
       if ((nextBolt -= dt) <= 0) { flash = 1; nextBolt = 5 + Math.random() * 11; } }
-    flash = Math.max(0, flash - dt * 4); if (SKY) { const f = flash > 0.05 && Math.sin(flash * 40) > -0.3 ? flash : 0; scene.background.setHex(SKY[0]).lerp(new THREE.Color(0xdfe8ff), f * 0.7); scene.fog.color.setHex(SKY[1]).lerp(new THREE.Color(0xc8d4ff), f * 0.6); wallMat.color.setScalar(LF * (1 + f * 1.4)); } }
+    flash = Math.max(0, flash - dt * 4); if (SKY) { const f = flash > 0.05 && Math.sin(flash * 40) > -0.3 ? flash : 0; scene.background.setHex(SKY[0]).lerp(new THREE.Color(0xdfe8ff), f * 0.7); scene.fog.color.setHex(SKY[1]).lerp(new THREE.Color(0xc8d4ff), f * 0.6); wallMat.color.setScalar(LF * 1.23 * (1 + f * 1.4)); obstacleMat.color.setScalar(LF * (1 + f * 1.4)); } }
   // ===== Night Shift radio quest: the flare console (fixed per map) + the glowing part that's out right now =====
   const QITEM = [null, { n: 'Valve Wheel', c: 0x7affff }, { n: 'Igniter Fuse', c: 0xffe14a }, { n: "Foreman's Key Card", c: 0xff6ad0 }, { n: 'Beacon Battery', c: 0x6aff7a }, { n: 'Signal Flare', c: 0xff3a2a }];
   let qState = null, myIdQ = 0, qCon = null, qLit = 0; const qItem = new THREE.Group(), qGlow = basic(0x7affff), qBeamM = basic(0x7affff, { transparent: true, opacity: 0.25, blending: add, depthWrite: false, side: THREE.DoubleSide });
@@ -284,6 +306,7 @@ export function createCodWorld(scene, L, { low = false } = {}) {
   const near = (me, x, z, r = 3, lv = 0) => Math.hypot(me.x - x, me.z - z) <= r && Math.abs((me.y || 0) - lv * UH) < 1.6;
   let t = 0;
   return {
+    zombieIncidentAtmosphere:incident.stats,
     zombieRoomDressing:()=>({sites:roomDressing.sites.length,drawCalls:roomDressing.drawCalls,instances:roomDressing.instances||0}),
     zombieBioContainment:()=>({sites:bioContainment.sites.length,
       drawCalls:bioContainment.drawCalls,instances:bioContainment.instances,
@@ -313,7 +336,7 @@ export function createCodWorld(scene, L, { low = false } = {}) {
       plank.count = pi;
       plank.instanceMatrix.needsUpdate = true; if (plank.instanceColor) plank.instanceColor.needsUpdate = true; if (!m) return; const [open, spot, st] = m;
       if (slabMat) slabMat.color.setScalar((((open >> UP.zone) & 1) ? 1 : 0.45) * LF * (1 + flash * 1.5)); floors.forEach((f, i) => f && f.material.color.setHex(0x2a2320).lerp(f.userData.c, 0.09).multiplyScalar(((open >> i) & 1 ? 0.75 : 0.25) * LF * (1 + flash * 1.5)));
-      const pw = m[3] ?? 1; if (PW) { lever.rotation.x = pw ? -0.9 : 0.9; pwLight.material.color.setHex(pw ? 0x40ff70 : (Math.sin(t * 6) > 0 ? 0xff2a10 : 0x400804)); }
+      const pw = m[3] ?? 1; incident.update(dt,pw); if (PW) { lever.rotation.x = pw ? -0.9 : 0.9; pwLight.material.color.setHex(pw ? 0x40ff70 : (Math.sin(t * 6) > 0 ? 0xff2a10 : 0x400804)); }
       for (const p of perks) { p.userData.strip.material.color.set(pw ? p.userData.col : '#222'); if (p.userData.h) p.userData.h.visible = !!pw; }
       for (const [k, f] of furn.entries()) f.material.color.setRGB(1, 0.35 + 0.15 * Math.sin(t * 9 + k * 2) + 0.1 * Math.sin(t * 23 + k), 0.05);
       L.doors.forEach((d, i) => { doors[i].visible = !(((open >> d.a) & 1) && ((open >> d.b) & 1)); });
@@ -365,7 +388,12 @@ export function createCodWorld(scene, L, { low = false } = {}) {
       }
       let n = 0; for (let v = perkBits; v; v >>= 1) n += v & 1;
       for (let i = 0; i < L.perks.length; i++) { const k = L.perks[i]; if (near(me, k.x, k.z, 3, k.lv || 0)) return perkBits & (1 << i) ? { t: `${k.name} (owned)`, c: 0, no: 1 } : n >= L.maxPerks ? { t: `Max ${L.maxPerks} perks`, c: 0, no: 1 } : { t: `${k.name}: ${k.desc}`, c: k.cost }; }
+      const relay=L.moonRelay;
+      if(relay && pw && Math.abs(me.y||0)<1.1) {
+        if(((open>>relay.console.zone)&1) && near(me,relay.console.x,relay.console.z,2)) return {t:'Relay 04: listen',c:0};
+        if(m[5]>0 && ((open>>relay.pad.zone)&1) && near(me,relay.pad.x,relay.pad.z,2)) return {t:'Launch Pad: hear the return signal',c:0};
+      }
       return null; },
-    dispose() { cosmo?.dispose(); wreckage.dispose(); bioContainment.dispose(); ruinedArchitecture.dispose(); const hemi = scene.children.find(c => c.isHemisphereLight); if (hemi && hemi.userData.prev) { hemi.intensity = hemi.userData.prev.i; hemi.color.setHex(hemi.userData.prev.c); hemi.groundColor.setHex(hemi.userData.prev.g); }  for (const tr of enemyTracers) { tr.line.geometry.dispose(); tr.line.material.dispose(); } enemyTracers.length = 0; if (SKY) scene.background.setHex(0x050208); mm.remove(); scene.remove(root); root.traverse(o => { if (o.isSprite) { o.material.map.dispose(); o.material.dispose(); } }); for (const x of mats) x.dispose(); for (const x of geos) x.dispose(); },
+    dispose() { incident.dispose(); cosmo?.dispose(); wreckage.dispose(); bioContainment.dispose(); ruinedArchitecture.dispose(); const hemi = scene.children.find(c => c.isHemisphereLight); if (hemi && hemi.userData.prev) { hemi.intensity = hemi.userData.prev.i; hemi.color.setHex(hemi.userData.prev.c); hemi.groundColor.setHex(hemi.userData.prev.g); }  for (const tr of enemyTracers) { tr.line.geometry.dispose(); tr.line.material.dispose(); } enemyTracers.length = 0; if (SKY) scene.background.setHex(0x050208); mm.remove(); scene.remove(root); root.traverse(o => { if (o.isSprite) { o.material.map.dispose(); o.material.dispose(); } }); for (const x of mats) x.dispose(); for (const x of geos) x.dispose(); },
   };
 }

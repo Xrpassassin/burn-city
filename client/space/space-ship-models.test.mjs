@@ -46,8 +46,9 @@ function view(g, i) {
   const bv = g.json.bufferViews[i];
   return Buffer.from(g.bin.subarray(bv.byteOffset || 0, (bv.byteOffset || 0) + bv.byteLength));   // copy: aligned typed-array views
 }
-const BUDGET = { 'ships.glb': { hero: 3000, other: 2600, total: 28000, tex: 1024, heroNormal: true, bytes: 1_400_000 },
-  'ships-lo.glb': { hero: 1300, other: 2000, total: 15000, tex: 512, heroNormal: false, bytes: 700_000 } };
+// Dec 26 2026: +2 player hulls (striker, zenith) raised the pack budget (was 28k tris / 1.4 MB and 15k / 700 kB)
+const BUDGET = { 'ships.glb': { hero: 3000, other: 2600, total: 28500, tex: 1024, heroNormal: true, bytes: 1_520_000 },
+  'ships-lo.glb': { hero: 1300, other: 2000, total: 16500, tex: 512, heroNormal: false, bytes: 760_000 } };
 const report = {};
 for (const [file, B] of Object.entries(BUDGET)) {
   const g = glb(file), J = g.json;
@@ -72,7 +73,7 @@ for (const [file, B] of Object.entries(BUDGET)) {
     // real length (node dequantise scale × accessor bounds along z) is a sensible ship size, nose axis = z
     const node = J.nodes.find(x => x.mesh === J.meshes.indexOf(mesh)), pa = J.accessors[p.attributes.POSITION], sc = node.scale || [1, 1, 1];
     const len = (pa.max[2] - pa.min[2]) * sc[2] * (pa.normalized ? 1 / 32767 : 1);
-    assert.ok(len > 10 && len < 34, `${mesh.name} length ${len.toFixed(1)}`);
+    assert.ok(len > 10 && len < 36, `${mesh.name} length ${len.toFixed(1)}`);
   }
   assert.ok(sigs.size <= 2, file + ' material signatures ' + [...sigs]);
   assert.ok(total <= B.total, `${file} total ${total} tris`);

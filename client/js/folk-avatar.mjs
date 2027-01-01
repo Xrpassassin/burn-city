@@ -1,14 +1,18 @@
-import { createFolkMotion, folkClip } from './folk-motion.mjs';
-import { BASIC_MODEL } from './wardrobe-catalog.mjs';
+import { createFolkMotion } from './folk-motion.mjs';
+import { folkClip, isFolkLocomotion } from './folk-gait.mjs';
+import { BASIC_MODEL, freeHumanLook } from './wardrobe-catalog.mjs';
 
 // The same skinned rig and clips as Vael Ithren. Host experiences retain their own physics and input.
-export function mountFolkAvatar(root, { model = BASIC_MODEL, height = 2, yaw = 0, offset = [0, 0, 0], seated = false, fallback } = {}) {
-  let hero, motion, disposed = false, visible = true;
+// look (optional, NPCs): { sex, skin, hair, hairCol, armor } overrides on top of the model's free look, e.g. a robed
+// scribe ({ armor: 'scribes_mantle' }) or a grey-haired surveyor; players never pass it.
+export function mountFolkAvatar(root, { model = BASIC_MODEL, height = 2, yaw = 0, offset = [0, 0, 0], seated = false, fallback, look = null, onReady } = {}) {
+  const base = freeHumanLook(model) ?? {}, { race = model } = base, sex = look?.sex ?? base.sex ?? 'm', skin = look?.skin ?? base.skin ?? 0;
+  let hero, motion, disposed = false, visible = true, previousGait = 'Idle';
   fallback?.(false, 'loading');
   import('../undercroft/hero.js').then(async ({ Hero, loadFolk }) => {
-    const assets = await loadFolk(['m']);
+    const assets = await loadFolk([sex]);
     if (disposed) return;
-    hero = new Hero(assets, { race: model, sex: 'm', armor: 'leather_cuirass' });
+    hero = new Hero(assets, { race, sex, skin, armor: 'leather_cuirass', ...(look ? { hair: look.hair, hairCol: look.hairCol, armor: look.armor || 'leather_cuirass' } : {}) });
     motion = createFolkMotion(hero);
     hero.root.name = 'folk-avatar';
     hero.root.position.fromArray(offset);
@@ -18,9 +22,11 @@ export function mountFolkAvatar(root, { model = BASIC_MODEL, height = 2, yaw = 0
     hero.blob.visible = false;
     root.add(hero.root);
     hero.play(seated ? '2H_Melee_Idle' : 'Idle');
+    onReady?.(hero);
   }).catch(() => { if (!disposed) fallback?.(visible, 'missing'); });
   return {
     get ready() { return Boolean(hero); },
+    get hero() { return hero; },
     poseWeb(anchor, hand, out, dt) {
       return Boolean(visible && motion?.grip(anchor, hand, out, dt));
     },
@@ -32,7 +38,8 @@ export function mountFolkAvatar(root, { model = BASIC_MODEL, height = 2, yaw = 0
     update(dt, state, speed, { verticalSpeed = 0 } = {}) {
       if (!hero || !visible) return;
       const step = Number.isFinite(dt) ? Math.max(0, Math.min(.1, dt)) : 0;
-      const [clip, strideSpeed] = folkClip(state, speed, seated);
+      const [clip, strideSpeed] = folkClip(state, speed, seated, previousGait);
+      previousGait = !seated && isFolkLocomotion(state) ? clip : 'Idle';
       motion.restore();
       hero.play(clip, { speed: strideSpeed && Number.isFinite(speed) ?
         Math.max(.65, Math.min(2.4, speed / strideSpeed)) : 1 });

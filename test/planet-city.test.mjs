@@ -1,3 +1,4 @@
+import '../client/js/planet-entry-policy.test.mjs'; // Also run the route-recovery regression in existing planet CI.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {cityGraph,loadPlanetCity,planetUrl} from '../client/js/planet-city.mjs';
@@ -32,4 +33,16 @@ test('solar travel uses a direct city route and returns to BURN City by leaving 
  assert.equal(planetUrl('https://example.com/?pos=5&game=test&q=low&planetary=1','sui','starline').href,'https://example.com/?q=low&city=sui&arrival=starline');
  assert.equal(planetUrl('https://example.com/?city=sui&q=low','xrpl','orbit').href,'https://example.com/?q=low&arrival=orbit');
  assert.equal(planetUrl('https://example.com/','unlisted','starline'),null);
+});
+
+test('ranked cities have stable, separated outer plots across all eight districts', async()=>{
+ const {rankedPlanetPlots}=await import('../client/js/planet-city.mjs');
+ const positions=rankedPlanetPlots(50);
+ assert.equal(positions.length,42);
+ assert.equal(new Set(positions.map(x=>x.parent)).size,8);
+ assert.deepEqual(rankedPlanetPlots(10),positions.slice(0,10));
+ for(let i=0;i<positions.length;i++)for(let j=i+1;j<positions.length;j++){
+  const a=positions[i],b=positions[j];
+  assert.ok(Math.hypot(a.x-b.x,a.z-b.z)>74,'avoid overlapping maximum minor tower plots');
+ }
 });

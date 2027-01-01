@@ -57,7 +57,7 @@ try {
   await page.waitForFunction(() => window.__citySpace.gof && window.__citySpace.mmo, null, { timeout: 60000 });
   assert.equal(await page.evaluate(() => window.__citySpace.gof.stats().resident), null, 'no sector assets allocated before entering orbit');
   await press(page.locator('#bcMoveGamesOpen'));
-  await press(page.locator('#bcMgGamesTab'));
+
   await press(page.locator('[data-game=space-rpg]'));
   await page.waitForFunction(() => window.__citySpace.roam.toSpace(), null, { timeout: 60000 });
   async function inspect(id) {

@@ -1,0 +1,55 @@
+name: Native city meadow geometry
+on:
+  pull_request:
+    paths:
+      - 'client/js/city-nature-render*'
+      - 'client/js/city-nature-plan*'
+      - 'scripts/city-nature-art-browser.mjs'
+      - '.github/workflows/city-nature-art-native.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  nature-art-native:
+    strategy:
+      matrix:
+        view: [desktop, phone]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - run: npm ci --ignore-scripts
+      - run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Matching original and candidate meadow art, navigation and low-tier cost
+        env:
+          DRY_RUN: 'true'
+          PORT: '8398'
+          BURN_JOB_IN_SERVER: 'false'
+          XRPL_WSS: ws://127.0.0.1:1
+          ECO_NO_WS: '1'
+          MARKET_HOLOGRAM: '0'
+          BURN_UNIVERSE_PILOT: '1'
+          NATURE_DEVICE: ${{ matrix.view }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/city-nature"
+          export TMPDIR="$RUNNER_TEMP/city-nature" TMP="$RUNNER_TEMP/city-nature" TEMP="$RUNNER_TEMP/city-nature"
+          export DATA_DIR=$(mktemp -d "$TMPDIR/data.XXXXXX")
+          guard=./scripts/city-officer-mart-visit-local-only.cjs
+          node --require "$guard" scripts/city-preview-server.cjs >"$TMPDIR/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8398/health >/dev/null
+          NATURE_SHOTS="$RUNNER_TEMP/city-nature/shots" node --require "$guard" scripts/city-nature-art-browser.mjs http://127.0.0.1:8398
+          kill -0 "$pid"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: city-nature-art-${{ matrix.view }}
+          path: |
+            ${{ runner.temp }}/city-nature/shots
+            ${{ runner.temp }}/city-nature/server.log
+          if-no-files-found: ignore

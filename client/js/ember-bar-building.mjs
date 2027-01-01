@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { emberLot, LOT } from './ember-bar-lot.mjs';
 import { PAD } from './city-space-core.mjs';
+import { emberStoneEnabled, paintEmberStone, paintEmberStoneLegacy, EMBER_STONE_SIZE, applyEmberStoneDaylight } from './ember-stone-art.mjs';
 
 const Q = new URLSearchParams(location.search);
 const EB = window.__emberBarBuilding = { ready: false, error: null };
@@ -73,7 +74,11 @@ function init() {
   const planks = tex(512, 512, (g, w, h) => { for (let i = 0; i < 16; i++) { const k = 132 + rnd() * 28 | 0; g.fillStyle = `rgb(${k + 8},${k * .8 | 0},${k * .6 | 0})`; g.fillRect(0, i * 32, w, 32); g.fillStyle = '#0d0704'; g.fillRect(0, i * 32, w, 3);
     for (let j = 0; j < 30; j++) { g.fillStyle = `rgba(10,5,2,${.1 + rnd() * .15})`; g.fillRect(rnd() * w, i * 32 + 4 + rnd() * 26, 20 + rnd() * 120, 1.5); } } });
   const shingles = tex(256, 256, (g, w, h) => { g.fillStyle = '#140b0a'; g.fillRect(0, 0, w, h); for (let r = 0; r < 8; r++) for (let k = 0; k < 8; k++) { const v = 34 + rnd() * 26 | 0; g.fillStyle = `rgb(${v + 22},${v * .5 | 0},${v * .42 | 0})`; g.fillRect(k * 32 + (r % 2) * 16 + 1, r * 32 + 1, 30, 29); g.fillStyle = '#0a0504'; g.fillRect(k * 32 + (r % 2) * 16, r * 32 + 26, 32, 5); } });
-  const stoneT = tex(256, 256, (g, w, h) => { g.fillStyle = '#17130f'; g.fillRect(0, 0, w, h); for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) { const v = 52 + rnd() * 30 | 0; g.fillStyle = `rgb(${v},${v * .92 | 0},${v * .84 | 0})`; g.fillRect(k * 64 + (r % 2) * 32 + 3, r * 64 + 3, 58, 58); } });
+  const stoneT = tex(EMBER_STONE_SIZE, EMBER_STONE_SIZE, (g, w, h) => {
+    paintEmberStoneLegacy(g, w, h, rnd);
+    if (emberStoneEnabled(Q)) paintEmberStone(g);
+  });
+  stoneT.name = 'ember-bar-masonry';
   const M = {
     wall: new THREE.MeshStandardMaterial({ map: planks, roughness: .8, metalness: 0, emissive: new THREE.Color(0x1c0c04), emissiveIntensity: 0 }),
     beam: new THREE.MeshStandardMaterial({ color: 0x2a190e, roughness: .8, metalness: 0 }),
@@ -88,6 +93,7 @@ function init() {
     sign: new THREE.MeshBasicMaterial({ map: signTex(), color: new THREE.Color(1.25, 1.25, 1.25) }),
     hang: new THREE.MeshBasicMaterial({ map: hangTex(), side: THREE.DoubleSide })
   };
+  if (emberStoneEnabled(Q)) applyEmberStoneDaylight(M.stone,c.U);
   const parts = new Map(); const add = (geo, mat, px, py, pz, ry = 0, rx = 0, rz = 0) => { const g = geo.index ? geo.toNonIndexed() : geo.clone(); g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(px, py, pz), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(1, 1, 1))); if (!parts.has(mat)) parts.set(mat, []); parts.get(mat).push(g); };
   const box = (w, h, d, mat, px, py, pz, ry = 0) => add(new THREE.BoxGeometry(w, h, d), mat, px, py, pz, ry);
   // box with world-scaled UVs (planks/stone keep a constant size on every face)
@@ -193,4 +199,5 @@ if (Q.get('emberbar') !== '0') (function wait(n = 0) {
   const c = window.__city;
   if (c && c.S && c.C && c.N && c.streets && c.colliders && window.__setBurnMode) { try { init(); } catch (e) { EB.error = String(e && e.stack || e).slice(0, 300); console.warn('ember bar building disabled', e); } }
   else if (n < 240) setTimeout(() => wait(n + 1), 500);
+  else EB.error = 'city not ready';
 })();

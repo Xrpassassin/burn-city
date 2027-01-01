@@ -1,0 +1,24 @@
+name: Chain cities burn/LP split
+on:
+  pull_request:
+    paths:
+      - 'server/city-burn-split*.js'
+      - 'tools/city-burn-split/**'
+      - 'tools/city-claim-rehearsal/**'
+      - 'tools/native-sales-rehearsal/**'
+      - '.github/workflows/city-burn-split.yml'
+permissions:
+  contents: read
+jobs:
+  accounting:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # Pure accounting / idempotency / switch tests (no chain, no network, no keys)
+      - run: node server/city-burn-split.test.js
+      - run: node --test tools/city-claim-rehearsal/*.test.cjs tools/native-sales-rehearsal/*.test.cjs
+      # Chain rehearsal scripts are run by hand (local validators / devnet / testnet); CI only parses them
+      - run: for f in tools/city-burn-split/*.mjs; do node --check "$f"; done

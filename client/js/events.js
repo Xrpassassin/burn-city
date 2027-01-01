@@ -5,6 +5,7 @@
 import { pooledNpc, routeJobNpc, jobEvent, cityNpcNavigation } from './npc-life-adapters.mjs';
 import { makeGait, stepGait } from './npc-gait.mjs';
 import { buildPerson, poseAt, partMatrices, footDrop, applyPose } from './npc-limbs.mjs';
+import { addRealPerson } from './npc-real-looks.mjs';
 import * as THREE from 'three';
 import { notify } from './notify-lane.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -60,10 +61,33 @@ function route(G, a, b) {   // Dijkstra -> polyline of points
 function lane(pts, off) { return pts.map((p, i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1; return { x: p.x - dz / l * off, z: p.z + dx / l * off }; }); }
 
 // ------------------------------------------------------------ models
+// Static +Z fascia. Depths measured from the cab face (EMS stripe projects 10 mm).
+function cabFront(fire) {
+  const nose = fire ? 4.5 : 3.11, glass = fire ? 4.5 : 3;
+  const w = fire ? 2.4 : 2.1, y = fire ? 1.34 : 1.11;
+  const grille = w * .46, h = fire ? .86 : .52;
+  const steel = 0xb6bec2, rubber = 0x242d36, enamel = fire ? 0xc8201a : 0xf4f4f2;
+  const parts = [
+    box(w, fire ? .24 : .18, .07, 0, .64, nose - .008, steel),
+    box(grille, h, .04, 0, y, nose - .003, steel),
+    box(grille - .08, h - .08, .03, 0, y, nose + .006, 0x131a20),
+    box(.075, fire ? .66 : .56, .04, 0, fire ? 2.42 : 1.77, glass, enamel),
+    box(w - .1, .065, .04, 0, fire ? 2.715 : 2.015, glass + .004, enamel),
+  ];
+  for (const row of [-1.5, -.5, .5, 1.5])
+    parts.push(box(grille - .08, .032, .02, 0, y + row * (h - .08) / 5, nose + .016, 0x82909a));
+  for (const side of [-1, 1]) {
+    const x = side * w * .36;
+    parts.push(box(.46, .25, .04, x, y, nose - .003, rubber),
+      box(.29, .16, .02, x - side * .045, y, nose + .015, 0xfff3ce),
+      box(.065, .16, .02, x + side * .155, y, nose + .015, 0xf69328));
+  }
+  return parts;
+}
 const MODELS = {
   police: () => merge([box(1.85, .55, 4.6, 0, .55, 0, 0xf2f4f6), box(1.87, .3, 1.6, 0, .6, 0, 0x14161a), box(1.6, .5, 2.2, 0, 1.05, -.2, 0x10141c), box(1.62, .05, 2.1, 0, 1.31, -.2, 0xf2f4f6), box(1.9, .12, .12, 0, .45, 2.33, 0x222222), ...wheels([-.9, .9], [-1.45, 1.45])]),
-  fire: () => merge([box(2.4, 1.6, 2.6, 0, 1.3, 3.2, 0xc8201a), box(2.3, .7, 2.4, 0, 2.4, 3.3, 0x14181f), box(2.5, 2.0, 6.2, 0, 1.5, -1.3, 0xc8201a), box(2.52, .14, 6.22, 0, 1.0, -1.3, 0xf2f0e6), box(.5, .3, 6.6, -.45, 2.7, -1.1, 0xc0c4ca), box(.5, .3, 6.6, .45, 2.7, -1.1, 0xc0c4ca), ...Array.from({ length: 9 }, (_, i) => box(1.3, .08, .08, 0, 2.86, -4.1 + i * .75, 0xc0c4ca)), ...wheels([-1.15, 1.15], [3.2, -2.6, -3.6], .5)]),
-  ambulance: () => merge([box(2.1, 1.0, 1.8, 0, 1.0, 2.2, 0xf4f4f2), box(2.0, .6, 1.4, 0, 1.75, 2.3, 0x10141c), box(2.2, 2.3, 3.8, 0, 1.45, -.6, 0xf4f4f2), box(2.22, .3, 3.82, 0, 1.1, -.6, 0xd8241a), box(2.22, .3, 1.82, 0, 1.1, 2.2, 0xd8241a), ...wheels([-1, 1], [2.1, -1.6], .42)]),
+  fire: () => merge([box(2.4, 1.6, 2.6, 0, 1.3, 3.2, 0xc8201a), box(2.3, .7, 2.4, 0, 2.4, 3.3, 0x14181f), box(2.5, 2.0, 6.2, 0, 1.5, -1.3, 0xc8201a), box(2.52, .14, 6.22, 0, 1.0, -1.3, 0xf2f0e6), box(.5, .3, 6.6, -.45, 2.7, -1.1, 0xc0c4ca), box(.5, .3, 6.6, .45, 2.7, -1.1, 0xc0c4ca), ...Array.from({ length: 9 }, (_, i) => box(1.3, .08, .08, 0, 2.86, -4.1 + i * .75, 0xc0c4ca)), ...wheels([-1.15, 1.15], [3.2, -2.6, -3.6], .5), ...cabFront(true)]),
+  ambulance: () => merge([box(2.1, 1.0, 1.8, 0, 1.0, 2.2, 0xf4f4f2), box(2.0, .6, 1.4, 0, 1.75, 2.3, 0x10141c), box(2.2, 2.3, 3.8, 0, 1.45, -.6, 0xf4f4f2), box(2.22, .3, 3.82, 0, 1.1, -.6, 0xd8241a), box(2.22, .3, 1.82, 0, 1.1, 2.2, 0xd8241a), ...wheels([-1, 1], [2.1, -1.6], .42), ...cabFront(false)]),
 };
 const LIGHTBAR = { police: [.95, 1.42, -.2, 1.3], fire: [1.0, 3.25, 3.4, 2.1], ambulance: [.9, 2.65, 1.1, 1.8] };
 const PCOL = { cop: [0x1a2a4a, 0x10182a, 0x1a2a4a, 0x0c0e14], fire: [0xc8a24a, 0x2a2a2a, 0xffd23a, 0x14100a], medic: [0x2a6ad8, 0x1a2a4a, 0xf4f4f2, 0x14161a], suspect: [0x3a3a3a, 0x202020, 0x202020, 0x101010], fan: [0xe0a030, 0x22252b, 0x22252b, 0x16181e] };
@@ -121,9 +145,14 @@ function build() {
   const limbGeo = kind => { const T = limbT[kind] || (limbT[kind] = (() => { const b = buildPerson(PCOL[kind], { colored, box }), g = merge(b.geos);
     return { g, part: b.part, rest: g.attributes.position.array.slice(), restN: g.attributes.normal.array.slice() }; })());
     const g = T.g.clone(); g.attributes.position.setUsage(THREE.DynamicDrawUsage); g.attributes.normal.setUsage(THREE.DynamicDrawUsage); return { g, T }; };
-  function spawnPerson(kind, x, z) { const identity = pooledNpc(kind), safe = cityNpcNavigation().stand({x,z}) || {x,z}; x=safe.x; z=safe.z; jobEvent(identity.mind,'work','incident:'+kind); if (GAIT_ON) { const L = limbGeo(kind), m = new THREE.Mesh(L.g, pmat); m.position.set(x, 0, z); grp.add(m); const p = { kind, m, mind: identity.mind, identity, x, z, tgt: null, sp: identity.mind?.profile.pace || 1.6, ph: Math.random() * 6, limb: L }; people.push(p); return p; }
+  // Real bodies (npc-real-looks.mjs): when the citizens module is up, each role is played by a scanned person drawn in
+  // the crowd's own VAT/rig pools; the primitive mesh below stays as the hidden mover (and the ?npcs=classic look).
+  let seq = 0;
+  function spawnPerson(kind, x, z) { const p = spawnPrim(kind, x, z), real = addRealPerson(kind, (seq++ * 7919 + Math.floor(Math.random() * 1e4)) | 0, { x: p.m.position.x, z: p.m.position.z, yaw: p.m.rotation.y });
+    if (real) { p.real = real; p.m.visible = false; } return p; }
+  function spawnPrim(kind, x, z) { const identity = pooledNpc(kind), safe = cityNpcNavigation().stand({x,z}) || {x,z}; x=safe.x; z=safe.z; jobEvent(identity.mind,'work','incident:'+kind); if (GAIT_ON) { const L = limbGeo(kind), m = new THREE.Mesh(L.g, pmat); m.position.set(x, 0, z); grp.add(m); const p = { kind, m, mind: identity.mind, identity, x, z, tgt: null, sp: identity.mind?.profile.pace || 1.6, ph: Math.random() * 6, limb: L }; people.push(p); return p; }
     if (!pgeo[kind]) pgeo[kind] = person(kind); const m = new THREE.Mesh(pgeo[kind], pmat); m.position.set(x, 0, z); grp.add(m); const p = { kind, m, mind: identity.mind, identity, x, z, tgt: null, sp: identity.mind?.profile.pace || 1.6, ph: Math.random() * 6 }; people.push(p); return p; }
-  function removePerson(p) { if(p.navigation)cityNpcNavigation().cancel(p.navigation); p.identity?.release(); grp.remove(p.m); if (p.limb) p.limb.g.dispose(); const i = people.indexOf(p); if (i >= 0) people.splice(i, 1); }
+  function removePerson(p) { if(p.navigation)cityNpcNavigation().cancel(p.navigation); p.identity?.release(); if (p.real) { p.real.remove(); p.real = null; } grp.remove(p.m); if (p.limb) p.limb.g.dispose(); const i = people.indexOf(p); if (i >= 0) people.splice(i, 1); }
 
   // ---------- scene props: fires, crime markers, crowds, fireworks
   const fireMat = flameMaterial(c.U), flameGeo = (() => { const a = new THREE.PlaneGeometry(1, 1.6).translate(0, .8, 0), b = a.clone().rotateY(Math.PI / 2); return mergeGeometries([a, b]); })();
@@ -166,7 +195,12 @@ function build() {
     if (v.i >= v.path.length - 1) { v.path = null; if (v.state === 'out') { v.state = 'scene'; v.onArrive && v.onArrive(v); } else if (v.state === 'back') park(v); }
   }
   const UNIT_LEN = { police: 4.6, fire: 8.6, ambulance: 6 };
-  EV.units = () => vehicles.filter(v => v.state !== 'parked').map(v => ({ x: v.g.position.x, z: v.g.position.z, siren: !!(v.siren && v.state === 'out'), len: UNIT_LEN[v.kind] || 5, kind: v.kind }));   // traffic.mjs: cars pull over for sirens, never drive into a unit
+  // INFAMOUS pursuit cruisers (infamous-police.mjs) reuse this road graph, the police model and its
+  // already-compiled materials, and join EV.units so traffic pulls over for their sirens too.
+  EV.extraUnits = [];
+  EV.policeKit = { grp, geo: geos.police, mat, blue, red, lightbar: LIGHTBAR.police, nodes: G.nodes.filter(n => G.main[n.id]),
+    route: (x0, z0, x1, z1) => { const pts = route(G, nearestNode(G, x0, z0), nearestNode(G, x1, z1)); return pts ? lane(pts, window.__traffic && window.__traffic.on ? .3 : 1.3) : null; } };
+  EV.units = () => vehicles.filter(v => v.state !== 'parked').map(v => ({ x: v.g.position.x, z: v.g.position.z, siren: !!(v.siren && v.state === 'out'), len: UNIT_LEN[v.kind] || 5, kind: v.kind })).concat(EV.extraUnits);   // traffic.mjs: cars pull over for sirens, never drive into a unit
   EV.yieldAt = (x, z) => { for (const v of vehicles) if (v.siren && v.state === 'out') { const p = v.g.position; if (Math.abs(p.x - x) < 28 && Math.abs(p.z - z) < 28) return true; } return false; };
 
   // ---------- incident location: a sidewalk spot near a district (or a given point)
@@ -227,6 +261,16 @@ function build() {
     }, k * 700);
     toast(`🎆 Fireworks over ${d.name}${chg(d) > 0 ? ` · market +${chg(d).toFixed(1)}%` : ''}`); EV.fireworks = (EV.fireworks || 0) + 1; return true;
   }
+  // NPC takedowns (npc-takedown.mjs): send a parked ambulance to a knocked-out person; two medics walk over on arrival.
+  // finish() sends the crew + ambulance home (the patient is drawn by the takedown runtime). null = none free.
+  EV.ambulanceRun = (x, z) => {
+    const v = vehicles.find(q => q.kind === 'ambulance' && q.state === 'parked'); if (!v) return null;
+    const run = { v, arrived: false, done: false, at: () => v.g.position };
+    if (!dispatch(v, x, z, veh => { veh.sp = 18; run.arrived = true; const p = veh.g.position; veh.crew = [spawnPerson('medic', p.x + 1.2, p.z), spawnPerson('medic', p.x - 1.2, p.z)]; veh.crew.forEach((cp, i) => cp.tgt = { x: x + (i ? -.8 : .8), z: z + .6 }); })) return null;
+    v.sp = 26;   // lights and sirens: a knocked-out person is picked up in ~20 s from most of the city
+    run.finish = () => { if (run.done) return; run.done = true; v.onArrive = null; v.sp = 18; v.crew.forEach(removePerson); v.crew = []; goHome(v); };
+    return run;
+  };
   EV.trigger = (type, name) => { const d = name && c.N ? c.N[name] : null; return ({ crime: () => crime(d), fire: () => fire(d, 'test'), medical, show, fireworks: () => fireworks(d) })[type]?.(); };
 
   // ---------- live feed: large sells start fires in the sold token's district
@@ -281,7 +325,7 @@ function build() {
       if (!p.tgt) g.yaw = p.m.rotation.y;   // standing: other code (suspect, performer) owns the facing
       const r = stepGait(g, q.x, q.z, to.x, to.z, p.sp, dt);
       if (cityNpcNavigation().segment(q,r)) { q.x = r.x; q.z = r.z; } else if(p.navigation) { p.navigation.status='blocked';p.navigation.retry=performance.now()+1500; } q.y = r.y; p.m.rotation.order = 'YXZ'; p.m.rotation.set(r.pitch, r.yaw, r.roll);
-      if (p.limb) {   // limbs from the same distance-driven phase; the legs' own reach sets the height (no extra bob)
+      if (p.limb && !p.real) {   // limbs from the same distance-driven phase; the legs' own reach sets the height (no extra bob)
         const cam = window.__city?.C?.position, far = cam && (cam.x - q.x) ** 2 + (cam.z - q.z) ** 2 > 70 * 70;
         if (!far || !p.posed) { const w = Math.min(1, g.v / .8), mats = partMatrices(poseAt(g.ph, w), p.mats), L = p.limb.T;
           p.mats = mats; applyPose(p.limb.g, L.rest, L.restN, L.part, mats, -footDrop(mats, L.rest, L.part)); p.posed = true; }
@@ -315,6 +359,8 @@ function build() {
         if (a.t > 70) { a.crowd.forEach(removePerson); removePerson(a.perf); EV.active.splice(i, 1); }
       }
     }
+    // real bodies follow their movers (the footfall bob is the scan's own walk; only the street-show hop lifts them)
+    for (const p of people) if (p.real) { const q = p.m.position; p.real.x = q.x; p.real.z = q.z; p.real.y = q.y > .08 ? q.y : 0; p.real.yaw = p.m.rotation.y; }
     // fireworks particles
     for (let i = fwPool.length - 1; i >= 0; i--) { const f = fwPool[i]; f.t += dt; const P = f.p.geometry.attributes.position; for (let j = 0; j < f.vel.length / 3; j++) { f.vel[j * 3 + 1] -= 9.8 * dt * .4; P.setXYZ(j, P.getX(j) + f.vel[j * 3] * dt, P.getY(j) + f.vel[j * 3 + 1] * dt, P.getZ(j) + f.vel[j * 3 + 2] * dt); } P.needsUpdate = true; f.p.material.opacity = Math.max(0, 1 - f.t / 2.2); if (f.t > 2.2) { grp.remove(f.p); f.p.geometry.dispose(); fwPool.splice(i, 1); } }
   }

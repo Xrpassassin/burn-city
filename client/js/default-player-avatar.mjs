@@ -1,3 +1,4 @@
+import { isWolfModel, mountFireWolf } from './fire-wolf-avatar.mjs';
 import { wardrobeModel } from './wardrobe-catalog.mjs';
 import { mountFolkAvatar } from './folk-avatar.mjs';
 import * as THREE from 'three';
@@ -15,6 +16,8 @@ const MODEL_FILES = Object.freeze({
 // Flip these on only when the optimized glTFs are committed beside this loader.
 const MODEL_AVAILABLE = Object.freeze({ thirdPerson: true, thirdPersonLod: true, firstPerson: true });
 const sources = new Map();
+const FIREKEEPER_FILES=Object.freeze({firekeeperNear:'burned-knight-local-near.glb',firekeeperFar:'burned-knight-local-far.glb'});
+const firekeeperRoot=new URL('../assets/nft-avatars/prototypes/',import.meta.url);
 
 function isPhoneQuality() {
   try {
@@ -35,9 +38,9 @@ function loaderFor(variant) {
 }
 
 function loadModel(variant) {
-  if (!MODEL_AVAILABLE[variant]) return Promise.resolve(null);
+  if (!MODEL_AVAILABLE[variant] && !FIREKEEPER_FILES[variant]) return Promise.resolve(null);
   if (!sources.has(variant)) sources.set(variant, loaderFor(variant).loadAsync(
-    new URL(MODEL_FILES[variant], assetRoot).href
+    new URL(FIREKEEPER_FILES[variant]||MODEL_FILES[variant],FIREKEEPER_FILES[variant]?firekeeperRoot:assetRoot).href
   ).then(gltf => {
     const clips = new Map(gltf.animations.map(clip => [clip.name, clip]));
     let skinned = false;
@@ -95,34 +98,51 @@ const mounted = new WeakMap();
 // model: 'gas-mask-guy' (default) | 'hover-mage' (rigless floating robe, client/js/hover-mage-avatar.mjs; third person only).
 export function mountDefaultPlayerAvatar(root, {
   height = 2, yaw = 0, offset = [0, 0, 0], seated = false,
-  variant = 'thirdPerson', lod = false, tint, fallback, model = 'gas-mask-guy'
+  variant = 'thirdPerson', lod = false, tint, fallback, model = 'gas-mask-guy', firekeeper = false, onFirekeeperVisual
 } = {}) {
-  if (wardrobeModel(model) && variant === 'thirdPerson') return mountFolkAvatar(root, { height, yaw, offset, seated, fallback, model });
-  if (wardrobeModel(model)) return { update() {}, dispose() {}, setVisible() {} };
-  if (model === 'hover-mage' && variant === 'thirdPerson') return mountHoverMage(root, { height, yaw, offset, seated, lod, fallback });
+  if (!firekeeper && isWolfModel(model) && variant === 'thirdPerson') return mountFireWolf(root, { model, height, yaw, offset, seated, lod, fallback });
+  if (!firekeeper && isWolfModel(model)) return { update() {}, dispose() {}, setVisible() {} };
+  if (!firekeeper && wardrobeModel(model) && variant === 'thirdPerson') return mountFolkAvatar(root, { height, yaw, offset, seated, fallback, model });
+  if (!firekeeper && wardrobeModel(model)) return { update() {}, dispose() {}, setVisible() {} };
+  if (!firekeeper && model === 'hover-mage' && variant === 'thirdPerson') return mountHoverMage(root, { height, yaw, offset, seated, lod, fallback });
   if (mounted.has(root)) return mounted.get(root);
   let visual, mixer, clips, actions = null, disposed = false, hidden = false, requestedLod = !!lod;
-  let phase = 0, seatAction = null;
+  let phase = 0, seatAction = null, visualGeneration=0, lastState='Idle', lastSpeed=undefined;
   let webBones = {};
   const webBase = new Map();
   const webShoulder = new THREE.Vector3(), webChild = new THREE.Vector3(), webDirection = new THREE.Vector3();
   const webWorld = new THREE.Quaternion(), webParent = new THREE.Quaternion(), webTurn = new THREE.Quaternion();
-  const weights = { Idle: 1, Walk: 0, Run: 0, Sprint: 0, Air: 0 }, target = {};
-  const using = () => (variant === 'thirdPerson' && requestedLod && MODEL_AVAILABLE.thirdPersonLod) ? 'thirdPersonLod' : variant;
+  const weights = { Idle: 1, Walk: 0, Run: 0, Sprint: 0, Air: 0, ...(firekeeper?{Ride:0,Sit:0}:{} ) }, target = {};
+  const using = () => firekeeper?(requestedLod?'firekeeperFar':'firekeeperNear'):(variant === 'thirdPerson' && requestedLod && MODEL_AVAILABLE.thirdPersonLod) ? 'thirdPersonLod' : variant;
 
+  function releaseFirekeeperVisual(){if(!firekeeper||!visual)return;onFirekeeperVisual?.(null);const skeletons=new Set(),mats=new Set();visual.traverse(n=>{if(n.isSkinnedMesh)skeletons.add(n.skeleton);if(n.isMesh)for(const m of Array.isArray(n.material)?n.material:[n.material])mats.add(m);});mats.forEach(m=>m?.dispose?.());skeletons.forEach(sk=>sk.dispose());}
+  function loadCurrent(){
+    const expected=using(),ticket=++visualGeneration;
+    return loadModel(expected).then(asset=>{
+      if(disposed||ticket!==visualGeneration||expected!==using())return;
+      if(asset){attach(asset);return;}
+      // A failed far load cannot retain expensive near geometry unbounded.
+      // A failed near load may safely retain its already-slim far visual.
+      if(visual&&requestedLod){
+        mixer?.stopAllAction();mixer?.uncacheRoot(visual);releaseFirekeeperVisual();root.remove(visual);
+        visual=mixer=actions=seatAction=null;
+      }
+      if(!visual)fallback?.(true,'missing');
+    });
+  }
   function attach(asset) {
     if (disposed || !asset || hidden) return;
     if (seated && !(asset.clips.get('Ride')?.duration > 0) && !(asset.clips.get('Sit')?.duration > 0)) return;
     if (visual) {
       mixer?.stopAllAction();
       if (mixer) mixer.uncacheRoot(visual);
-      root.remove(visual);
+      releaseFirekeeperVisual();root.remove(visual);
       visual = mixer = actions = seatAction = null;
     }
     visual = clone(asset.scene);
     cloneMaterials(visual);
     applyTint(visual, tint);
-    visual.name = 'gas-mask-guy';
+    visual.name = firekeeper?'firekeeper-burned-knight-visual':'gas-mask-guy';
     visual.scale.setScalar(height / 1.8);
     // The exports face -Z (the shared walker's forward) since the skin bind fix (fix_bind.mjs), so
     // only the mode's yaw is applied.
@@ -143,7 +163,7 @@ export function mountDefaultPlayerAvatar(root, {
     else {
       // Every gait clip plays at once; weights pick the mix. Locomotion clips are scrubbed by phase.
       actions = {};
-      for (const name of ['Idle', ...LOCOMOTION, 'Air']) {
+      for (const name of ['Idle', ...LOCOMOTION, 'Air', ...(firekeeper?['Ride','Sit']:[])]) {
         const clip = clips.get(name) || (name === 'Sprint' ? clips.get('Run') : name === 'Air' ? null : clips.get('Walk'));
         if (!clip || Object.values(actions).some(a => a.getClip() === clip)) continue;
         const action = mixer.clipAction(clip, visual);
@@ -152,7 +172,8 @@ export function mountDefaultPlayerAvatar(root, {
         actions[name] = action;
       }
     }
-    handle.update(0);
+    if(firekeeper)handle.update(0,lastState,lastSpeed);else handle.update(0);
+    if(firekeeper)onFirekeeperVisual?.(visual,requestedLod?'far':'near');
     fallback?.(false);
   }
 
@@ -185,6 +206,7 @@ export function mountDefaultPlayerAvatar(root, {
     // state: 'Idle' | 'Walk' | 'Run' (legacy hint) | 'Air' / 'Jump' (airborne).
     // speed (world units/s, optional): real ground speed; it alone picks Walk / Run / Sprint.
     update(dt, state = 'Idle', speed) {
+      if(firekeeper){lastState=state;lastSpeed=speed;}
       if (!mixer || !clips) return;
       for (const [bone, quat] of webBase) bone.quaternion.copy(quat);
       webBase.clear();
@@ -194,6 +216,7 @@ export function mountDefaultPlayerAvatar(root, {
       const worldScale = visual.getWorldScale(_scale).x;   // height / 1.8 and parent scale (x: a crouch squash only scales y)
       const loco = locomotionTarget(state, speed, worldScale, target), want = loco.weights;
       const air = (state === 'Air' || state === 'Jump' || state === 'Swing') && actions.Air;
+      if(firekeeper&&['Ride','Sit'].includes(state)&&actions[state]){for(const k in weights)want[k]=0;want[state]=1;}else if(firekeeper){want.Ride=want.Sit=0;}
       if (air) { for (const k in want) want[k] = 0; want.Air = 1; } else want.Air = 0;
       // Phase advances by distance even while blending out, so feet land where the clip expects.
       phase = advancePhase(phase, loco.speed, step, blendedStride(want));
@@ -214,21 +237,23 @@ export function mountDefaultPlayerAvatar(root, {
       if (next === requestedLod) return;
       requestedLod = next;
       if (variant !== 'thirdPerson') return;
-      loadModel(using()).then(asset => { if (!disposed) attach(asset); });
+      if(firekeeper)loadCurrent();else loadModel(using()).then(asset => { if (!disposed) attach(asset); });
     },
     setVisible(show) {
       hidden = !show;
       if (visual) visual.visible = !!show;
       if (!show) fallback?.(true);
       else if (visual) fallback?.(false);
+      else if (!disposed&&firekeeper)loadCurrent();
       else if (!disposed) loadModel(using()).then(asset => { if (!disposed && !hidden && !visual) attach(asset); });   // hidden before it loaded: attach skipped it
     },
     dispose() {
       if (disposed) return;
-      disposed = true;
+      disposed = true;visualGeneration++;
       mixer?.stopAllAction();
       if (visual) {
         mixer.uncacheRoot(visual);
+        if(firekeeper)onFirekeeperVisual?.(null);
         root.remove(visual);
         const skeletons = new Set();
         visual.traverse(node => {
@@ -244,6 +269,6 @@ export function mountDefaultPlayerAvatar(root, {
     }
   };
   mounted.set(root, handle);
-  loadModel(using()).then(asset => { if (disposed) return; if (asset) attach(asset); else fallback?.(true, 'missing'); });
+  if(firekeeper)loadCurrent();else loadModel(using()).then(asset => { if (disposed) return; if (asset) attach(asset); else fallback?.(true, 'missing'); });
   return handle;
 }

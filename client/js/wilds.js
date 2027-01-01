@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { createGame } from './wilds-rules.js';
 import { buildCreature, animate, mats, disposeMats } from './wilds-creatures.js';
 import { buildWalker, poseWalker } from './walker.js';
+import { buildFolkNpc } from './folk-npc.mjs';
 import * as AUD from './wilds-audio.js';
 import { findWorldPath } from './wilds-pathfinding-world.mjs';
 import { withAmbientSpecies } from './wilds-ambient-species.mjs';
@@ -326,11 +327,11 @@ function makeParticles(N) {
     update(dt) { for (let i = 0; i < N; i++) { const p = P[i]; if (p.life <= 0) { pos[i * 3 + 1] = -99; continue; } p.life -= dt; p.vy -= p.grav * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.vx *= .97; p.vz *= .97; const k = Math.max(0, p.life / p.max); pos[i * 3] = p.x; pos[i * 3 + 1] = p.y; pos[i * 3 + 2] = p.z; col[i * 3] = p.r * k; col[i * 3 + 1] = p.g * k; col[i * 3 + 2] = p.b * k; } g.attributes.position.needsUpdate = true; g.attributes.color.needsUpdate = true; } };
 }
 function buildMara() {
-  const c = C(); const g = buildWalker({ suit: 0x2c4434, accent: 0x9be37a, skin: 2, hair: 0x4a2a18, lite: c.MOBILE });
+  const c = C(); const g = buildFolkNpc({ suit: 0x2c4434, accent: 0x9be37a, skin: 2, hair: 0x4a2a18, lite: c.MOBILE, sex: 'f', armor: 'ragged_robe' });
   const { MAT, GLOW } = mats();
   // hooded trail cloak + a staff with a lantern (both held/attached — nothing floats)
-  g.add(new THREE.Mesh(colorize(new THREE.ConeGeometry(.5, 1.25, 12, 1, true).translate(0, 1.0, .02), (cc, x, y) => cc.setRGB(.2 + y * .03, .28 + y * .02, .18)), new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: .9 })));
-  g.add(new THREE.Mesh(colorize(new THREE.SphereGeometry(.25, 12, 8, 0, 6.3, 0, 1.9).translate(0, 1.86, .04), cc => cc.setRGB(.22, .3, .2)), MAT));
+  if (!g.userData.folkNpc) g.add(new THREE.Mesh(colorize(new THREE.ConeGeometry(.5, 1.25, 12, 1, true).translate(0, 1.0, .02), (cc, x, y) => cc.setRGB(.2 + y * .03, .28 + y * .02, .18)), new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: .9 })));
+  if (!g.userData.folkNpc) g.add(new THREE.Mesh(colorize(new THREE.SphereGeometry(.25, 12, 8, 0, 6.3, 0, 1.9).translate(0, 1.86, .04), cc => cc.setRGB(.22, .3, .2)), MAT));
   const staff = new THREE.Group(); staff.position.set(.42, 0, -.12); g.add(staff);
   staff.add(new THREE.Mesh(M([solid(new THREE.CylinderGeometry(.03, .035, 2.1, 6).translate(0, 1.05, 0), 0x5a3a20), solid(new THREE.BoxGeometry(.22, .04, .04).translate(.09, 2.05, 0), 0x2a2018), solid(new THREE.CylinderGeometry(.08, .07, .04, 8).translate(.18, 1.98, 0), 0x2a2018), solid(new THREE.CylinderGeometry(.07, .08, .04, 8).translate(.18, 1.74, 0), 0x2a2018)]), MAT));
   staff.add(new THREE.Mesh(solid(new THREE.SphereGeometry(.075, 8, 6).scale(1, 1.4, 1).translate(.18, 1.86, 0), 0x9bffb0), GLOW));

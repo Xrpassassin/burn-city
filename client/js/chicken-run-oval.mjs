@@ -4,6 +4,10 @@ import {FINISH,LANES,laneX,COURSE,segmentAt} from './chicken-run-core.mjs';
 import {OVAL_HALF_WIDTH, STANDS, TRACK_BASE_Y, DECK_WORLD_Y, APPROACH_START_Y, approachLength, approachY, cargoElevation, ovalPose} from './chicken-run-oval-layout.mjs';
 
 export const STANDS_DECK=.25;
+// top of a stands seat row (local y): row 0 = its white cap, higher rows = their riser block (the block outgrows the cap there);
+// the people's feet rest on the row in front (row-1), or the deck for row 0. Matches the boxes built below.
+export function standsSeatTop(row){const y=STANDS_DECK+.14+row*.31;return Math.max(y+.25,y-.06+(.52+row*.31)/2);}
+export const standsFootTop=row=>row?standsSeatTop(row-1):STANDS_DECK;
 export const STANDS_CUE=Object.freeze({x:STANDS.x+.88,y:STANDS_DECK,z:0});
 export const STANDS_CAM=Object.freeze({x:-23.9,y:3.24,z:-10.3});
 export const STANDS_LOOK=Object.freeze({x:-8,y:.9,z:5});

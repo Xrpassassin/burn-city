@@ -6,7 +6,7 @@ import * as THREE from './vendor/three.module.min.js';
 import {planZombiesRuinedArchitecture} from './zombies-ruined-architecture-plan.mjs';
 
 let sharedConcreteScan=null;
-function concreteScan(){
+export function zombieConcreteScan(){
  if(typeof document==='undefined')return null;
  if(!sharedConcreteScan){
   sharedConcreteScan=new THREE.TextureLoader().load(
@@ -97,7 +97,7 @@ export function addZombiesRuinedArchitecture(root,layout,{
  const definitions={
   beam:()=>[new THREE.BoxGeometry(1,1,1),basic(0xffffff)],
   slab:()=>[chippedSlabGeometry(),basic(0xffffff,
-    {map:concreteScan(),side:THREE.DoubleSide})],
+    {map:zombieConcreteScan(),side:THREE.DoubleSide})],
   pipe:()=>[new THREE.CylinderGeometry(.045,.045,1,7).rotateX(Math.PI/2),
     basic(0xffffff)],
   cable:()=>[new THREE.TubeGeometry(new THREE.CatmullRomCurve3([

@@ -1,0 +1,49 @@
+name: AION north crossing and mart visit preview
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/city-officer-mart-visit-preview.yml'
+      - 'server/city-officer-mart-visit*.js'
+      - 'server/city-residents.js'
+      - 'server/city.js'
+      - 'server/city-traffic-occupancy.js'
+      - 'client/js/city-officer-mart-visit-core.mjs'
+      - 'client/js/city-aion-mart-core.mjs'
+      - 'client/js/citizens*.mjs'
+      - 'client/js/traffic*.mjs'
+      - 'scripts/city-officer-mart-visit-browser.mjs'
+      - 'scripts/city-officer-mart-visit-local-only.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  north-mart-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm ci --ignore-scripts
+      - run: node --test server/city-officer-mart-visit.test.js server/city-officer-crossing.test.js server/city-residents.test.js server/city-residents-policy.test.js server/city-npc-economy.test.js server/city-traffic-occupancy.test.js client/js/city-social-preview.test.mjs client/js/citizens-motion.test.mjs client/js/traffic-core.test.mjs client/js/city-aion-mart-core.test.mjs
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Actual accepted salary, occupied north zebra, real shared counter and safe return
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8395 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 MARKET_HOLOGRAM=0 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=0 CITY_SHARED_RESIDENT=1 CITY_SHARED_RESIDENT_OFFICER=1 CITY_SHARED_RESIDENT_MART_VISIT=1 CITY_CIVIC_SIM=1 CITY_AION_ECONOMY=1 BURN_UNIVERSE_PILOT=1 node --require ./scripts/city-officer-mart-visit-local-only.cjs scripts/city-preview-server.cjs >/tmp/aion-mart-visit.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..40}; do curl -fsS http://127.0.0.1:8395/health && break; sleep .3; done
+          test "$(curl -s -o /tmp/aion-chart-disabled.json -w "%{http_code}" http://127.0.0.1:8395/api/market-hologram?city=xrpl)" = 404
+          set +e
+          MART_VISIT_NATIVE=1 MART_VISIT_SHOTS=/tmp/aion-mart-visit-shots node scripts/city-officer-mart-visit-browser.mjs http://127.0.0.1:8395 & testpid=$!
+          wait -n -p ended "$pid" "$testpid"; status=$?
+          if [[ "$ended" == "$pid" ]]; then kill "$testpid" 2>/dev/null || true; [[ "$status" == 0 ]] && status=1; fi
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aion-mart-visit-native
+          path: /tmp/aion-mart-visit-shots
+          if-no-files-found: ignore

@@ -24,7 +24,7 @@ const VIEWPORTS = [
 const HUD = ['#hud', '#rChip', '#btns', '#moreBtn', '#status', '#minimap', '#aegisNews', '#recap', '#joy', '#tJump', '#tRun', '#tUse',
   '#tUp', '#tDown', '#gearBar', '#cityChat', '#keysBtn', '#banner', '#vHint', '#tapTip', '#help', '#skGearBtn', '#bcWalletChip', '#bcNotifyLane', '#bcMenuGear'];
 // Functions that must stay reachable from the HUD: on the bar, as a visible control, or as an entry in the ⋯ menu.
-const REACH = [['Movement & games', '#bcMoveGamesOpen', '#hzGames'], ['Estates', '#estatesPreviewLink', '#hzEstates'],
+const REACH = [['Destinations', '#bcMoveGamesOpen', '#hzSettings'],
   ['Rewards', '#rChip', '#hzRewards'], ['Music', null, '#musicBtn'], ['Sound', null, '#audio'], ['Social', null, '#socialBtn'],
   ['How to read the city', null, '#guideBtn'], ['Copy link', null, '#copyLink'], ['Settings', null, '#hzSettings'], ['Market weather', '#wchip', '#hzMarket']];
 // Max share of the screen the persistent HUD may cover (before the triage: 40/28/24/32/32/27/15% in Explore).
@@ -104,6 +104,7 @@ try {
     // Explore: controls, gear and hints
     await page.evaluate(() => { document.getElementById('recap')?.remove(); document.querySelector('[data-m="explore"]')?.click(); });
     await page.waitForTimeout(2500);
+    await page.waitForFunction(() => { const web=document.querySelector('#webBtn'); return web?.querySelector('svg[data-i="spider-web"] path') && /Web/i.test(web.textContent) && !web.querySelector('svg[data-i="world"]'); }, null, { timeout: 12000 }).catch(() => fails.push(vp.name + ': WEB traversal silk icon not rendered'));
     states.push(['explore', await settled()]);
     if (OUT) await shot(page, { path: `${OUT}/${vp.name}-explore.png` });
     for (const [state, r] of states) {

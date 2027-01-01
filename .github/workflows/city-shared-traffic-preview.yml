@@ -1,0 +1,227 @@
+name: City shared moving traffic preview
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/city-shared-traffic-preview.yml'
+      - 'server/city.js'
+      - 'server/city-wanted.js'
+      - 'server/city-wanted.test.js'
+      - 'server/city-shared-traffic*'
+      - 'server/city-traffic-occupancy*'
+      - 'server/city-base-traffic-continuity*'
+      - 'client/js/city-loaners.mjs'
+      - 'scripts/city-base-traffic-*.mjs'
+      - 'server/city-blockers.js'
+      - 'client/js/city.js'
+      - 'client/js/city-wanted.mjs'
+      - 'client/js/city-shared-traffic*'
+      - 'client/js/city-layout-core.mjs'
+      - 'client/js/traffic*.mjs'
+      - 'client/js/city-loaner-core.mjs'
+      - 'client/js/city-curb-fleet.mjs'
+      - 'client/js/city-seat-scene.mjs'
+      - 'client/js/city-seat-handoff.mjs'
+      - 'scripts/city-shared-traffic-*.mjs'
+permissions:
+  contents: read
+jobs:
+  shared-moving-traffic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node --test scripts/city-shared-traffic-driver-geometry.test.mjs client/js/city-shared-traffic-core.test.mjs server/city-shared-traffic.test.js client/js/traffic-core.test.mjs server/city-blockers.test.js server/city-wanted.test.js
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Flag-off rooms and existing residents
+        run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/shared-traffic-off.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-shared-traffic-rooms.mjs http://127.0.0.1:8382 off
+      - name: Actual city moving identity and reconnect in isolated preview
+        run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_TRAFFIC=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/shared-traffic-on.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-shared-traffic-rooms.mjs http://127.0.0.1:8382 on
+          node scripts/city-shared-traffic-browser.mjs http://127.0.0.1:8382
+
+      - name: Bounded courier contact and room race in isolated preview
+        run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_TRAFFIC=1 CITY_SHARED_TRAFFIC_CONTACT=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/shared-traffic-contact.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-shared-traffic-rooms.mjs http://127.0.0.1:8382 contact
+          node scripts/city-shared-traffic-contact-rooms.mjs http://127.0.0.1:8382
+          node scripts/city-shared-traffic-contact-browser.mjs http://127.0.0.1:8382
+
+
+  named-courier-driver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Actual named seated shared courier on phone and desktop
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8384 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_TRAFFIC=1 CITY_SHARED_TRAFFIC_CONTACT=1 CITY_SHARED_TRAFFIC_DRIVER=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/named-courier.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8384/health && break; sleep .3; done
+          COURIER_DRIVER=1 CONTACT_ACTOR=phone COURIER_SHOTS=artifacts/named-courier node scripts/city-shared-traffic-contact-browser.mjs http://127.0.0.1:8384
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: named-courier-native
+          path: |
+            artifacts/named-courier
+            /tmp/named-courier.log
+
+  scheduled-courier-stop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Native shared scheduled service loop
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8384 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_TRAFFIC=1 CITY_SHARED_TRAFFIC_CONTACT=1 CITY_SHARED_TRAFFIC_DRIVER=1 CITY_SHARED_TRAFFIC_SCHEDULE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/scheduled-courier.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8384/health && break; sleep .3; done
+          node scripts/city-shared-traffic-schedule-rooms.mjs http://127.0.0.1:8384
+          COURIER_SHOTS=artifacts/scheduled-courier node scripts/city-shared-traffic-schedule-browser.mjs http://127.0.0.1:8384
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scheduled-courier-native
+          path: |
+            artifacts/scheduled-courier
+            /tmp/scheduled-courier.log
+
+  # Isolate the native GPU-heavy checks rather than cannibalizing a shared timeout.
+  base-city-traffic-rooms:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm ci
+      - run: node --test server/city-base-traffic-continuity.test.js server/city-traffic-occupancy.test.js client/js/city-shared-traffic-core.test.mjs server/city-shared-traffic.test.js server/city-vehicle-claim.test.js server/city-curb-admission.test.js
+      - name: Real ordinary base rooms without Wanted and explicit rollback
+        run: |
+          set -e
+          for mode in no-wanted off; do
+            data=$(mktemp -d)
+            rollback=(); if [ "$mode" = off ]; then rollback+=(CITY_SHARED_TRAFFIC=0); fi
+            env "${rollback[@]}" DATA_DIR="$data" PORT=8387 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=0 CITY_INFAMOUS_STREETS=0 CITY_SHARED_TRAFFIC_BASE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >"/tmp/base-traffic-$mode.log" 2>&1 &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+            for i in {1..40}; do curl -fsS http://127.0.0.1:8387/health && break; sleep .3; done
+            node scripts/city-base-traffic-rooms.mjs http://127.0.0.1:8387 "$mode"
+            kill "$pid"; wait "$pid" || true; rm -rf "$data"; trap - EXIT
+          done
+      - name: Empty base room drops all leases but retains one process-local courier
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8387 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=0 CITY_SHARED_TRAFFIC_BASE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/base-traffic-continuity-rooms.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..40}; do curl -fsS http://127.0.0.1:8387/health && break; sleep .3; done
+          node scripts/city-base-traffic-rooms.mjs http://127.0.0.1:8387 continuity
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: base-city-traffic-rooms
+          path: |
+            /tmp/base-traffic-no-wanted.log
+            /tmp/base-traffic-off.log
+            /tmp/base-traffic-continuity-rooms.log
+
+  base-city-traffic-visible-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Visible named base traffic, same active and passive city, known lease yields
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8387 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=0 CITY_SHARED_TRAFFIC_BASE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/base-traffic-native.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..40}; do curl -fsS http://127.0.0.1:8387/health && break; sleep .3; done
+          COURIER_SHOTS=artifacts/base-traffic node scripts/city-base-traffic-browser.mjs http://127.0.0.1:8387
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: base-city-traffic-native
+          path: |
+            artifacts/base-traffic
+            /tmp/base-traffic-native.log
+
+  base-city-traffic-continuity-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Actual desktop and phone leave city, return to same continuing actor
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8387 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=0 CITY_INFAMOUS_STREETS=0 CITY_SHARED_TRAFFIC_BASE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/base-traffic-continuity-native.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..40}; do curl -fsS http://127.0.0.1:8387/health && break; sleep .3; done
+          COURIER_SHOTS=artifacts/base-traffic-continuity node scripts/city-base-traffic-continuity-browser.mjs http://127.0.0.1:8387
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: base-city-traffic-continuity-native
+          path: |
+            artifacts/base-traffic-continuity
+            /tmp/base-traffic-continuity-native.log
+
+  # Keep the original check name and fail closed if any required part fails or is skipped.
+  base-city-traffic:
+    runs-on: ubuntu-24.04
+    needs: [base-city-traffic-rooms, base-city-traffic-visible-native, base-city-traffic-continuity-native]
+    if: always()
+    timeout-minutes: 2
+    steps:
+      - name: Require every base traffic check
+        env:
+          ROOMS: ${{ needs.base-city-traffic-rooms.result }}
+          VISIBLE: ${{ needs.base-city-traffic-visible-native.result }}
+          CONTINUITY: ${{ needs.base-city-traffic-continuity-native.result }}
+        run: |
+          test "$ROOMS" = success && test "$VISIBLE" = success && test "$CONTINUITY" = success

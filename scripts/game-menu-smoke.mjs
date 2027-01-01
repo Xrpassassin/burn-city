@@ -133,6 +133,21 @@ try {
         if (more) { await page.waitForTimeout(150); const bad2 = await page.evaluate(menuCheck); if (bad2.length) fail(v, `tab ${t} (end): ${bad2.slice(0, 5).join('; ')}`); }
       }
       if (await page.evaluate(() => document.scrollingElement.scrollTop !== 0)) fail(v, 'page scrolled behind the menu');
+      // The late-mounted Account action must be a genuine accessible button,
+      // not only a SPEC entry. Exercise the same existing unsigned picker.
+      await page.evaluate(() => window.__bcMenu.setTab('account'));
+      const nftButton = page.getByRole('button', { name:'Choose NFT character', exact:true });
+      if (await nftButton.count() !== 1 || !await nftButton.isVisible()) fail(v, 'one visible NFT character action missing');
+      else {
+        await nftButton.click();
+        const modal = page.getByRole('dialog', { name:'Choose your NFT character' });
+        if (!await modal.isVisible() || !await modal.getByText(/Sign in with XAMAN first/).isVisible()) fail(v, 'NFT Account action did not open existing signed-out picker');
+        if (await page.evaluate(() => !window.__exploreLock?.() || window.__bcMenu.isOpen())) fail(v, 'NFT picker failed to own modal input');
+        await modal.getByRole('button', {name:'Close'}).click();
+        if (await modal.count() || await page.evaluate(() => !!window.__exploreLock?.())) fail(v, 'NFT picker close did not restore input');
+        await click(page, '#bcMenuGear'); await page.waitForTimeout(500);
+        if (!await page.evaluate(() => window.__bcMenu.isOpen())) fail(v, 'menu did not reopen after NFT picker');
+      }
       // every adopted setting still drives the same control + storage key
       const res = await page.evaluate(async () => {
         const out = [], wait = ms => new Promise(r => setTimeout(r, ms)), M = window.__bcMenu;
@@ -158,9 +173,43 @@ try {
         M.setTab('graphics'); const q = document.getElementById('quality'), q0 = q.value; q.closest('.gm-row').querySelectorAll('.gm-step')[1].click(); await wait(80);
         if (!q.closest('.gm-row').classList.contains('pending')) out.push('quality › did not ask for Apply');
         M.close({ instant: true }); await wait(50); if (q.value !== q0) out.push('quality pick not dropped on close');
+        // A native select change must use the same pending/Apply path as ›.
+        M.open(); M.setTab('graphics'); const saved = localStorage.getItem('bc_quality');
+        q.selectedIndex = (q.selectedIndex + 1) % q.options.length; q.dispatchEvent(new Event('change', { bubbles: true }));
+        if (!q.closest('.gm-row').classList.contains('pending') || localStorage.getItem('bc_quality') !== saved) out.push('direct quality pick bypassed Apply');
+        M.close({ instant: true }); if (q.value !== q0) out.push('direct quality pick not dropped on close');
         M.open(); return out;
       });
       for (const r of res) fail(v, r);
+      // Audio is still the original toolbar action. Hold its native resume
+      // promise, never actually resume sound in this mock, then reject. A
+      // rejected start must not display/persist On or leak an error.
+      const audioState = await page.evaluate(async () => {
+        const M=window.__bcMenu,A=window.AudioContext||window.webkitAudioContext, wait=ms=>new Promise(r=>setTimeout(r,ms));
+        if(!A||!document.getElementById('gm_audio'))return null;
+        const native=A.prototype.resume;let reject;
+        try{
+          A.prototype.resume=()=>new Promise((_,r)=>reject=r);
+          M.setTab('audio');const cb=document.getElementById('gm_audio'),row=cb.closest('.gm-row'),real=document.getElementById('audio');
+          const read=()=>({checked:cb.checked,on:!!window.__city.audio().on,pressed:real.getAttribute('aria-pressed'),status:row.dataset.audioState,stored:localStorage.getItem('bc_sound')});
+          cb.click();for(let i=0;i<20&&row.dataset.audioState!=='starting';i++)await wait(50);
+          const starting=read();if(!reject)return {starting,error:'resume not called'};
+          reject(new DOMException('Controlled audio rejection','NotAllowedError'));
+          for(let i=0;i<20&&row.dataset.audioState!=='unavailable';i++)await wait(50);
+          const rejected=read();
+          // Reset a second pending start; its eventual rejection must not
+          // overwrite the explicitly reset Off state or leave a stale On.
+          cb.click();for(let i=0;i<20&&row.dataset.audioState!=='starting';i++)await wait(50);
+          document.getElementById('gmReset').click();document.getElementById('gmReset').click();
+          for(let i=0;i<20&&row.dataset.audioState!=='off';i++)await wait(50);
+          const reset=read();if(reject)reject(new DOMException('Late audio rejection','NotAllowedError'));await wait(80);
+          return {starting,rejected,reset,late:read()};
+        }finally{A.prototype.resume=native;}
+      });
+      if(audioState){
+        const muted=s=>s&&!s.checked&&!s.on&&s.pressed==='false'&&s.stored!=='1';
+        if(audioState.error||audioState.starting?.status!=='starting'||!muted(audioState.starting)||audioState.rejected?.status!=='unavailable'||!muted(audioState.rejected)||audioState.reset?.status!=='off'||!muted(audioState.reset)||audioState.late?.status!=='off'||!muted(audioState.late))fail(v,'Audio rejected/pending-reset state '+JSON.stringify(audioState));
+      }
       // keyboard: arrows, Enter, Q/E, Esc
       await page.evaluate(() => window.__bcMenu.setTab('graphics'));
       const k0 = await page.evaluate(() => window.__bcMenu.sel());
@@ -251,6 +300,59 @@ try {
         await gearOk(page, v, name); await opensFromGear(page, v, name);
         await page.evaluate(() => window.__bcMenu.open()); await page.waitForTimeout(400);
         const bad = await page.evaluate(menuCheck); if (bad.length) fail(v, `${name} menu: ${bad.slice(0, 4).join('; ')}`);
+        if (name === 'zombies' && ALL[v].width <= 360) {
+          // The compact arena is a scrollable lobby, not a full-screen modal.
+          // The existing gear must remain physically reachable even after
+          // scrolling past the first cards, not only programmatically clickable.
+          await page.evaluate(() => window.__bcMenu.close({ instant:true }));
+          const scrolled = await page.evaluate(() => { const lobby = document.getElementById('menu'); lobby.scrollTop = lobby.scrollHeight; return lobby.scrollTop; });
+          if (!(scrolled > 0)) fail(v, 'arena lobby did not scroll');
+          // A full-size scroll background may be behind the gear in a
+          // legitimate clear slot. It is not an interactive control. Keep
+          // the topmost-hit proof and separately check every visible
+          // control's clipped geometry (including gaps between samples).
+          await page.waitForTimeout(1000);
+          const hit = await page.evaluate(() => {
+            const gear = document.getElementById('bcMenuGear'), r = gear.getBoundingClientRect();
+            const lobby = document.getElementById('menu'), css = getComputedStyle(gear), checks = [];
+            const controls = 'button,a[href],input,select,textarea,label,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=slider],[role=tab],[role=menuitem],[contenteditable=true],[tabindex]:not([tabindex="-1"]),[onclick]';
+            const activeControl = e => { const c = e?.closest(controls); return c && lobby.contains(c) ? c : null; };
+            const identify = e => e.id ? '#'+e.id : e.tagName.toLowerCase()+'.'+String(e.className).split(' ')[0];
+            for (const dx of [.22, .5, .78].map(f => f * r.width)) for (const dy of [.22, .5, .78].map(f => f * r.height)) {
+              const x = r.left + dx, y = r.top + dy, stack = document.elementsFromPoint(x, y);
+              checks.push({ gear: stack[0] === gear || gear.contains(stack[0]), background: stack.includes(lobby),
+                controls: [...new Set(stack.map(activeControl).filter(Boolean).map(identify))] });
+            }
+            const intersections = [];
+            for (const c of lobby.querySelectorAll(controls)) {
+              const cs = getComputedStyle(c);
+              if (cs.display === 'none' || cs.visibility !== 'visible' || +cs.opacity < .05 ||
+                  (c.checkVisibility && !c.checkVisibility({opacityProperty:true,visibilityProperty:true}))) continue;
+              for (const q of c.getClientRects()) {
+                // Clip to the viewport and actual nested scroll/overflow
+                // ancestors; an offscreen card rectangle is not an occlusion.
+                let left=Math.max(0,q.left),top=Math.max(0,q.top),right=Math.min(innerWidth,q.right),bottom=Math.min(innerHeight,q.bottom);
+                for(let parent=c.parentElement;parent;parent=parent.parentElement){
+                  const st=getComputedStyle(parent),box=parent.getBoundingClientRect(),x=box.left+parent.clientLeft,y=box.top+parent.clientTop;
+                  if(parent===lobby||['hidden','scroll','auto','clip'].includes(st.overflowX)){left=Math.max(left,x);right=Math.min(right,x+parent.clientWidth);}
+                  if(parent===lobby||['hidden','scroll','auto','clip'].includes(st.overflowY)){top=Math.max(top,y);bottom=Math.min(bottom,y+parent.clientHeight);}
+                }
+                const width=Math.min(right,r.right)-Math.max(left,r.left),height=Math.min(bottom,r.bottom)-Math.max(top,r.top);
+                if(width>1&&height>1)intersections.push({control:identify(c),width,height});
+              }
+            }
+            return { visible: css.visibility === 'visible' && css.display !== 'none' && +css.opacity >= .3,
+              fits: r.width >= 44 && r.height >= 44 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+              checks,intersections };
+          });
+          if (!hit.visible || !hit.fits || hit.intersections.length || !hit.checks.every(x => x.gear && !x.controls.length)) fail(v, 'scrolled arena rendered gear target ' + JSON.stringify(hit));
+          else log(v + ' scrolled arena: 9 real topmost gear hit-points; no visible interactive control intersection ' + JSON.stringify(hit));
+          await shot(page, `${v}-arena-scrolled-gear`);
+          await page.locator('#bcMenuGear').tap();
+          if (!await page.evaluate(() => window.__bcMenu.isOpen())) fail(v, 'scrolled arena gear did not open with trusted touch');
+          await page.getByRole('button', { name:'Close settings' }).tap();
+          if (await page.evaluate(() => window.__bcMenu.isOpen())) fail(v, 'scrolled arena Settings did not close');
+        }
         if (page.errs.length) log('  page errors:', page.errs.slice(0, 2).join(' | '));
         await ctx.close();
       }

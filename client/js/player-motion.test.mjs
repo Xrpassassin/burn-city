@@ -16,7 +16,7 @@ const t = turnToward(Math.PI - 0.1, -Math.PI + 0.1, 1); assert.ok(Math.abs(Math.
 // The city really imports the shared module (no duplicated literals left behind).
 const app = readFileSync(new URL('./app.js', import.meta.url), 'utf8');
 assert.match(app, /from '\.\/player-motion\.mjs'/); assert.match(app, /sp=speedFor\(run\)/); assert.match(app, /P\.vel\.y=MOTION\.jump/); assert.doesNotMatch(app, /sp=run\?11:5/);
-const hf = readFileSync(new URL('../arena/homefront.html', import.meta.url), 'utf8'), gy = readFileSync(new URL('../arena/homefront-graveyard-3d.js', import.meta.url), 'utf8');
+const hf = readFileSync(new URL('../arena/homefront-classic.html', import.meta.url), 'utf8'), gy = readFileSync(new URL('../arena/homefront-graveyard-3d.js', import.meta.url), 'utf8');
 for (const src of [hf, gy]) { assert.match(src, /from '\.\.\/js\/walker\.js'/); assert.match(src, /from '\.\.\/js\/player-motion\.mjs'/); }
 // Travel sheet options.
 const ids = (...a) => travelOptions(...a).map(o => o.id);

@@ -67,7 +67,7 @@ assert.match(app, /setWalkerModel\(avatar,getPlayerModel\(\)\)/);
 assert.match(html, /id="playerModel"/);
 { const city = read('./city.js');
   assert.match(city, /pm=modelToWire\(getPlayerModel\(\)\)/, 'presence sends my model');
-  assert.match(city, /,md,j:jt,pm,\.\.\.\(em\?\{em\}:\{\}\)(,\.\.\.\(sh\?\{sh\}:\{\}\))?\}\)/, 'pm rides the existing p message (no new traffic)');
+  assert.match(city, /,md,j:jt,pm,\.\.\.\(em\?\{em\}:\{\}\)(,\.\.\.\(sh\?\{sh\}:\{\}\))?(,\.\.\.\(cv\?\{cv\}:\{\}\))?(,\.\.\.\(layoutV!=null\?\{layoutV\}:\{\}\))?(,\.\.\.\(companionWire\(\)\?\{rc:1\}:\{\}\))?(,\.\.\.\(raccoonsShown\(\)>1\?\{rn:raccoonsShown\(\)\}:\{\}\))?(,\.\.\.\(chickenWire\(\)\?\{cc:1\}:\{\}\))?\}\)/, 'pm rides the existing p message (no new traffic)');
   assert.match(city, /\[id,name,guest,x,y,z,r,b,k,md,j,fs,fl,bt,pm(,sh)?\] of m\.p/, 'snapshot index 14 = pm');
   assert.match(city, /model:p\.pm\}\)/, 'remote walkers build with their model');
   assert.match(city, /setWalkerModel\(p\.wk,p\.pm\)/, 'and swap when it changes'); }
@@ -76,7 +76,7 @@ assert.match(html, /id="playerModel"/);
 assert.match(read('../../server/server.js'), /const pm = PlayerLook\.authorizedPm\(url\.searchParams\.get\('pm'\), pass\?\.acct\); if \(pm !== PlayerLook\.DEFAULT_PM\) look\.pm = pm;/, 'arena join look.pm (shared allow-list, server/player-look.js)');
 assert.match(read('../arena/index.html'), /'&pm=' \+ modelToWire\(getPlayerModel\(\)\)/); assert.match(read('../arena/index.html'), /modelFromWire\(net\?\.roster\.get\(id\)\?\.look\?\.pm\)/);
 assert.match(read('../arena/fx.js'), /model: pm \}\)/, 'Zombies remote players mount their model');
-assert.match(read('../arena/homefront.html'), /model:getPlayerModel\(\)/, 'Homefront refuge walker uses the choice');
+assert.match(read('../arena/homefront-classic.html'), /model:getPlayerModel\(\)/, 'Homefront refuge walker uses the choice');
 assert.match(read('../arena/homefront-graveyard-3d.js'), /model: isLocalPlayer \? getPlayerModel\(\) : lookModel\(p\.look\)/, 'Graveyard local = choice, others = their presence look (missing = default)');
 assert.match(read('./nft-avatar-placeholder.js'), /model=playerModelOr\(opts\.model\)/, 'NFT look rides on the player\'s body (mage by default, bc-v223)');
 assert.match(read('../arena/fpbody.js'), /if \(model !== 'gas-mask-guy'\) low = true;/, 'first-person Zombies body: Gas Mask Guy opt-ins only (a mage player has none)');

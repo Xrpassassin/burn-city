@@ -22,3 +22,24 @@ Start BURN City with `?roostpreview=1`. Go to the **Chicken Run** sign on the la
 1. Add proper swim strokes and flight flaps to the existing bird rig. The preview uses an animated run, a bobbing swim, and a gliding flight pose. Tune peck/counter animation readability and add optional clucks using the existing Roost audio preference.
 2. Improve lane/rival feedback, then playtest energy, peck cooldown, and counters on touch.
 3. If expanding to actual ranked multiplayer, use a server-authoritative copy of the deterministic simulation, validate/replay inputs, require server-owned skill XP, and fill unused slots with labeled bots. Persist results once per race; keep ranked play free and rewards purely nonmonetary. Do not trust browser XP for ranked results.
+
+
+## Chicken Academy (Duck Life style, saved on the server)
+
+Open it from **Games → Chicken Academy** (or `/chicken-academy.html`). Sign in with Xaman so your chicken is saved to your wallet.
+
+- **Your chicken:** name, level and five stats (run, swim, fly, climb, stamina) saved in `account-sync.db` (table `chickens`).
+- **Training:** four 14-second touch drills (Hurdle Sprint, Swim Lane, Flap & Glide, Wall Climb). The browser sends its tap log and the server re-judges it with the same rules (`client/js/chicken-drill-core.mjs`). A claimed score is never trusted. Each drill costs 1 energy, can't be finished early, and each drill id works once. Gains shrink as a stat grows.
+- **Races:** four leagues (Bronze, Silver, Gold, Burn) with two practice races and a cup each. 1st place in the cup opens the next league. The result is a fixed function of saved stats, the course and up to six boost taps. There are no dice. Rivals are fixed AI birds; when another player has unlocked the league, their saved chicken (name, stats, hat only) races as a "ghost" rival. Live head-to-head races are not part of this release.
+- **Seeds and shop:** seeds are a free soft currency earned by training and racing. They buy food (energy, a speed boost for the next race, a training boost) and cosmetic hats and gear. Prices are a per-currency map and `registerCurrency()` in `server/chicken-run-core.js` is the seam for adding another currency later. CHICKEN payments are a separate, flagged path (below).
+- **Kill switch:** `CHICKEN_ACADEMY=0`.
+- **Tests:** `node server/chicken-run.test.js` and `node scripts/chicken-academy-browser.mjs` (desktop + iPhone 13).
+- **Credits:** all art is drawn procedurally on canvas. No third-party assets, models or audio were added.
+
+## CHICKEN payments (flag CHICKEN_PAY, default off)
+
+With CHICKEN_PAY=1 the shop gets a CHICKEN tab with small whole-number prices (server/chicken-pay.js, retune with CHICKEN_PRICE_SCALE).
+- The player pays CHICKEN (hex 434849434B454E00000000000000000000000000, issuer rHiyGzWBVv9D6PgQhw3LZBV8Ef91pV4ux4) **straight to the issuer**, which burns 100% of it. Nothing goes to the treasury, no trustline is needed, and BURN City sends no XRP and makes no payout.
+- Checkout makes a pending order with a unique DestinationTag and a Xaman payload. The item is credited only after the server reads the transaction from the ledger (shared server/xrpl-client.js lookupTx) and finds: validated, tesSUCCESS, Payment, Destination = issuer, DestinationTag = this order, sender = the signed-in wallet, delivered_amount = CHICKEN from that issuer and at least the price.
+- One order credits once (SQLite order table, status flips pending to paid in one UPDATE). One transaction settles one order ever (UNIQUE tx plus the shared treasury-tx-claims table).
+- Tests: node server/chicken-pay.test.js (valid, wrong currency, wrong issuer, short amount, unvalidated, replayed, and more).

@@ -44,6 +44,13 @@ export function startSharedNpcLife({server,fetcher=fetch,token=()=>{try{return w
   sharedTimers=[setInterval(()=>{if(visible())void sharedSync.sync();},30000),setInterval(()=>{if(visible())void sharedSync.flush();},16000),setInterval(()=>sharedSync.identity(),1000)];
   return sharedSync;
 }
+// Use the existing validated world clock; never fabricate shared affect from
+// queued observations or local/offline memory. No new network calls.
+export function acceptedNpcMemoryTime(){
+  if(sharedSync?.state.mode!=='shared'||!Number.isFinite(sharedSync.state.clockOffset))return null;
+  const t=Math.round(Date.now()+sharedSync.state.clockOffset);
+  return Number.isSafeInteger(t)&&t>=0?t:null;
+}
 export function cityNpcMinutes(){
   if(sharedSync?.state.mode==='shared'){const utc=(Date.now()+(sharedSync.state.clockOffset||0))/60000-420;return ((utc%1440)+1440)%1440;}
   const d=new Date();return d.getHours()*60+d.getMinutes();

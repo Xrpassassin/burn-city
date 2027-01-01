@@ -17,5 +17,5 @@ export function buildCoveTavern(THREE) {
  for(const x of [-3.5,3.5]){const lamp=new THREE.Mesh(new THREE.SphereGeometry(.18,8,6),amber);lamp.position.set(x,2.4,3.5);room.add(lamp);}
  const cast=populateTavern(THREE,room);
  const npc=cast[0].group;
- room.visible=false;return {room,npc};
+ room.visible=false;return {room,npc,cast};
 }

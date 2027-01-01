@@ -210,7 +210,7 @@ function create(opts = {}) {
         burn_pct: 'token balance held by black-hole accounts (issuer excluded) / gateway_balances obligations (or sum of issuer trustlines)',
         issuer_keys_disabled: 'separate fact; never counted as burned supply', unverified: 'fetch failed or older than ' + STALE_MS / 3600e3 + ' h: no % is shown' },
       pools: P, tokens: attachIssuerReturnHistory(T, audits, t) }; }
-  return { refresh, snapshot, _state: S };
+  return { refresh, snapshot, peekToken: name => S.tokens[name], _state: S };
 }
 
 let inst = null, timer = null;
@@ -227,4 +227,6 @@ function handle(req, res, url, { json }) {
   const s = inst.snapshot(); if (!s.last_ok && !Object.keys(s.pools).length) { json(res, 503, { ...s, error: 'warming_up' }); return true; }
   json(res, 200, s); return true;
 }
-module.exports = { start, handle, create, classifyAccount, computePoolLock, computeTokenBurn, servable, REFRESH_MS, STALE_MS, LP_CHECK_MIN, _inst: () => inst };
+// Consume only the existing bounded cache; no extra XRPL calls or per-viewer supply scan.
+function cinderSupply() { return Object.fromEntries(['BURN','IMM','XRPyro'].map(name => [name, inst?.peekToken(name)])); }
+module.exports = { start, handle, create, cinderSupply, classifyAccount, computePoolLock, computeTokenBurn, servable, REFRESH_MS, STALE_MS, LP_CHECK_MIN, _inst: () => inst };

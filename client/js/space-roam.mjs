@@ -2,16 +2,19 @@
 // The zone lives in the City scene far above BURN City (SPACE_ORIGIN) on its own camera layer, so the City is
 // simply not drawn while you are up here and no new lights or scenes exist: the ISS / CB1 keep the City's light
 // set (their programs never recompile) and every space program is warmed with compileAsync before the switch.
-// Draws: sky 1, stars 1, sun 2, Earth 2, Moon 1, Meme Planet 1, belt 1 (instanced), speed lines 1.
+// Draws: sky 1, stars 1, sun 1 (2 with ?p2sun=0), Earth 2, Moon 1, Meme Planet 1, belt 1 (instanced), speed lines 1.
 // HUD: speed + nearest destination in the flight bar, one marker per destination (edge arrow when off-screen)
 // and one compact proximity prompt placed with the notify lane's slot picker (never mid-screen).
 import { keyNames, matchesSpaceKey, SPACE_SETTINGS_EVENT } from './space-control-settings.mjs';
 import { createSpacePromptPicker, promptId } from './space-prompt-picker.mjs';
 import * as THREE from 'three';
 import { buildMemesGlobe } from './memes-planet-globe.mjs';
-import { pickLaneSlot } from './notify-lane.mjs';
-import { BODIES, EARTH, SPACE_ORIGIN, SUN_DIR, bodyCenter, destinations, edgeMarker, formatRange, streakAmount, chaseFov } from './space-roam-core.mjs';
+import { P2, sunTexture, labelSide, hudKeepouts, polish2Css, SKY_PAINTED_SUN } from '../space/polish2.mjs';
+import { PROMPT_AVOID, GROWS, GROW, placePromptSlot, flightRadioKey } from './space-prompt-place.mjs';
+import { BURN_CITY_BEACON, BODIES, EARTH, SPACE_ORIGIN, SUN_DIR, bodyCenter, destinations, edgeMarker, formatRange, streakAmount, chaseFov } from './space-roam-core.mjs';
 import { orbitPalette } from './chain-city.mjs';
+import { flightAudio } from '../space/flight-audio.mjs';
+import { SPACE_FX_ON, PLANET_FX, ATMO_SHELL, atmosphereFxMaterial, rockGeometry, rockFxMaterial } from '../space/space-fx.mjs';
 
 export const SPACE_LAYER = 5;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -62,16 +65,17 @@ float n3(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);
 float fbm(vec3 p,float oct){float a=.5,s=0.;for(int i=0;i<5;i++){if(float(i)>=oct)break;s+=a*n3(p);p*=2.03;a*=.5;}return s;}`;
 
 // One program for Earth and the Moon (kind/colours are uniforms, never baked into the shader text).
+const FX = SPACE_FX_ON;
 function planetMaterial(kind, oct, extra = {}) {
   return new THREE.ShaderMaterial({
     uniforms: { uSun: { value: SUN }, uKind: { value: kind }, uOct: { value: oct }, uFreq: { value: kind ? 4 : 22 }, uT: { value: 0 }, uCity: { value: V(0, 1, 0) },
       uOcean: {value:V(.008,.04,.13)}, uShore:{value:V(.02,.13,.3)},
       uTerrain:{value:V(.1,.22,.07)}, uHigh:{value:V(.4,.33,.2)},
       uCityLight:{value:V(1.,.6,.25)}, uBeacon:{value:V(1.,.45,.12)}, uBeaconSize:{value:.014}, ...extra },
-    vertexShader: `varying vec3 vN;varying vec3 vO;
-void main(){vO=normalize(position);vN=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    vertexShader: `varying vec3 vN;varying vec3 vO;${FX ? PLANET_FX.vpars : ''}
+void main(){vO=normalize(position);vN=normalize(mat3(modelMatrix)*normal);${FX ? PLANET_FX.vmain : ''}gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
     fragmentShader: `uniform vec3 uSun;uniform float uKind;uniform float uOct;uniform float uFreq;uniform float uT;uniform vec3 uCity,uOcean,uShore,uTerrain,uHigh,uCityLight,uBeacon;uniform float uBeaconSize;varying vec3 vN;varying vec3 vO;
-${NOISE}
+${NOISE}${FX ? PLANET_FX.fpars : ''}
 void main(){vec3 n=normalize(vN),o=vO;float lit=dot(n,uSun),day=smoothstep(-.15,.25,lit),sh=max(lit,0.);vec3 col;
  if(uKind<.5){
   float h=fbm(o*uFreq+vec3(4.2),uOct),land=smoothstep(.5,.535,h);
@@ -81,10 +85,10 @@ void main(){vec3 n=normalize(vN),o=vO;float lit=dot(n,uSun),day=smoothstep(-.15,
   float cl=smoothstep(.56,.78,fbm(o*uFreq*1.9+vec3(uT*.002,1.7,0.),uOct));col=mix(col,vec3(.96),cl*.65);
   col*=.03+1.15*sh;
   float city=smoothstep(.62,.74,n3(o*uFreq*30.))*land*(1.-cl);col+=uCityLight*city*(1.-day)*.8;
-  float burn=1.-smoothstep(0.,uBeaconSize,distance(o,uCity));col+=uBeacon*burn*(1.1-day*.6);
+  float burn=1.-smoothstep(0.,uBeaconSize,distance(o,uCity));col+=uBeacon*burn*(1.1-day*.6);${FX ? PLANET_FX.earth : ''}
  }else{
   float h=fbm(o*uFreq+vec3(9.1),uOct),cr=smoothstep(.55,.7,n3(o*uFreq*3.5))*.35;
-  col=mix(vec3(.26,.25,.24),vec3(.62,.6,.57),h)-cr*.25;col*=.02+1.05*sh;
+  col=mix(vec3(.26,.25,.24),vec3(.62,.6,.57),h)-cr*.25;col*=.02+1.05*sh;${FX ? PLANET_FX.moon : ''}
  }
  gl_FragColor=vec4(col,1.);
  #include <colorspace_fragment>
@@ -131,6 +135,7 @@ void main(){float z=mod(aSeed.z+uT,240.)-200.;vec3 p=vec3(aSeed.x,aSeed.y,z+aSee
 }
 
 function css() {
+  polish2Css();
   const s = document.createElement('style');
   s.textContent = `body.bc-space #labels,body.bc-space .lbl,body.bc-space #minimap,body.bc-space #mm,body.bc-space .npcTag,body.bc-space .npcBub,body.bc-space .pbub,body.bc-space #rChip,body.bc-space #evbanner,body.bc-space #tourCap,body.bc-space #info,body.bc-space #tip,body.bc-space .bc-city-only{display:none!important}
 #bcSpRoam{position:fixed;inset:0;pointer-events:none;z-index:44;font:600 12px system-ui;color:#e7fbff}
@@ -139,16 +144,28 @@ function css() {
 #bcSpRoam .sr-m.off i{width:0;height:0;border:7px solid transparent;border-left:12px solid var(--c);transform:rotate(var(--a,0rad));transform-origin:30% 50%}
 #bcSpRoam .sr-m.off span{display:none}#bcSpRoam .sr-m.sel i{box-shadow:0 0 8px var(--c)}#bcSpRoam .sr-m.flip{flex-direction:row-reverse}
 #bcSpRoam .sr-m span{background:#04121dc4;border-radius:5px;padding:1px 5px}
-#bcSpPrompt{position:fixed;left:0;top:0;z-index:46;pointer-events:auto;min-height:40px;max-width:260px;border-radius:12px;border:1px solid #94ffb6;background:#06261ae8;color:#eafff0;font:700 14px/1.2 system-ui;padding:6px 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 18px #94ffb655;touch-action:manipulation}
+#bcSpPrompt{position:fixed;left:0;top:0;z-index:46;pointer-events:auto;min-height:44px;max-width:260px;border-radius:12px;border:1px solid #94ffb6;background:#06261ae8;color:#eafff0;font:700 14px/1.2 system-ui;padding:6px 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 18px #94ffb655;touch-action:manipulation;transition-property:background,border-color,color,box-shadow!important}
 #bcSpPrompt[data-action=scan]{border-color:#9fd8ff;background:#071c2ae8;color:#e6f6ff;box-shadow:none}
 #bcSpPrompt small{font-weight:500;opacity:.8;font-size:12px;margin-left:6px}
-#bcSpFade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:60;transition:opacity .35s}#bcSpFade.on{opacity:1}`;
+#bcSpPrompt.sp-2l{white-space:normal;text-align:left;line-height:1.12}#bcSpPrompt.sp-2l small{display:block;margin:2px 0 0!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* On a short landscape screen the two full 44px choices need to fit above
+   the centred radio caption. Reduce only the panel's dead padding. */
+@media(max-height:360px) and (orientation:landscape){#bcSpChoices{padding:3px 8px!important}#bcSpChoices>p{margin:0 0 2px!important;line-height:1.2}#bcSpChoices button{margin:1px 0!important}}
+#bcSpFade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:60;transition:opacity .35s}#bcSpFade.on{opacity:1}
+#bcSpFade[data-scene=arrival]{display:grid;place-items:center;text-align:center;box-sizing:border-box;padding:24px;background:radial-gradient(ellipse at 50% 60%,#19394a,#0b1726 42%,#04080f 78%);color:#eefbff;transition-duration:.12s}
+#bcSpFade:not([data-scene=arrival]) .fwArrival,#bcSpFade:not(.on) .fwArrival{visibility:hidden}
+.fwArrival{max-width:100%;display:grid;justify-items:center;gap:clamp(5px,2vmin,16px);font:600 .76rem system-ui,sans-serif;letter-spacing:.16em;text-transform:uppercase}
+.fwArrival strong{font-size:clamp(1.65rem,8vmin,4.6rem);line-height:1;letter-spacing:.09em}
+.fwArrival span{color:#b1dce9}
+.fwArrival i{width:clamp(34px,13vmin,88px);height:clamp(34px,13vmin,88px);border:1px solid #6aa6b8;border-radius:50%;display:grid;place-items:center;transform:rotate(-24deg)}
+.fwArrival i::before{content:"";width:144%;height:45%;border:1px solid #abe7f0;border-radius:50%}
+@media(prefers-reduced-motion:reduce){#bcSpFade{transition:none!important}}`;
   document.head.append(s);
 }
 
 const WHITE = new THREE.Color(0xffffff);
 export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
-  const c = city, S = c.S, C = c.C, low = c.TIER === 'low';
+  const c = city, S = c.S, C = c.C, low = c.TIER === 'low', audio = flightAudio(city);
   css();
   const root = new THREE.Group(); root.name = 'space_roam'; root.position.copy(ORIGIN); S.add(root);
   const add = (o, parent = root) => { parent.add(o); return o; };
@@ -166,7 +183,7 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
       const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
       const g = await new GLTFLoader().loadAsync(new URL(skybox.lo ? 'sky-deep-lo.glb' : 'sky-deep.glb', SKY_DIR).href);
       let m = null; g.scene.traverse(o => { if (o.isMesh && !m) m = o; }); if (!m?.material?.map) throw new Error('no sky mesh');
-      const geo = m.geometry.clone(); geo.scale(SKY_R, SKY_R, SKY_R); geo.computeBoundingSphere();
+      const geo = m.geometry.clone(); if (P2.sun) geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V(SKY_PAINTED_SUN.x, SKY_PAINTED_SUN.y, SKY_PAINTED_SUN.z).normalize(), SUN)); geo.scale(SKY_R, SKY_R, SKY_R); geo.computeBoundingSphere();
       const map = m.material.map; map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 1;
       try { c.R?.initTexture?.(map); } catch {}
       const old = skyMesh.material.map, oldGeo = skyMesh.geometry; skyMesh.geometry = geo; skyMesh.material.map = map; skyMesh.material.needsUpdate = false;
@@ -184,31 +201,41 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
     const stars = add(new THREE.Points(g, new THREE.PointsMaterial({ size: 1.8 * Math.min(2.5, c.R?.getPixelRatio?.() || 1), sizeAttenuation: false, vertexColors: true, fog: false, depthWrite: false })), sky);
     stars.renderOrder = -19; stars.frustumCulled = false;
   }
-  // sun: hot core + wide halo (planets occlude it: depth test on)
-  const sunCore = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture([[0, '#ffffff'], [.12, '#fff6dc'], [.3, 'rgba(255,214,140,.55)'], [1, 'rgba(255,170,80,0)']]),
-    blending: THREE.AdditiveBlending, depthWrite: false, fog: false })), sky);
-  const sunHalo = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture([[0, 'rgba(255,220,170,.5)'], [.25, 'rgba(255,170,90,.16)'], [1, 'rgba(255,120,60,0)']]),
-    blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: .8 })), sky);
-  sunCore.position.copy(SUN).multiplyScalar(SKY_R * .8); sunHalo.position.copy(sunCore.position);
-  sunCore.scale.setScalar(2600); sunHalo.scale.setScalar(13000); sunCore.renderOrder = sunHalo.renderOrder = -18;
+  // sun: hot core + wide halo (planets occlude it: depth test on). Polish pass 2 (?p2sun=0 = the two sprites): ONE sprite
+  // whose texture holds disc + corona + rays, so core and glow can't read as two objects; one draw instead of two.
+  let sunCore, sunHalo = null;
+  if (P2.sun) {
+    const tx = new THREE.CanvasTexture(sunTexture(low ? 256 : 512)); tx.colorSpace = THREE.SRGBColorSpace;
+    sunCore = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })), sky);
+    sunCore.position.copy(SUN).multiplyScalar(SKY_R * .8); sunCore.scale.setScalar(14000); sunCore.renderOrder = -18; sunCore.name = 'space_sun';
+  } else {
+    sunCore = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture([[0, '#ffffff'], [.12, '#fff6dc'], [.3, 'rgba(255,214,140,.55)'], [1, 'rgba(255,170,80,0)']]),
+      blending: THREE.AdditiveBlending, depthWrite: false, fog: false })), sky);
+    sunHalo = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture([[0, 'rgba(255,220,170,.5)'], [.25, 'rgba(255,170,90,.16)'], [1, 'rgba(255,120,60,0)']]),
+      blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: .8 })), sky);
+    sunCore.position.copy(SUN).multiplyScalar(SKY_R * .8); sunHalo.position.copy(sunCore.position);
+    sunCore.scale.setScalar(2600); sunHalo.scale.setScalar(13000); sunCore.renderOrder = sunHalo.renderOrder = -18;
+  }
 
   const at = b => V(b.x, b.y, b.z);
   // Earth (BURN City glows on top) + atmosphere shell
   const earthMat = planetMaterial(0, low ? 4 : 5, {});
   const earth = add(new THREE.Mesh(new THREE.SphereGeometry(EARTH.radius, low ? 96 : 128, low ? 64 : 96), earthMat));
   earth.position.copy(at(EARTH)); earth.name = 'space_earth';
-  const atmo = add(new THREE.Mesh(new THREE.SphereGeometry(EARTH.radius * 1.012, 96, 64), atmosphereMaterial()));
+  // ?spacefx=0: the old thin fresnel shell; otherwise an analytic limb glow (space-fx.mjs) on a slightly taller shell
+  const atmo = add(FX ? new THREE.Mesh(new THREE.SphereGeometry(EARTH.radius * ATMO_SHELL, low ? 64 : 96, low ? 48 : 64), atmosphereFxMaterial(THREE, { sun: SUN, center: at(EARTH).add(ORIGIN), radius: EARTH.radius }))
+    : new THREE.Mesh(new THREE.SphereGeometry(EARTH.radius * 1.012, 96, 64), atmosphereMaterial()));
   atmo.position.copy(earth.position); atmo.renderOrder = 1;
   const cityBeacon = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture([[0, '#fff1d0'], [.2, 'rgba(255,140,40,.7)'], [1, 'rgba(255,90,20,0)']]),
     blending: THREE.AdditiveBlending, depthWrite: false, fog: false })));
-  cityBeacon.position.set(0, EARTH.y + EARTH.radius + 30, 0); cityBeacon.scale.setScalar(520);
+  cityBeacon.position.set(BURN_CITY_BEACON.x, BURN_CITY_BEACON.y, BURN_CITY_BEACON.z); cityBeacon.scale.setScalar(520);
   // Moon (same program as Earth, uniforms differ)
   const moonB = BODIES.find(b => b.id === 'moon');
   const moon = add(new THREE.Mesh(new THREE.SphereGeometry(moonB.radius, 48, 32), planetMaterial(1, low ? 3 : 4)));
   moon.position.copy(at(moonB)); moon.name = 'space_moon';
   // Meme Planet: the same globe the City shows (and the planet page lands on), larger, plus a soft glow
   const planetB = BODIES.find(b => b.id === 'memes-planet');
-  const globe = add(buildMemesGlobe(planetB.radius, low));
+  const globe = add(buildMemesGlobe(planetB.radius, low, P2.planet ? { detail: true, sun: SUN } : {}));
   globe.position.copy(at(planetB)); globe.quaternion.setFromUnitVectors(V(0, 1, 0), V(.3, .8, .52).normalize());
   const globeGlow = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture([[0, 'rgba(110,240,255,0)'], [.62, 'rgba(110,240,255,0)'], [.7, 'rgba(120,240,255,.35)'], [1, 'rgba(90,140,255,0)']]),
     blending: THREE.AdditiveBlending, depthWrite: false, fog: false })));
@@ -217,7 +244,7 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
   const beltB = BODIES.find(b => b.id === 'belt');
   const belt = new THREE.Group(); belt.position.copy(at(beltB)); add(belt);
   const N = low ? 160 : c.TIER === 'high' ? 460 : 300;
-  const rocks = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), rockMaterial(), N);
+  const rocks = FX ? new THREE.InstancedMesh(rockGeometry(THREE, low), rockFxMaterial(THREE, { sun: SUN, low }), N) : new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), rockMaterial(), N);
   { const r = rng(3), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = V(), s = V();
     const gauss = () => (r() + r() + r() - 1.5) / 1.5;
     for (let i = 0; i < N; i++) {
@@ -268,22 +295,23 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
     const o = add(new THREE.Mesh(planetGeo, texture));
     o.position.copy(at(b)); o.scale.setScalar(b.radius); o.layers.set(SPACE_LAYER); return o;
   });
-  const promptEl = document.createElement('button'); promptEl.type = 'button'; promptEl.id = 'bcSpPrompt'; promptEl.hidden = true;
+  const promptEl = document.createElement('button'); promptEl.type = 'button'; promptEl.id = 'bcSpPrompt'; promptEl.setAttribute('data-gm-avoid',''); promptEl.hidden = true;
   document.body.append(promptEl);
   const picker = createSpacePromptPicker();
   const choices = document.createElement('div');
-  choices.id = 'bcSpChoices'; choices.hidden = true; choices.setAttribute('role','group'); choices.setAttribute('aria-label','Nearby flight actions');
+  choices.id = 'bcSpChoices'; choices.setAttribute('data-gm-avoid',''); choices.hidden = true; choices.setAttribute('role','group'); choices.setAttribute('aria-label','Nearby flight actions');
   choices.style.cssText = 'position:fixed;z-index:49;top:max(env(safe-area-inset-top),8px);left:50%;transform:translateX(-50%);width:min(290px,76vw);max-height:min(58dvh,330px);overflow:auto;padding:8px;border-radius:12px;background:#07101eed;border:1px solid #7ecdf8;color:#edfaff;font:14px system-ui;box-sizing:border-box';
   const choicesHint = document.createElement('p'); choicesHint.style.cssText='margin:0 0 6px;font-size:12px';
   const choiceRows = document.createElement('div');
   choices.append(choicesHint,choiceRows); document.body.append(choices);
   const buttons = new Map();
-  let promptKey = '', placedAt = 0, lastPlace = null;
+  let promptKey = '', placedAt = 0, lastPlace = null, placedRadio = '';
+  const radioKey = () => flightRadioKey(document.getElementById('bcSpRadio'));
   const touchOnly = () => c.MOBILE && matchMedia('(pointer:coarse)').matches;
   const run = p => onAction({ ...p });
   function renderChoices(focus = false) {
-    choices.hidden = !picker.active;
-    if (choices.hidden) return;
+    const wasHidden = choices.hidden; choices.hidden = !picker.active;
+    if (choices.hidden) { if (!wasHidden&&radioKey()==='docked') window.__bcMenu?.repositionGear?.(); return; }
     const hint=touchOnly() ? 'Choose a nearby action' : '↑ / ↓ Choose · ' + keyNames('interact') + ' Confirm · Esc Close';
     if (choicesHint.textContent!==hint) choicesHint.textContent=hint;
     const ids = new Set(picker.items.map(promptId));
@@ -303,6 +331,7 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
       }
       if (selected && focus) { b.focus({preventScroll:true}); b.scrollIntoView({block:'nearest'}); }
     }
+    if (wasHidden&&radioKey()==='docked') window.__bcMenu?.repositionGear?.();
   }
   function activatePrompt() {
     const before = picker.active;
@@ -327,17 +356,29 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
     promptEl.style.visibility = 'hidden';
     let reserved = [];
     try { reserved = window.__bcNotify?.reserved?.() || []; } catch {}
-    // the flight HUD and any toast already in the lane (the lane container itself spans the screen: use its cards)
-    for (const el of document.querySelectorAll('#bcSpaceHud .top, #bcSpaceHud .pilot-select, #bcSpaceHud .pilot-steer, #bcSpaceHud .pilot-power, #bcSpRet, #bcNotifyLane > .toast')) {
-      if (el.hidden) continue; const r = el.getBoundingClientRect();
-      if (r.width > 2 && r.height > 2 && r.width * r.height < vw * vh * .4) reserved.push({ x: r.left, y: r.top, width: r.width, height: r.height });
+    // Keep flight actions clear of the HUD, the mission tracker, toast cards and the fight HUD (status/credits card,
+    // combat log tab/ticker/panel, target picker, FIRE column): those are size-exempt (space-prompt-place.mjs).
+    for (const el of document.querySelectorAll(PROMPT_AVOID + ', #bcNotifyLane > .toast')) {
+      if (el.hidden || el.closest('[hidden]')) continue; const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+      if (r.width > 2 && r.height > 2 && (!el.matches('.toast') || r.width * r.height < vw * vh * .4)) reserved.push({ x: r.left, y: r.top, width: r.width, height: r.height + (el.matches(GROWS) ? GROW : 0) });
     }
-    const h = Math.max(40, promptEl.offsetHeight || 40);
-    const slot = pickLaneSlot(reserved, { vw, vh, widths: [Math.min(260, promptEl.scrollWidth + 4 || 220), 200], aligns: ['center', 'right', 'left'], heightFor: () => h, top: 8, bottom: vh - 8 });
-    const s = slot || { x: Math.round((vw - 220) / 2), y: Math.round(vh * .62) + 8, w: 220 };   // no free slot: just under the centre keep-out
-    lastPlace = { slot, h };
+    promptEl.style.width = ''; promptEl.classList.remove('sp-2l');
+    const h = Math.max(44, promptEl.offsetHeight || 44), need = (promptEl.scrollWidth || 216) + 4;
+    let s = placePromptSlot(reserved, { vw, vh, w: need, h }), h2 = h;
+    // a narrow slot (iPhone SE: 150-200 px) used to cut long labels ("Raid the Covenant Bul…"): wrap to two lines
+    // (label, then the sub line) and re-place with the taller box at that width (Dec 27 2026)
+    if (!s.hide && s.w < need - 2) {
+      promptEl.classList.add('sp-2l'); promptEl.style.width = s.w + 'px'; h2 = Math.max(44, promptEl.offsetHeight || 44);
+      if (h2 > h + 2) { const s2 = placePromptSlot(reserved, { vw, vh, w: s.w, h: h2 }); if (!s2.hide) s = s2; }
+    }
+    lastPlace = { slot: s, h: h2, reserved: reserved.length, wrap: promptEl.classList.contains('sp-2l') };
     promptEl.style.transform = `translate(${s.x}px,${s.y}px)`; promptEl.style.width = s.w + 'px';
-    promptEl.style.visibility = ''; placedAt = performance.now();
+    promptEl.classList.toggle('sp-crowd', s.hide);   // no room without covering a control: wait (keys still work)
+    promptEl.style.visibility = s.hide ? 'hidden' : ''; placedAt = performance.now();
+    const cue = radioKey();
+    if (cue==='docked'&&cue!==placedRadio) window.__bcMenu?.repositionGear?.();
+    placedRadio = cue;
   }
   let promptText = '';
   function setPrompts(items) {
@@ -356,7 +397,7 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
       promptEl.setAttribute('aria-haspopup',several?'true':'false');
       if (p) promptEl.setAttribute('aria-label',several?'Nearby actions ('+items.length+')':p.label);
       if (p) placePrompt();
-    } else if (p&&performance.now()-placedAt>700) placePrompt();
+    } else if (p&&(radioKey()!==placedRadio||performance.now()-placedAt>150)) placePrompt();   // fight HUD grows/moves (feed lines, log ticker): re-check ~7×/s
     if (several) promptEl.setAttribute('aria-expanded',String(!!picker.active));
     else promptEl.removeAttribute('aria-expanded');
     renderChoices();
@@ -364,9 +405,20 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
   const setPrompt = p => setPrompts(p ? [p] : []);
   addEventListener(SPACE_SETTINGS_EVENT,()=>setPrompts(picker.items));
 
-  const fade = document.createElement('div'); fade.id = 'bcSpFade'; document.body.append(fade);
-  const flash = ms => new Promise(r => { fade.classList.add('on'); setTimeout(r, ms); });
-  const unflash = () => requestAnimationFrame(() => fade.classList.remove('on'));
+  const fade = document.createElement('div'); fade.id = 'bcSpFade'; fade.setAttribute('aria-hidden','true');
+  const arrival = document.createElement('div'); arrival.className = 'fwArrival';
+  const orbit = document.createElement('i');
+  const title = document.createElement('strong'); title.textContent = 'The Far Wake';
+  const status = document.createElement('span'); status.textContent = 'Entering orbit';
+  arrival.append(orbit, title, status); fade.append(arrival); document.body.append(fade);
+  const flash = (ms, scene) => new Promise(r => {
+    fade.dataset.scene = scene === 'arrival' ? 'arrival' : 'plain';
+    fade.setAttribute('aria-hidden', String(scene !== 'arrival'));
+    fade.classList.add('on'); setTimeout(r, ms);
+  });
+  const unflash = () => requestAnimationFrame(() => {
+    fade.classList.remove('on'); fade.setAttribute('aria-hidden','true');
+  });
 
   // ---- enter / leave (camera layer + far plane; the City keeps simulating nothing while paused)
   let active = false, saved = null, pauseHook = false;
@@ -383,7 +435,7 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
     if (!pauseHook) { pauseHook = true; (window.__preRender = window.__preRender || []).push(() => { if (active) window.__cityPaused = true; }); }
   }
   function exit() {
-    if (!active) return; active = false;
+    if (!active) return; active = false; audio.stop();
     C.layers.mask = saved.mask; C.near = saved.near; C.far = saved.far; C.fov = saved.fov; C.updateProjectionMatrix();
     if (c.bokeh) c.bokeh.enabled = saved.bokeh;
     document.body.classList.remove('bc-space'); hud.hidden = true; setPrompt(null);
@@ -394,8 +446,9 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
   const tmp = V(), cam = V(), fwd = V(), proj = V();
   let hemi = null, amb = null, hudT = 0;
   for (const o of S.children) { if (o.isHemisphereLight) hemi = o; else if (o.isAmbientLight) amb = o; }
-  function frame(dt, { shipWorld, speed, selected, t }) {
+  function frame(dt, { shipWorld, speed, selected, t, power = null }) {
     if (!active) return;
+    audio.propulsion(power);
     cam.copy(C.position); sky.position.copy(cam);
     // the City's lights keep running their day cycle: give the ship/ISS a steady sunlit look up here (no recompiles: intensity only)
     if (hemi) hemi.intensity = 1.25; if (amb) amb.intensity = .55;
@@ -419,7 +472,8 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
       if (tmp.z < -1) { const p = proj.set(d.point.x + ORIGIN.x, d.point.y + ORIGIN.y, d.point.z + ORIGIN.z).project(C); e = edgeMarker(p.x, p.y, false); }
       else { const l = Math.hypot(tmp.x, tmp.y) || 1; e = edgeMarker(tmp.x / l * 10, tmp.y / l * 10 || -10, false); }
       const x = (e.x + 1) / 2 * vw, y = (1 - e.y) / 2 * vh;
-      const flip = e.on && x > vw - 150;   // keep the label on screen near the right edge
+      let flip = e.on && x > vw - 150;   // keep the label on screen near the right edge
+      if (P2.cq && e.on) { const side = labelSide(x, y, m.el.offsetWidth || 120, 18, vw, innerHeight, hudKeepouts()); flip = side === 'l' || (side === 'hide' && flip); m.el.classList.toggle('p2hide', side === 'hide'); }
       m.el.style.transform = `translate(${Math.round(flip ? x + 6 - m.el.offsetWidth : x - 6)}px,${Math.round(y - 6)}px)`;
       m.el.classList.toggle('flip', flip);
       m.el.classList.toggle('off', !e.on); m.el.classList.toggle('sel', d.id === selected);

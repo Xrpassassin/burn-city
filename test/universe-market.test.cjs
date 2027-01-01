@@ -111,6 +111,54 @@ test('the production web pilot opens only Sol and Sui with Starline; kill switch
     ['xrpl','solana','sui','ethereum','base']);
 });
 
+test('ranked pilot shares one contract catalog across Sol and Sui and ranks past the sampled pools',async()=>{
+ const sets=Object.fromEntries(['solana','sui'].map(chain=>[chain,Array.from({length:58},(_,i)=>co(chain+'-'+i,i+1))]));
+ const solAddr=i=>('A'+'123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'[i]).padEnd(32,'a');
+ const idx=Object.entries(sets).flatMap(([chain,coins])=>coins.map(({id},i)=>({id,platforms:{[chain]:chain==='sui'?'0x'+(400+i).toString(16)+'::rank::RANK':solAddr(i)}})));
+ // The fake top row is present in the category but has no network identity.
+ const onlySol=solAddr(57);
+ const invalidSui='0x1c9::rank::RANK';
+ const capless={...co('sui-60',null),fully_diluted_valuation:1e10};
+ idx.push({id:capless.id,platforms:{sui:'0x999::rank::RANK'}});
+ let reads=0, poolError=false, rankError=false, at=1000;
+ const read=createUniverseMarket({rankedCities:true,now:()=>at,fetcher:async input=>{
+  const u=new URL(input),chain=u.searchParams.get('category')?.replace('-ecosystem','');
+  if(u.pathname==='/api/v3/coins/list'){reads++;return Response.json(idx);}
+  if(chain){if(rankError)return new Response('',{status:429});return Response.json([co(chain,1000),co('wrong-network',9e9),capless,...sets[chain]]);}
+  if(u.hostname==='api.geckoterminal.com'){
+   if(poolError)return new Response('',{status:429});
+   return Response.json(u.pathname.includes('/sui-network/')?{
+    included:[t(invalidSui,'wrong-network')],data:[pool('conflicting',invalidSui,two,100,25)],
+   }:{included:[t(onlySol,'solana-57')],data:[evmPool('solana','observed-sol-pool',onlySol,'So11111111111111111111111111111111111111112')]});
+  }
+  assert.fail(input);
+ }});
+ const [[a,sol],[b,sui]]=await Promise.all([read('solana'),read('sui')]);
+ assert.equal(a,200);assert.equal(b,200);assert.equal(reads,1);
+ for(const [chain,s] of [['solana',sol],['sui',sui]]){
+  assert.equal(s.rankBasis,'catalog');assert.equal(s.marketCapScope,'global');
+  assert.equal(s.projects.length,50);assert.equal(s.projects[0].id,chain+'-57');
+  assert.ok(s.projects.every(p=>p.verifiedBurn===null));
+ }
+ assert.deepEqual(sol.pools.map(p=>[p.a,p.b]),[['solana-57','solana']]);
+ assert.deepEqual(sui.pools,[]);
+ assert.equal(sol.projects[0].marketAddress,onlySol);
+ assert.equal(sol.projects[1].marketAddress,null);
+ assert.equal(sui.projects.find(p=>p.id==='sui-57').marketAddress,null);
+ at+=350000;rankError=true;poolError=true;
+ const [status,stale]=await read('sui');
+ assert.equal(status,200);assert.equal(stale.stale,true);assert.equal(stale.projects.length,50);
+});
+
+test('provider pool failure still shows ranked towers with no fabricated liquidity',async()=>{
+ const index=[{id:'one',platforms:{sui:'0x100::one::ONE'}},{id:'other',platforms:{solana:'A'.repeat(32)}}];
+ const read=createUniverseMarket({rankedCities:true,fetcher:async input=>Response.json(
+  input.includes('/coins/list')?index:input.includes('/coins/markets')?[co('one',10),co('sui',100)]:{}, {status:input.includes('/networks/')?429:200})});
+ const [status,result]=await read('sui');
+ assert.equal(status,200);assert.equal(result.partial,true);assert.equal(result.poolPagesRead,0);
+ assert.equal(result.projects[0].liquidityUsd,null);assert.deepEqual(result.pools,[]);
+});
+
 test('trade identity is present only for a unique observed contract',()=>{
  const clean=snapshot('sui',rows,[page],40);
  assert.equal(clean.projects[0].marketAddress,'0x100::one::ONE');

@@ -37,8 +37,39 @@ export function layoutShops(shops) {
   return { doors, vending, arcade };
 }
 
+// The shop-front prop footprint is a layout reservation, independent of when
+// its model arrives. Only the renderer installs its actual collision body.
+export function shopPropFootprints(layout) {
+  return [...layout.vending, ...layout.arcade].map(p => ({ x: p.x, z: p.z, r: .5, h: 2 }));
+}
+
 // Sliding door: open while anyone is within `radius`, ease toward the target.
 export const DOOR_RADIUS = 4.5;
+// Use the visible citizen world pose, not the old hidden capsule's planned
+// route. NPCs keep the narrower existing two-metre approach margin; players
+// retain their original trigger radius. No navigation or access authority.
+export function doorNearest(door, player, citizens, shoppers) {
+  let nearest = player ? Math.hypot(player.x - door.x, player.z - door.z) : Infinity;
+  if (nearest < DOOR_RADIUS) return nearest;
+  if (citizens?.ready && Array.isArray(citizens.agents)) {
+    for (const a of citizens.agents) {
+      if (a.hidden || a.ko || !Number.isFinite(a.y) || Math.abs(a.y) > .6) continue;
+      const dx = a.x - door.x, dz = a.z - door.z;
+      if (Math.abs(dx) >= DOOR_RADIUS - 2 || Math.abs(dz) >= DOOR_RADIUS - 2) continue;
+      const e = Math.hypot(dx, dz) + 2;
+      if (e < nearest) nearest = e;
+    }
+  } else if (shoppers?.visible !== false && shoppers?.instanceMatrix?.array) {
+    const a = shoppers.instanceMatrix.array;
+    for (let i = 0; i < shoppers.count; i++) {
+      const o = i * 16;
+      if (a[o]*a[o]+a[o+1]*a[o+1]+a[o+2]*a[o+2] < 1e-6) continue;
+      const e = Math.hypot(a[o+12]-door.x, a[o+14]-door.z) + 2;
+      if (e < nearest) nearest = e;
+    }
+  }
+  return nearest;
+}
 export function doorStep(open, nearest, dt, radius = DOOR_RADIUS) {
   const target = nearest < radius ? 1 : 0, k = Math.min(1, dt * (target ? 3.2 : 1.8));
   const v = open + (target - open) * k;

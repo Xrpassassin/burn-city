@@ -34,7 +34,7 @@ export async function op(body) {
 export const REASONS = Object.freeze({ credits: 'Not enough credits', hold_full: 'Cargo hold is full', not_docked: 'Dock first', not_sold_here: 'Not sold here', not_enough: 'You don\'t have that many',
   cooldown: 'Too soon, try again in a moment', daily_cap: 'Daily limit reached (resets at midnight Arizona time)', rep_low: 'Your reputation is too low', members_only: 'Faction members only',
   too_many: 'You already have 3 missions', not_ready: 'Not finished yet', wrong_system: 'That station is in another system', hostile: 'They refuse to let you dock', no_gate: 'No gate to that system',
-  locked: 'Locked', not_at_home: 'Join at the faction\'s home station', maxed: 'Already maxed', no_shipyard: 'No shipyard here', offline: 'Station link offline', closed: 'Trade network closed', slow_down: 'Slow down a moment',
+  locked: 'Locked', not_at_home: 'Join at the faction\'s home station', maxed: 'Already maxed', no_shipyard: 'No shipyard here', locked_hull: 'Own the previous hull on its line first', offline: 'Station link offline', closed: 'Trade network closed', slow_down: 'Slow down a moment',
   bad_transfer: 'Choose upgrades from the ship you are flying for a new hull', loadout_changed: 'The loadout or quote changed. Review it before continuing',
   incompatible_mounts: 'The new hull has fewer hardpoints. Clear any weapons beyond its hardpoint count, or leave the weapon upgrades on this ship',
   weapon_already_fitted: 'That weapon already occupies a hardpoint', last_weapon: 'Keep at least one weapon fitted',

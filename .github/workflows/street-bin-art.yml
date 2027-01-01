@@ -1,0 +1,41 @@
+name: Existing XRPL public litter receptacles
+on:
+  pull_request:
+    paths:
+      - 'client/js/street-bin-art*.mjs'
+      - 'client/js/streetprops.js'
+      - 'scripts/city-street-bin-browser.mjs'
+      - '.github/workflows/street-bin-art.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  street-bin-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test client/js/street-bin-art.test.mjs client/js/street-mailbox-art.test.mjs
+      - run: npm ci --ignore-scripts
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Actual desktop and portrait rollback / candidate
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8567 --bind 127.0.0.1 --directory client >"$RUNNER_TEMP/bin-server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8567/ >/dev/null
+          for device in desktop phone; do
+            tmp=$(mktemp -d "$RUNNER_TEMP/bin-$device.XXXXXX")
+            TMPDIR="$tmp" TMP="$tmp" TEMP="$tmp" BIN_DEVICE="$device" BIN_SHOTS="bin-native/$device" node scripts/city-street-bin-browser.mjs http://127.0.0.1:8567
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: street-bin-native
+          path: bin-native/
+          if-no-files-found: ignore

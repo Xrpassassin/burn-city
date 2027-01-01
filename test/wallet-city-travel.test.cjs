@@ -30,3 +30,34 @@ test('drone, orbit view and airborne jetpack retain their movement state',async(
  assert.equal(moveWithinCity('explore',dest,{camera,player,jet}),true);assert.deepEqual(xyz(player.pos),[50,20,80]);assert.equal(jet.fly,true);assert.equal(jet.on,true);
  assert.equal(moveWithinCity('tour',dest,{camera,player}),false);
 });
+test('drone clearance keeps searching outward up to 60 m; walking search is unchanged',async()=>{
+ const {districtArrival}=await load();
+ // a big blocker covering the district ring out to ~40 m, open beyond
+ const colliders=[{x:0,z:0,r:30,h:200}];   // taller than the ceiling, so the drone cannot hover over it
+ const t={x:0,z:0,inner:8,outer:26};
+ assert.equal(districtArrival(t,{colliders,ground:()=>0,clearance:.85}),null);
+ const d=districtArrival(t,{colliders,ground:()=>0,clearance:12});
+ assert.ok(d,'drone finds a spot outside the crowded ring');
+ const dist=Math.hypot(d.x,d.z);assert.ok(dist>=42&&dist<=60.001,'within 60 m: '+dist);
+ // nothing safe even at 60 m
+ assert.equal(districtArrival(t,{colliders:[{x:0,z:0,r:80,h:200}],ground:()=>0,clearance:12}),null);
+});
+test('drone jumps use the lowest clear height above the district centre before widening; ground and ceiling limits kept',async()=>{
+ const {districtArrival,moveWithinCity}=await load();
+ const t={x:0,z:0,inner:0,outer:26};
+ // a tall tower covering the centre: drone hovers above its top instead of moving away
+ const tower=[{x:0,z:0,r:20,h:30}];
+ const d=districtArrival(t,{colliders:tower,ground:()=>0,clearance:12});
+ assert.ok(d&&Math.hypot(d.x,d.z)<1e-6,'stays over the centre');assert.equal(d.fly,74);   // top = 30*2.4, +2 margin
+ // tower above the ceiling: must widen horizontally instead
+ const huge=[{x:0,z:0,r:20,h:120}];
+ const w=districtArrival(t,{colliders:huge,ground:()=>0,clearance:12,ceiling:180});
+ assert.ok(w&&Math.hypot(w.x,w.z)>20,'widens when no clear height below the ceiling');assert.ok(Math.hypot(w.x,w.z)<=60);
+ // node-based collider top = node.h + 2
+ const n=districtArrival(t,{colliders:[{x:0,z:0,r:20,h:1,node:{h:50}}],ground:()=>0,clearance:12});assert.equal(n.fly,54);
+ // open ground: lowest height is the floor above ground
+ const o=districtArrival(t,{colliders:[],ground:()=>3,clearance:12});assert.equal(o.fly,4.5);
+ // moveWithinCity applies fly exactly, higher or lower, and keeps fly mode
+ const camera={position:vec(0,140,5)};assert.equal(moveWithinCity('fly',{x:10,y:0,z:10,fly:20},{camera}),true);assert.deepEqual(xyz(camera.position),[10,20,10]);
+ camera.position.set(0,10,5);assert.equal(moveWithinCity('fly',{x:10,y:0,z:10},{camera}),true);assert.deepEqual(xyz(camera.position),[10,10,10]);
+});

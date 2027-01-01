@@ -13,6 +13,12 @@ try{
   const u=new URL(r.request().url());
   if(u.origin!==new URL(base).origin)return r.abort();
   if(u.pathname==='/api/universe/routes'){ console.log('routes',railOn); return r.fulfill({json:{landingCities:landOn?['solana','sui']:[],railCities:railOn?['xrpl','solana','sui','ethereum','base']:[]}}); }
+  if(u.pathname==='/api/market-hologram'){
+   const city=u.searchParams.get('city'),name={xrpl:'XRP',solana:'SOL',sui:'SUI'}[city];
+   if(!name)return r.fulfill({status:404,json:{}});
+   const at=Date.now();
+   return r.fulfill({json:{city,name,quote:'USD',fetched_at:at,latest_bucket:at,last_close:7}});
+  }
   if(u.pathname==='/api/universe/market'){
    const chain=u.searchParams.get('city');
    if(outage&&chain==='sui')return r.fulfill({status:503,json:{error:'unavailable'}});
@@ -27,7 +33,7 @@ try{
  await page.goto(url,{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.__ready&&window.__universeRailActive&&document.querySelector('#loader.done'),{},{timeout:75000}).catch(async e=>{console.log(await page.evaluate(()=>({ready:window.__ready,rail:!!window.__universeRailActive,surface:!!window.__universePreview,loader:document.getElementById('loader')?.className,station:!!document.getElementById('universe-train')})));throw e;});
  const byName=name=>page.getByRole('button',{name,exact:true});
- await byName('Universe').click();await byName('Walk to Starline').click();
+ await page.locator('#bcMoveGamesOpen').evaluate(el=>el.click());await page.locator('#bcMgUniverse').click();await byName('Walk to Starline').click();
  const ride=async (label,id)=>{
   await byName('Board the Starline').click();
   await page.getByRole('dialog',{name:'Starline destinations'}).getByRole('button',{name:label,exact:true}).click();
@@ -39,9 +45,17 @@ try{
   await page.waitForURL(u=>new URL(u).searchParams.get('city')===id,{timeout:30000});
   await page.waitForFunction(id=>window.__ready&&window.__planetCity===id&&window.__cityRoom===id&&window.__S.children.filter(o=>String(o.name||'').startsWith('universe:')).length===0,id,{timeout:130000});
  };
- await ride('Sol City','solana');
- outage=true;await ride('Sui City','sui');outage=false;
- await ride('BURN City','xrpl');
+ const chart=async(symbol)=>{
+  await page.waitForSelector('#marketHologramBtn',{state:'attached'});
+  await page.evaluate(()=>document.getElementById('marketHologramBtn').click());
+  const panel=page.getByRole('dialog',{name:'Market Hologram'});
+  await panel.getByText(symbol+' / USD · Last indexed close 7',{exact:false}).waitFor();
+  await panel.getByRole('link',{name:'Data by Coinbase Exchange'}).waitFor();
+  await panel.getByRole('button',{name:'Close',exact:true}).click();
+ };
+ await ride('Sol City','solana');await chart('SOL');
+ outage=true;await ride('Sui City','sui');outage=false;await chart('SUI');
+ await ride('BURN City','xrpl');await chart('XRP');
  railOn=false;await page.goto(url+'&city=solana');
  await page.waitForFunction(()=>window.__ready&&window.__planetCity==='solana'&&window.__cityRoom==='solana',{},{timeout:120000});
  assert.equal(await page.locator('#universe-train').count(),0);

@@ -61,6 +61,9 @@ async function assertMounted(page, city) {
       island: document.documentElement.dataset.estateIsland || '',
       chain: document.documentElement.dataset.chainCity || '',
       ember: getComputedStyle(document.documentElement).getPropertyValue('--bc-ember').trim().toLowerCase(),
+      menuAccent: getComputedStyle(document.getElementById('bcGameMenu')).getPropertyValue('--gm-accent').trim().toLowerCase(),
+      menuCompanion: getComputedStyle(document.getElementById('bcGameMenu')).getPropertyValue('--gm-hot').trim().toLowerCase(),
+      mountedOnce: document.querySelectorAll('#gmPane-destinations #bcMoveGamesPanel').length === 1,
       hud: hud.width > 20 && hud.height > 10,
       opener: opener.width >= 40 && opener.height >= 40,
       subtitle: document.querySelector('#bcMoveGamesPanel .bc-mg-sub')?.textContent || '',
@@ -77,6 +80,9 @@ async function assertMounted(page, city) {
   assert.equal(info.chain, city.id);
   assert.equal(info.hooked, city.city.currency);
   assert.equal(info.ember.startsWith('#'), true);
+  assert.equal(info.menuAccent, info.ember);
+  assert.equal(info.menuCompanion, '#' + Number(city.city.theme.accent).toString(16).padStart(6,'0'));
+  assert.equal(info.mountedOnce, true);
   assert.notEqual(info.ember, '#ff8b39', city.id + ' must not keep the BURN City ember');
   assert.equal(info.hud, true, city.id + ' HUD');
   assert.equal(info.opener, true, city.id + ' Games opener');
@@ -88,8 +94,8 @@ async function assertMounted(page, city) {
 
 async function openGames(page) {
   await page.locator('#bcMoveGamesOpen').click();
-  await page.locator('#bcMgGamesTab').click();
-  await page.locator('#bcMoveGamesPanel.on #bcMgGames [data-game=chicken-run]').waitFor();
+  await page.locator('#gmPane-destinations #bcMgGames [data-game=chicken-run]').waitFor();
+  assert.equal(await page.locator('#gmTab-destinations').getAttribute('aria-selected'),'true');
 }
 
 async function openFights(page) {
@@ -193,7 +199,7 @@ try {
     if (shots) await page.screenshot({ path: shots + '/' + (city.id === 'solana' ? 'solara' : 'suiren') + '-landing.png' });
     await openGames(page);
     if (shots) await page.screenshot({ path: shots + '/' + city.id + '-games-menu.png' });
-    await page.locator('#bcMoveGamesPanel .bc-mg-close').click();
+    await page.locator('#gmClose').click();
     await openFights(page);
     if (!raced) {
       await startChickenRun(page);
@@ -221,7 +227,6 @@ try {
   await assertMounted(mobile, city);
   await assertSharedRooms(mobile, city);
   if (shots) await mobile.screenshot({ path: shots + '/solara-landing-mobile.png' });
-  await mobile.evaluate(() => { document.getElementById('bcMoveGamesPanel')?.classList.remove('on'); });
   const tier = await mobile.evaluate(() => window.__city?.TIER);
   assert.equal(tier, 'low', 'low-tier mobile');
   if (shots) await mobile.screenshot({ path: shots + '/' + city.id + '-hud-mobile.png' });

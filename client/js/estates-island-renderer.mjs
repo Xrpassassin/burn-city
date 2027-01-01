@@ -1,3 +1,5 @@
+import {estatesRoadArtProfile,installEstatesRoadArt} from './estates-road-art.mjs';
+import {pocketCourtyardMaterial} from './street-prop-art.mjs';
 import {disposeEstateSurfaceMaterial} from './estates-material-fidelity.mjs';
 import {estateFreeStyle} from './estate-free-style-options.mjs';
 import { renderEstateHouses } from './estates-house-design.mjs';
@@ -112,10 +114,149 @@ function ring(THREE,parent,id,p,inner,outer,color) {
   const mesh=new THREE.Mesh(new THREE.RingGeometry(inner,outer,96),material(THREE,color));
   mesh.name=id; place(mesh,p); mesh.rotation.x=-Math.PI/2; parent.add(mesh); return mesh;
 }
+// The existing public lookout, not a future transit entrance. Keep the
+// deck's exact top and entire original horizontal rail collider footprint.
+// A single static vertex-colored mesh has no added world/physics state.
+export function estatesOverlookTerraceEnabled(query){return query.get('estateoverlook')!=='0';}
+export function estatesOverlookTerracePlan(item){
+  const {position:p,dimensions:d}=item,w=d.width,l=d.depth,top=p.y+.1+d.height/2;
+  if(item.id!=='lake-overlook'||w!==9||l!==6||d.height!==.25)throw new TypeError('Existing lake overlook footprint only');
+  const parts=[],put=(role,x,y,z,sx,sy,sz,color)=>parts.push({role,x,y,z,sx,sy,sz,color});
+  // Slate-tinted seams sit below the warm limestone surface. Neither an
+  // extra step nor a new walkable surface is registered.
+  const grout=0x726e64,edge=0xbbad91,base=0x9c927d,rail=0x59554b,baseH=d.height-.025;
+  put('deck-base',0,top-d.height+baseH/2,0,w,baseH,l,base);
+  put('joint-bed',0,top-.025,0,w,.012,l,grout);
+  const border=.24,insideW=w-2*border,insideL=l-2*border,gap=.012;
+  put('coping',0,top-.0125,-l/2+border/2,w,.025,border,edge);
+  put('coping',0,top-.0125,l/2-border/2,w,.025,border,edge);
+  for(const side of [-1,1])put('coping',side*(w/2-border/2),top-.0125,0,border,.025,insideL,edge);
+  const palette=[0xb9ae97,0xc1b29b,0xc9bba3,0xb6ab99,0xc4b8a1,0xb5a88e,0xcbbea5],rows=7,step=insideL/rows;
+  for(let j=0;j<rows;j++){
+    const z=-insideL/2+(j+.5)*step;let x=-insideW/2,i=0;
+    // Aligned staggered ashlar joints, alternating smaller end pieces.
+    while(x<insideW/2-1e-6){
+      const len=Math.min(j%2&&i===0?.64:(i+j)%3===0?1.08:1.30,insideW/2-x);
+      const col=palette[(i*3+j*5)%palette.length];
+      put('paver',x+len/2,top-.0125,z,Math.max(.035,len-gap),.025,step-gap,col);x+=len;i++;
+    }
+  }
+  // Existing side collider x=±4.35, width .18, full depth6. Front
+  // collider z=2.88, thickness .18, width9. Rail members align inside
+  // these footprints, leaving the entire north entrance unchanged.
+  const yTop=top+1.05,postBase=top+.11,postH=.83;
+  for(const side of [-1,1]){
+    const x=side*(w/2-.15);
+    put('rail-plinth',x,top+.055,-.09,.18,.11,l-.18,edge);
+    put('handrail',x,yTop-.045,-.09,.145,.09,l-.18,rail);
+    put('lower-rail',x,postBase+.045,-.09,.10,.07,l-.18,rail);
+    for(let i=0;i<13;i++)put('baluster',x,postBase+postH/2,-2.67+i*5.36/12,.082,postH,.082,rail);
+    put('stone-post',x,top+.48,-l/2+.09,.18,.96,.18,edge);
+    put('stone-cap',x,yTop-.055,-l/2+.09,.18,.11,.18,0xc4b69a);
+  }
+  const front=l/2-.12;
+  put('rail-plinth',0,top+.055,front,w,.11,.18,edge);
+  put('handrail',0,yTop-.045,front,w,.09,.145,rail);
+  put('lower-rail',0,postBase+.045,front,w,.07,.10,rail);
+  for(let i=0;i<19;i++)put('baluster',-3.95+i*7.9/18,postBase+postH/2,front,.082,postH,.082,rail);
+  for(const side of [-1,0,1]){
+    put('stone-post',side*(w/2-.15),top+.48,front,.18,.96,.18,edge);
+    put('stone-cap',side*(w/2-.15),yTop-.055,front,.18,.11,.18,0xc4b69a);
+  }
+  return {parts,top};
+}
+export const ESTATES_OVERLOOK_DAYLIGHT_GRADE=.62;
+export function makeEstatesOverlookTerrace(THREE,item,lighting=globalThis.__city?.U){
+  const {parts}=estatesOverlookTerracePlan(item),pos=[],normal=[],colors=[],idx=[];
+  for(const p of parts){
+    const g=new THREE.BoxGeometry(p.sx,p.sy,p.sz);g.translate(p.x,p.y-item.position.y,p.z);
+    const a=g.attributes.position,n=g.attributes.normal,base=pos.length/3,c=new THREE.Color(p.color);
+    for(let i=0;i<a.count;i++){
+      pos.push(a.getX(i),a.getY(i),a.getZ(i));normal.push(n.getX(i),n.getY(i),n.getZ(i));
+      const ny=n.getY(i),shade=ny>.5?1:ny<-.5?.68:p.role==='paver'?.87:.88;
+      colors.push(c.r*shade,c.g*shade,c.b*shade);
+    }
+    for(const k of g.index.array)idx.push(k+base);g.dispose();
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(normal,3));g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));g.setIndex(idx);
+  g.computeBoundingBox();g.computeBoundingSphere();
+  // The already-reviewed city matte surface grade uses actual shared day
+  // and storm uniforms; no extra light, emissive, texture or global change.
+  // At night the grade is exactly zero and storm attenuation is unchanged.
+  const mat=lighting?.day&&lighting?.storm?pocketCourtyardMaterial(THREE,lighting):new THREE.MeshStandardMaterial({vertexColors:true,roughness:.86,metalness:.04});
+  mat.roughness=.86;mat.metalness=.04;mat.envMapIntensity=1;
+  if(mat.userData.pocketCourtGrade)mat.userData.pocketCourtGrade.value=ESTATES_OVERLOOK_DAYLIGHT_GRADE;
+  const mesh=new THREE.Mesh(g,mat);
+  mesh.name=item.id+'-terrace';place(mesh,item.position);return mesh;
+}
+// Original public visitor pavilion. The unchanged authored central
+// counter is the collision footprint; no doorway or new route implied.
+// Existing roof/sign envelope remains exact, with a single merged mesh.
+export function estatesKioskPavilionEnabled(query=new URLSearchParams(globalThis.location?.search||'')){return query.get('estatekiosk')!=='0';}
+const KIOSK_LETTERS={
+ E:['11111','10000','10000','11110','10000','10000','11111'],
+ S:['01111','10000','10000','01110','00001','00001','11110'],
+ T:['11111','00100','00100','00100','00100','00100','00100'],
+ A:['01110','10001','10001','11111','10001','10001','10001']
+};
+export function makeEstatesWelcomePavilion(THREE,item){
+ const d=item.dimensions;
+ if(item.id!=='welcome-kiosk'||item.style!=='kiosk'||d.width!==4.2||d.depth!==2.8||d.height!==2.8)throw new Error('unexpected public pavilion dimensions');
+ const pos=[],normal=[],colors=[],idx=[];
+ const append=(g,hex,fluted=false)=>{
+  const a=g.attributes.position,n=g.attributes.normal,base=pos.length/3,c=new THREE.Color(hex);
+  for(let i=0;i<a.count;i++){
+   const x=a.getX(i),y=a.getY(i),z=a.getZ(i),ny=n.getY(i),shade=ny>.5?1:ny<-.5?.69:.91;
+   const flute=fluted?.92+.08*Math.abs(Math.cos(Math.atan2(n.getZ(i),n.getX(i))*4)):1;
+   pos.push(x,y,z);normal.push(n.getX(i),ny,n.getZ(i));colors.push(c.r*shade*flute,c.g*shade*flute,c.b*shade*flute);
+  }
+  for(const k of g.index.array)idx.push(base+k);g.dispose();
+ };
+ const slab=(x,y,z,w,h,l,hex)=>append(new THREE.BoxGeometry(w,h,l).translate(x,y,z),hex);
+ const warm=0xe8cfa6,stone=0xc29d70,edge=0xf5dfba,bronze=0x80613f,teal=0x213833;
+ // Counter remains solid in the exact current 4.2 x 2.8 collision rectangle.
+ slab(0,.065,0,4.2,.13,2.8,stone);
+ slab(0,.255,0,4.06,.25,2.66,warm);
+ for(const side of [-1,1])for(const x of [-1.28,0,1.28])slab(x,.26,side*1.326,1.13,.17,.018,0x977549);
+ slab(0,.405,0,4.12,.05,2.72,bronze);
+ slab(0,.55,0,4.2,.24,2.8,edge);
+ // Four fitted classical tapered columns under original roof.
+ const profile=[[.155,.665],[.155,.72],[.128,.755],[.108,.82],[.095,2.55],[.12,2.61],[.145,2.67],[.145,2.72]];
+ for(const x of [-1.9,1.9])for(const z of [-1.2,1.2]){
+  slab(x,.715,z,.31,.10,.31,stone);
+  append(new THREE.LatheGeometry(profile.map(([r,y])=>new THREE.Vector2(r,y)),8).translate(x,0,z),warm,true);
+  slab(x,2.715,z,.32,.07,.32,edge);
+ }
+ // Same overall roof 4.85 x 3.45 x .28 at y=2.8, same sign
+ // 3.024 x .55 x .16 at y=3.12 z=-1.2, no expanded structure.
+ slab(0,2.69,0,4.60,.06,3.20,stone);
+ slab(0,2.78,0,4.85,.12,3.45,edge);
+ slab(0,2.875,0,4.72,.07,3.30,bronze);
+ slab(0,2.925,0,4.60,.03,3.20,teal);
+ slab(0,3.12,-1.2,3.024,.55,.156,bronze);
+ for(const side of [-1,1]){
+  slab(0,3.12,-1.2+side*.074,2.94,.47,.008,teal);
+  // Original small, readable lettering from geometric glyphs; two flat
+  // faces, no font/texture asset or extra mesh draw.
+  const text='ESTATES',cell=.052,total=(text.length*6-1)*cell;
+  for(let c=0;c<text.length;c++)for(let j=0;j<7;j++)for(let k=0;k<5;k++)if(KIOSK_LETTERS[text[c]][j][k]==='1'){
+   const x=side*(-total/2+(c*6+k+.5)*cell),y=3.12+(3-j)*cell,z=-1.2+side*.0795;
+   const g=new THREE.PlaneGeometry(cell*.94,cell*.94);if(side<0)g.rotateY(Math.PI);g.translate(x,y,z);append(g,0xfff0d5);
+  }
+ }
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(normal,3));g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));g.setIndex(idx);g.computeBoundingBox();g.computeBoundingSphere();
+ const mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.86,metalness:.04,envMapIntensity:1});
+ const mesh=new THREE.Mesh(g,mat);mesh.name='welcome-kiosk-pavilion';
+ // Already merged: do not allow startup material-key batching to absorb it
+ // into the identically keyed overlook mesh and inherit its local grade.
+ mesh.userData.noBatch=1;place(mesh,item.position);return mesh;
+}
 function addLandmark(THREE,parent,item) {
   const {x,y,z}=item.position,d=item.dimensions,style=item.style;
   const made=[];
   if(style==='kiosk'||style==='market') {
+    if(item.id==='welcome-kiosk'&&d.width===4.2&&d.depth===2.8&&d.height===2.8&&typeof THREE.BufferGeometry==='function'&&typeof THREE.LatheGeometry==='function'&&typeof THREE.PlaneGeometry==='function'&&estatesKioskPavilionEnabled()){const pavilion=makeEstatesWelcomePavilion(THREE,item);parent.add(pavilion);return [pavilion];}
     made.push(box(THREE,parent,item.id+'-counter',{x,y:y+.55,z},d.width,.25,d.depth,0x755238));
     const postColor=style==='kiosk'?0x354750:0x4d4030;
     for(const sx of [-1,1]) for(const sz of [-1,1]) made.push(box(THREE,parent,item.id+'-post-'+sx+'-'+sz,{x:x+sx*(d.width/2-.2),y:y+d.height/2,z:z+sz*(d.depth/2-.2)},.22,d.height,.22,postColor));
@@ -128,6 +269,9 @@ function addLandmark(THREE,parent,item) {
     made.push(box(THREE,parent,item.id+'-plaza-marker',{x,y:y+.42,z},1.4,.65,1.4,0x354750));
     for(const sx of [-1,1]) made.push(box(THREE,parent,item.id+'-bench-'+sx,{x:x+sx*4,y:y+.32,z:z+2.5},2.8,.35,.75,0x765034));
   } else if(style==='overlook') {
+    if(item.id==='lake-overlook'&&d.width===9&&d.depth===6&&d.height===.25&&typeof THREE.BufferGeometry==='function'&&typeof THREE.Float32BufferAttribute==='function'&&typeof THREE.Color==='function'&&estatesOverlookTerraceEnabled(new URLSearchParams(globalThis.location?.search||''))){
+      const terrace=makeEstatesOverlookTerrace(THREE,item);parent.add(terrace);return [terrace];
+    }
     made.push(box(THREE,parent,item.id+'-deck',{x,y:y+.1,z},d.width,d.height,d.depth,0x77766e));
     for(const side of [-1,1]) {
       made.push(box(THREE,parent,item.id+'-rail-'+side,{x:x+side*(d.width/2-.15),y:y+1.0,z},.18,1.5,d.depth,0x52636a));
@@ -148,7 +292,7 @@ function addTree(THREE,parent,item) {
   crown.name=item.id+'-crown'; place(crown,{x,y:y+d.height*.58,z}); parent.add(crown);
   return [trunk,crown];
 }
-export function createEstatesIslandRenderer({THREE,scene,manifest,onInteract=()=>{}}={}) {
+export function createEstatesIslandRenderer({THREE,scene,manifest,onInteract=()=>{},roadArt=null}={}) {
   assertThree(THREE);
   if (!scene || typeof scene.add!=='function' || typeof scene.remove!=='function') throw new TypeError('Three.js scene with add/remove is required');
   if (typeof onInteract!=='function') throw new TypeError('onInteract must be a function');
@@ -188,6 +332,7 @@ export function createEstatesIslandRenderer({THREE,scene,manifest,onInteract=()=
         // X-oriented routes put length on X, Z-oriented routes put length on Z.
         const width=d.width??5, length=d.length??d.depth??8, height=d.height??.2;
         made=[box(THREE,root,item.id,p,horizontal?length:width,height,horizontal?width:length,PALETTE[item.material]??0x777777)];
+        if(roadArt)installEstatesRoadArt(made[0].material,roadArt.U,estatesRoadArtProfile(item.id),roadArt);
         if(item.kind==='bridge') {
           for (const side of [-1,1]) made.push(box(THREE,root,item.id+'-rail-'+side,{x:p.x+(horizontal?0:side*(width/2-.25)),y:p.y+height/2+.45,z:p.z+(horizontal?side*(width/2-.25):0)},horizontal?length:.35,.8,horizontal?.35:length,0x4c4d4d));
         }
@@ -231,10 +376,10 @@ export function createEstatesIslandRenderer({THREE,scene,manifest,onInteract=()=
   const upgradeModels=typeof window!=='undefined'&&typeof fetch==='function'
     ?loadEstateUpgradeModels(THREE).then(m=>{if(!disposed)tycoonDecor.setModels?.(m);return m;},()=>new Map())
     :Promise.resolve(new Map());
-  let disposed=false,appearanceKey=null,lastAppearance=[],ownedMap=new Map(),upgradeMap=new Map();
+  let disposed=false,appearanceKey=null,lastAppearance=[],ownedMap=new Map(),upgradeMap=new Map(),yardLevelMap=new Map();
   function applyYardPresentation(){
     const owned=new Set(ownedMap.keys());
-    lotDressing.setPresentation?.({owned,upgrades:upgradeMap});
+    lotDressing.setPresentation?.({owned,upgrades:upgradeMap,levels:yardLevelMap});
     ownerMarkers.setOwners?.([...ownedMap.entries()].map(([propertyId,v])=>({propertyId,owner:v.owner})),{upgradeIdsByLot:upgradeMap});
   }
   function setOwnership(properties=[]){
@@ -288,6 +433,13 @@ export function createEstatesIslandRenderer({THREE,scene,manifest,onInteract=()=
       applyYardPresentation();
       return result;
     },
+    // Use confirmed server appearance records, never a local purchase preview.
+    setYardLevels:properties=>{
+      if(disposed)return false;
+      yardLevelMap=new Map((Array.isArray(properties)?properties:[]).filter(p=>typeof p?.propertyId==='string').map(p=>[p.propertyId,p.level]));
+      return lotDressing.setPresentation({levels:yardLevelMap});
+    },
+    setYardUpgradeMoves:tycoonDecor.setYardUpgradeMoves,
     previewUpgrade:tycoonDecor.previewUpgrade,
     clearUpgradePreview:tycoonDecor.clearUpgradePreview,
     tickUpgrades:dt=>tycoonDecor.tick?.(dt),

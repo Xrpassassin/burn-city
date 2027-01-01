@@ -25,6 +25,67 @@ export const MOTION = {
   lean: .06, maxLean: .11,
 };
 
+// Shared groundskeepers use the animation-frame timestamp, not callback
+// execution time (which shifts with expensive render work earlier in a frame).
+// The same timestamp is recorded beside their final rendered state for QA.
+export function sharedSocialFrameDelta(previous, now) {
+  return Number.isFinite(previous)&&Number.isFinite(now)?clamp((now-previous)/1000,0,.8):0;
+}
+export const SHARED_SOCIAL_RENDER_PACE=1.8;
+// Never snap a visible paired actor to a delayed authoritative row. Frame
+// elapsed may be capped after a pause, but never inflated to catch up.
+export function stepSharedSocialMotion(actor,x,z,receiptDt) {
+  const dt=Number.isFinite(receiptDt)?clamp(receiptDt,0,.8):0;
+  const dx=x-actor.x,dz=z-actor.z,gap=Math.hypot(dx,dz);
+  if(!gap||!Number.isFinite(gap)||!dt)return 0;
+  const step=Math.min(gap*(1-Math.exp(-12*dt)),SHARED_SOCIAL_RENDER_PACE*dt);
+  actor.x+=dx*(step/gap);actor.z+=dz*(step/gap);
+  return step;
+}
+
+// A local conversation is a visual acknowledgement, not a navigation command.
+export function stepCitizenChatPose(a, attention, dt, stride) {
+  const d = attention ? Math.hypot(attention.x - a.x, attention.z - a.z) : Infinity;
+  const active = !a.hidden && !a.scuffling && d > .01 && d <= 3.2;
+  const standing = a.v < .25;
+  const goal = active && standing ? Math.atan2(attention.x - a.x, attention.z - a.z) : a.yaw;
+  const yaw = a.chatYaw ?? a.yaw;
+  const rate = standing ? MOTION.turnPivot : 5;
+  const turn = clamp(wrap(goal - yaw), -rate * dt, rate * dt);
+  a.chatYaw = wrap(yaw + turn);
+  a.chatW = (a.chatW || 0) + ((active ? 1 : 0) - (a.chatW || 0)) * (1 - Math.exp(-7 * dt));
+  // After recovering to the base heading, the ordinary gait already
+  // handles the actor's next route turn. Don't perpetually add its pivot
+  // to the closing conversation overlay.
+  const aligned = !active && Math.abs(wrap(a.chatYaw - a.yaw)) < .005;
+  const pivot = standing && !aligned ? Math.min(.6, Math.abs(turn) / Math.max(dt, .001) * .4) : 0;
+  a.chatPivotWeight = (a.chatPivotWeight || 0) + (pivot - (a.chatPivotWeight || 0)) * (1 - Math.exp(-12 * dt));
+  if (standing && !aligned && stride > 0) a.chatPhase = ((a.chatPhase || 0) + Math.abs(turn) * .22 / stride) % 1;
+  // One restrained acknowledgement after turning to the nearby speaker.
+  // Timing is local to the visual overlay; routes, gait and chat authority are untouched.
+  const canNod = active && standing && Math.abs(wrap(goal - a.chatYaw)) < .4;
+  // The one-shot timer belongs to the conversation, not the entire visual
+  // yaw/pivot fade. Closing must reset it even while the actor turns away.
+  if (!attention) delete a.chatNodTime;
+  if (active && a.chatNodTime === undefined) a.chatNodTime = 0;
+  let nod = 0;
+  if (active && (canNod || a.chatNodTime > 0)) {
+    a.chatNodTime = Math.min(.9, a.chatNodTime + dt);
+    const beat = clamp((a.chatNodTime - .08) / .82, 0, 1);
+    if (canNod) nod = .19 * Math.sin(Math.PI * beat) ** 2;
+  }
+  // If the citizen resumes their route or conversation closes early, ease
+  // out rather than snapping the head; a later nearby conversation may nod again.
+  if (active || a.chatNod) a.chatNod = (a.chatNod || 0) + (nod - (a.chatNod || 0)) * (1 - Math.exp(-14 * dt));
+  if (!active && a.chatW < .005 && a.chatPivotWeight < .005 && Math.abs(wrap(a.chatYaw - a.yaw)) < .005 && (a.chatNod || 0) < .001) {
+    delete a.chatYaw; delete a.chatNod; a.chatW = a.chatPivotWeight = 0;
+    // Keep a completed timer tracked just while the same chat is open,
+    // even if a route temporarily carries this actor out of range.
+    return !!attention && a.chatNodTime !== undefined;
+  }
+  return true;
+}
+
 // Per-person variety: pace multiplier for the crowd target, starting phase, idle habit, curiosity.
 export function initMotion(a, r1, r2, r3) {
   a.v = 0; a.lean = 0; a.yawRate = 0; a.pace = .92 + r1 * .16; a.ph = r2; a.habit = (r3 * 4) | 0; a.curious = .3 + r3 * .7;

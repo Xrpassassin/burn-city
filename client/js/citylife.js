@@ -3,9 +3,20 @@
 // police + fire stations, a power plant and a wind farm outside town.
 // Budget: every repeated thing is one InstancedMesh; every sign/billboard face samples ONE canvas atlas (one material).
 import { npcLife } from './npc-life.mjs';
-import { registerWalkInShop } from './walk-in-shop-core.mjs';
+import { registerWalkInShop, MAIN_STREET_WALLS as storeWalls, MAIN_STREET_FIXTURES as fixtures } from './walk-in-shop-core.mjs';
+import { bindVisibleMart } from './city-aion-mart-core.mjs';
+import {coffeePinSite} from './city-coffee-pin-core.mjs';
+import {arcadePinSite} from './city-arcade-pin-core.mjs';
+import {bindVisibleFieldLocker} from './city-aion-field-locker-core.mjs';
+import { shopPalette, streetShopInterior } from './shop-fitouts.mjs';
+import { mountShopFitoutAssets } from './shop-fitout-assets.mjs';
+import { civicPrecinctChannel } from './civic-precinct-channel.mjs';
+import { mountCivicChronicle } from './civic-precinct-chronicle.mjs';
+import { CIVIC_SIGN_DEFAULT, CIVIC_SIGN_ORIGIN, paintCivicPrecinctSubline } from './civic-precinct-brief.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {buildStreetManhole,manholeArtEnabled} from './street-manhole-art.mjs';
+import {MART_FRONTAGE,martFrontageEnabled,martFrontageBoxes} from './mart-frontage-art.mjs';
 
 const L = window.__cityLife = { ready: false, taken: [], signals: [], shops: [], police: null, fire: null, power: null, wind: null, update: null };
 const hsh = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -44,6 +55,10 @@ function atlas(c) {
   const SHOPS = [['mart', 'BURN MART', '24/7', '#ff6a1a', '#1a0d08'], ['smoke', 'EMBER SMOKE SHOP', 'vapes · glass · lighters', '#ff9a3a', '#16100c'], ['disp', 'GREEN FLAME', 'DISPENSARY · 21+', '#5fe08a', '#08160d'],
     ['coffee', 'HOT BEANS', 'coffee · donuts', '#ffcf6a', '#1a1208'], ['arcade', 'PIXEL ARCADE', 'games · prizes', '#5fe6ff', '#080f1a'], ['police', 'BURN CITY POLICE', 'PRECINCT 1', '#6aa8ff', '#0a1020'], ['fire', 'FIRE STATION 1', 'BURN CITY FIRE DEPT', '#ff4a2a', '#1a0806'],
     ['ems', 'BURN CITY MEDICAL', 'EMERGENCY · 24H', '#ff7a7a', '#1a0a0c'], ['power', 'BURN CITY POWER', 'generating station', '#ffd04a', '#14120a'], ['term', 'BURN CITY INTERNATIONAL', 'DEPARTURES · ARRIVALS', '#9fd8ff', '#0a1018']];
+  SHOPS.slice(0,5).forEach(([id],i)=>slot('interior_'+id,(1+i%3)*512,1715+Math.floor(i/3)*130,512,120,(g,w,h)=>{
+    g.fillStyle='#32282a';g.fillRect(0,0,w,h);g.strokeStyle='#cbad82';g.lineWidth=3;g.strokeRect(6,6,w-12,h-12);
+    g.font='700 26px system-ui,sans-serif';g.textAlign='center';g.fillStyle='#faedcf';g.fillText(shopPalette(id).name,w/2,69,w-36);
+  }));
   SHOPS.forEach(([id, name, sub, fg, bg], i) => slot('sign_' + id, (i % 4) * 512, 1300 + Math.floor(i / 4) * 128, 512, 128, (g, w, h) => {
     g.fillStyle = bg; g.fillRect(0, 0, w, h); g.strokeStyle = fg; g.lineWidth = 6; g.strokeRect(4, 4, w - 8, h - 8);
     g.fillStyle = fg; g.shadowColor = fg; g.shadowBlur = 18; g.textAlign = 'center'; g.textBaseline = 'middle'; let fs = 58; g.font = `900 ${fs}px system-ui,sans-serif`; while (g.measureText(name).width > w - 40 && fs > 20) { fs -= 2; g.font = `900 ${fs}px system-ui,sans-serif`; }
@@ -215,7 +230,8 @@ function build() {
     }
   }
   inst(merge([box(.9, .03, .45, 0, 0, 0, 0x1b1d20), ...[-.3, -.15, 0, .15, .3].map(xx => box(.06, .035, .38, xx, .002, 0, 0x55595e))]), mat, drains, 'drains');
-  inst(merge([cyl(.45, .45, .03, 0, 0, 0, 0x3a3c40, 16), cyl(.38, .38, .035, 0, 0, 0, 0x2a2c30, 16)]), mat, holes, 'manholes');
+  const coverArt = manholeArtEnabled(new URLSearchParams(location.search),window.__cityScene);
+  inst(coverArt ? buildStreetManhole(THREE) : merge([cyl(.45, .45, .03, 0, 0, 0, 0x3a3c40, 16), cyl(.38, .38, .035, 0, 0, 0, 0x2a2c30, 16)]), mat, holes, 'manholes');
   inst(cyl(.04, .04, 2.5, 0, 1.25, 0, 0x8a9098, 6), mat, spPoles, 'speedpoles');
   for (const k of [25, 35, 45]) inst(facePlane(.6, .75, 'speed' + k).translate(0, 0, .05), signMat, sp[k], 'speed' + k);
 
@@ -253,7 +269,7 @@ function build() {
   const SHAPE = { banner: { w: 15, h: 5, y: 8.6, posts: [-5, 5], r: 8 }, poster: { w: 9, h: 6.04, y: 9, posts: [-2.8, 2.8], r: 5.5 }, portrait: { w: 5, h: 7.45, y: 9.6, posts: [0], r: 4 } };
   // atlas cells (px on the 2048 atlas; halved on phones), filled in ART order per shape. Images are fitted inside their cell keeping their own aspect ratio.
   const SLOTS = { banner: [[0, 0, 1024, 341], [1024, 0, 1024, 341]], poster: [[0, 341, 1024, 683], [1024, 341, 1024, 683], [1366, 1024, 682, 512], [1366, 1536, 682, 512]], portrait: [[0, 1024, 683, 1024], [683, 1024, 683, 1024]] };
-  const AT = 2048, used = { banner: 0, poster: 0, portrait: 0 }, frameParts = [], faceGeos = [], artList = [];
+  const ART_AT = 2048, used = { banner: 0, poster: 0, portrait: 0 }, frameParts = [], faceGeos = [], artList = [];
   const ph = new THREE.DataTexture(new Uint8Array([20, 14, 12, 255]), 1, 1); ph.colorSpace = THREE.SRGBColorSpace; ph.needsUpdate = true;
   const artMat = new THREE.MeshBasicMaterial({ map: ph, toneMapped: false }), artMats = [artMat];
   const bm = new THREE.Matrix4(), bq = new THREE.Quaternion();
@@ -279,14 +295,14 @@ function build() {
     const uv = fg.attributes.uv; artList.forEach((a, i) => {
       const [cx, cy, cw, chh] = a.cell, g = 3; let w = cw - 2 * g, h = w / a.aspect; if (h > chh - 2 * g) { h = chh - 2 * g; w = h * a.aspect; }
       a.rect = [cx + (cw - w) / 2, cy + (chh - h) / 2, w, h];
-      const u0 = (a.rect[0] + .5) / AT, u1 = (a.rect[0] + w - .5) / AT, v1 = 1 - (a.rect[1] + .5) / AT, v0 = 1 - (a.rect[1] + h - .5) / AT;
+      const u0 = (a.rect[0] + .5) / ART_AT, u1 = (a.rect[0] + w - .5) / ART_AT, v1 = 1 - (a.rect[1] + .5) / ART_AT, v0 = 1 - (a.rect[1] + h - .5) / ART_AT;
       const base = i * 4; for (let k = 0; k < 4; k++) { const ou = a.face.attributes.uv.getX(k), ov = a.face.attributes.uv.getY(k); uv.setXY(base + k, ou ? u1 : u0, ov ? v1 : v0); }
     }); uv.needsUpdate = true;
   }
   L.artBoards = artBoards; L.artMats = artMats; L.artAtlas = artList.map(a => ({ file: a.file, rect: a.rect }));
   const lowRes = c.MOBILE || tier === 'low';
   setTimeout(() => {
-    const k = lowRes ? .5 : 1, cv = document.createElement('canvas'); cv.width = cv.height = AT * k; const g2 = cv.getContext('2d'); g2.fillStyle = '#140e0c'; g2.fillRect(0, 0, cv.width, cv.height);
+    const k = lowRes ? .5 : 1, cv = document.createElement('canvas'); cv.width = cv.height = ART_AT * k; const g2 = cv.getContext('2d'); g2.fillStyle = '#140e0c'; g2.fillRect(0, 0, cv.width, cv.height);
     Promise.allSettled(artList.map(a => new Promise((ok, no) => { const im = new Image(); im.decoding = 'async'; im.onload = () => { g2.drawImage(im, a.rect[0] * k, a.rect[1] * k, a.rect[2] * k, a.rect[3] * k); ok(); }; im.onerror = no; im.src = `img/ads/${a.file}${lowRes ? '-m' : ''}.webp`; })))
       .then(rs => { const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = lowRes ? 2 : 4; artMat.map = t; artMat.needsUpdate = true; L.artLoaded = rs.filter(r => r.status === 'fulfilled').length; L.artCanvas = cv; });
   }, 1200);
@@ -295,35 +311,24 @@ function build() {
   for (const b of artBoards) boards.push({ ...b, n: b.file });
 
   // ---------------- buildings: Main Street shops, police, fire, power plant, wind farm
-  const blds = [], signs = [];
+  const blds = [], signs = [], interiors = [];
   // Main Street: a row of five shops along a straight avenue near the spawn
   const spawn = { x: 0, z: 52 };
   const SHOPS = [['mart', 0xd8562a, 0x2a1810], ['smoke', 0x7a4a9a, 0x1a1420], ['disp', 0x2f9a5a, 0x0f2014], ['coffee', 0xc8902a, 0x2a1c0c], ['arcade', 0x2a7ad8, 0x0c1424]];
   // Keep the original storefront footprint, awning, sign atlas and NPC threshold.
   // For these lots the street is -Z (the lakeside tackle shop faces +Z).
-  const storeWalls = [
-    [.3,6.4,9,-5.05,3.2,4.5],[.3,6.4,9,5.05,3.2,4.5],[9.8,6.4,.3,0,3.2,8.85],
-    [6.38,6.4,.3,-1.71,3.2,.15],[1.18,6.4,.3,4.31,3.2,.15],
-    [2.24,3.5,.3,2.6,4.65,.15],[10.6,.5,9.2,0,6.6,4.5]
-  ];
-  const fixtures = {
-    mart: [[1,1.65,3.4,-3.7,.825,5.2],[.85,1.4,2.6,-.8,.7,5.65],[2.8,1.05,.8,1.9,.525,7.4]],
-    smoke: [[.65,1.65,3.5,-4.16,.825,5.2],[3.05,1.05,.9,.7,.525,7.55]],
-    disp: [[.75,1.55,3.35,-4.03,.775,5.2],[3.3,1.08,.94,1.2,.54,7.4]],
-    coffee: [[1.1,.72,1.16,-2.5,.36,4],[1.1,.72,1.16,-2.6,.36,6.1],[3.25,1.1,.85,1.4,.55,7.4]],
-    arcade: [[.82,1.66,.8,-3.85,.83,3.45],[.82,1.66,.8,-3.85,.83,4.75],[.82,1.66,.8,-3.85,.83,6.05],[.82,1.66,.8,-3.85,.83,7.35]]
-  };
-  const shopGeo = (id,wall,trim) => merge([
+  const shopGeo = (id,wall,trim) => {
+    const mart=martFrontageEnabled(new URLSearchParams(location.search),window.__cityScene,id);
+    if(mart){wall=MART_FRONTAGE.wall;trim=MART_FRONTAGE.trim;}
+    return merge([
     ...storeWalls.map((b,i)=>box(...b,i===6?trim:wall)),
-    ...fixtures[id].map(b=>box(...b,trim)),
-    ...fixtures[id].map(([w,h,d,x,y,z])=>box(w,.08,d,x,y+h/2+.01,z,wall)),
-    box(9.73,.12,8.45,0,-.04,4.5,0x5b4e47), box(3.9,.035,1.75,-.45,.03,2.5,trim),
     box(5.8,2.25,.09,-1.72,1.93,-.045,0x293e46), box(5.63,.045,.08,-1.72,2.52,-.10,0x67818b),
     box(10.6,.18,1.6,0,3.75,-.75,trim),box(10.6,.06,1.62,0,3.86,-.75,0xff8a2a),
     box(.15,2.86,.17,1.53,1.43,-.08,trim),box(.15,2.86,.17,3.67,1.43,-.08,trim),
     box(2.23,.18,.15,2.6,2.83,-.08,trim),box(.19,.36,.15,3.93,2.49,-.13,0xffbc74),
-    box(3,.07,.34,-.6,5.9,4.6,0xffcd8f),box(2,.07,.34,1.8,5.9,6,0xffcd8f)
-  ]);
+    box(.8,.025,1.25,2.6,.156,.65,0x353335),
+    ...(mart?martFrontageBoxes().map(b=>box(...b)):[])
+  ]);};
   // storefront spots: frontage 6.3 m from the street centre, body 9 m deep, nearest the spawn first
   const spots = [];
   for (const s of st) { const len = streetLen(s); for (let m = 8; m < len - 8; m += 4) for (const side of [1, -1]) {
@@ -331,14 +336,20 @@ function build() {
     if (!free(cx, cz, 6.4, { offroad: true }) || distToStreets(st, cx, cz, s) < 12 || distToStreets(st, cx, cz) < 9.5 || distToStreets(st, p.x + rx * 14, p.z + rz * 14, s) < 8 || distToStreets(st, p.x + rx * 10.8 + p.tx * 5.5, p.z + rz * 10.8 + p.tz * 5.5, s) < 8 || distToStreets(st, p.x + rx * 10.8 - p.tx * 5.5, p.z + rz * 10.8 - p.tz * 5.5, s) < 8) continue;
     spots.push({ s, m, side, len, p, rx, rz, d: Math.hypot(cx - spawn.x, cz - spawn.z) }); } }
   spots.sort((a, b) => a.d - b.d);
+  let coffeeRefs=null,arcadeRefs=null;
   for (const [id, wall, trim] of SHOPS) {
     const o = spots.find(o => free(o.p.x + o.rx * 10.8, o.p.z + o.rz * 10.8, 6.4, { offroad: true })); if (!o) break;
     const x = o.p.x + o.rx * 6.3, z = o.p.z + o.rz * 6.3, yaw = Math.atan2(o.rx, o.rz);
-    blds.push({ geo: shopGeo(id, wall, trim), x, z, yaw }); signs.push({ slot: 'sign_' + id, w: 6.4, h: 1.6, x, z, yaw, lx: 0, ly: 4.9, lz: -.08 });
+    blds.push({ geo: shopGeo(id, wall, trim), x, z, yaw });
+    interiors.push({geo:merge(streetShopInterior(id,fixtures[id],{box,cyl})),x,z,yaw});
+    signs.push({ slot: 'sign_' + id, w: 6.4, h: 1.6, x, z, yaw, lx: 0, ly: 4.9, lz: -.08 });
+    signs.push({slot:'interior_'+id,w:3.18,h:.65,x,z,yaw,lx:0,ly:2.83,lz:8.63});
     const door = { x: x + Math.cos(yaw) * 2.6 - Math.sin(yaw) * .2, z: z - Math.sin(yaw) * 2.6 - Math.cos(yaw) * .2 };
     const layout = registerWalkInShop('main-street:'+id,{x,y:0,z},yaw,{walls:storeWalls,furniture:fixtures[id]});
     L.shops.push({ id, x, z, yaw, door, layout, s: o.s, m: o.m, len: o.len, side: o.side });
     claim(x + o.rx * 4.5, z + o.rz * 4.5, 6.4);
+    if(id==='arcade')arcadeRefs={shop:L.shops.at(-1),building:blds.at(-1),interior:interiors.at(-1),signs:signs.slice(-2),claim:taken.at(-1)};
+    if(id==='coffee')coffeeRefs={shop:L.shops.at(-1),building:blds.at(-1),interior:interiors.at(-1),signs:signs.slice(-2),claim:taken.at(-1)};
   }
   // police + fire stations: frontage on a street, not too far from spawn
   const APRON = 9;   // concrete apron between the curb and the bay doors, where the vehicles park
@@ -350,17 +361,56 @@ function build() {
       cs.push({ s, m, side, x, z, rx, rz, p, dd, r }); } }
     cs.sort((a, b) => a.dd - b.dd); return cs[0] || null;
   };
+  const bayDetail = new URLSearchParams(location.search).get('stationbays') !== '0';
+  const bayPaint = [];
+  function garage(parts, markings, gx, width, height, face, fire) {
+    if (!bayDetail) {
+      parts.push(box(width, height, .15, gx, height / 2, face - .02, fire ? 0x3a1410 : 0xdfe4ea));
+      return;
+    }
+    // Recess the backing and keep even the glazing inside the original 95 mm projection.
+    const pitch = height / 6, panel = fire ? 0x942c23 : 0xd9dfe1;
+    parts.push(box(width, height, .09, gx, height / 2, face - .02, fire ? 0x4e1c18 : 0x75838a));
+    for (let i = 0; i < 6; i++) {
+      parts.push(box(width - .14, pitch - .035, .02, gx, (i + .5) * pitch, face - .07, panel));
+    }
+    const pane = width * .2, eye = pitch * 3.5;
+    for (const col of [-1.5, -.5, .5, 1.5]) {
+      const x = gx + col * width * .23;
+      parts.push(box(pane, pitch * .6, .018, x, eye, face - .079, 0x192a33),
+        box(pane - .08, .055, .008, x, eye + pitch * .17, face - .09, 0x55707a));
+    }
+    // Painted returns leave the center clear. Stop short of the existing curb stripe.
+    const paint = fire ? 0xe7b552 : 0xeee9d8;
+    const stripe = (w, d, x, z) => colored(new THREE.PlaneGeometry(w, d)
+      .rotateX(-Math.PI / 2).translate(x, .07, z), paint);
+    for (const side of [-1, 1]) {
+      const edge = gx + side * (width / 2 - .28);
+      markings.push(stripe(.12, APRON - 1.5, edge, face - APRON / 2),
+        stripe(.84, .14, edge - side * .36, face - .68));
+    }
+  }
   const station = (kind, w, d, wall, trim) => {
     const o = lot(w, d, 40, 300); if (!o) return null; const yaw = Math.atan2(o.rx, o.rz); claim(o.x, o.z, o.r);
     const parts = [box(w + 2, .06, APRON, 0, .03, -d / 2 - APRON / 2, 0x77726c), box(w + 2, .07, .25, 0, .04, -d / 2 - APRON + .2, 0xd8d2c8), box(w, 7.5, d, 0, 3.75, 0, wall), box(w + .3, .6, d + .3, 0, 7.8, 0, trim), box(w * .9, .25, 1.4, 0, 4.4, -d / 2 - .7, trim)];
-    if (kind === 'fire') { for (const gx of [-w / 4, w / 4]) parts.push(box(w * .38, 4.2, .15, gx, 2.1, -d / 2 - .02, 0x3a1410), box(w * .38, .1, .16, gx, 4.25, -d / 2 - .03, 0xff8a2a)); parts.push(box(1.6, 12, 1.6, w / 2 - 1.2, 6, d / 2 - 1.2, trim)); }
-    else if (kind === 'ems') { for (const gx of [-w / 4, w / 4]) parts.push(box(w * .36, 3.6, .15, gx, 1.8, -d / 2 - .02, 0xdfe4ea)); parts.push(box(3, .9, .2, 0, 8.6, -d / 2 + .5, 0xe82020), box(.9, 3, .2, 0, 8.6, -d / 2 + .5, 0xe82020), box(w * .9, .25, .1, 0, 4.0, -d / 2 - .08, 0xe82020)); }
-    else { parts.push(box(w * .5, 3, .12, 0, 1.9, -d / 2 - .02, 0x14202c), box(2, .4, .4, 0, 8.4, 0, 0x2a4aa8), box(.6, .4, .42, -.7, 8.4, 0, 0xff2a2a), box(.6, .4, .42, .7, 8.4, 0, 0x2a6aff)); }
+    const markings = [];
+    const bayXs = kind === 'police' ? [-w / 3, 0, w / 3] : [-w / 4, w / 4];
+    if (kind === 'fire') {
+      for (const gx of bayXs) {
+        garage(parts, markings, gx, w * .38, 4.2, -d / 2, true);
+        parts.push(box(w * .38, .1, .16, gx, 4.25, -d / 2 - .03, 0xff8a2a));
+      }
+      parts.push(box(1.6, 12, 1.6, w / 2 - 1.2, 6, d / 2 - 1.2, trim));
+    } else if (kind === 'ems') {
+      for (const gx of bayXs) garage(parts, markings, gx, w * .36, 3.6, -d / 2, false);
+      parts.push(box(3, .9, .2, 0, 8.6, -d / 2 + .5, 0xe82020), box(.9, 3, .2, 0, 8.6, -d / 2 + .5, 0xe82020), box(w * .9, .25, .1, 0, 4.0, -d / 2 - .08, 0xe82020));
+    } else { parts.push(box(w * .5, 3, .12, 0, 1.9, -d / 2 - .02, 0x14202c), box(2, .4, .4, 0, 8.4, 0, 0x2a4aa8), box(.6, .4, .42, -.7, 8.4, 0, 0xff2a2a), box(.6, .4, .42, .7, 8.4, 0, 0x2a6aff)); }
+    if (markings.length) bayPaint.push(xf(merge(markings), o.x, o.z, yaw));
     blds.push({ geo: merge(parts), x: o.x, z: o.z, yaw }); signs.push({ slot: 'sign_' + kind, w: 7, h: 1.75, x: o.x, z: o.z, yaw, lx: 0, ly: 6.1, lz: -d / 2 - .1 });
     for (const lz of [-d / 4, d / 4]) for (const lx of [-w / 4, w / 4]) c.colliders.push({ x: o.x + lx * Math.cos(yaw) + lz * Math.sin(yaw), z: o.z - lx * Math.sin(yaw) + lz * Math.cos(yaw), r: Math.min(w, d) / 3.2, h: 8 });
     // where vehicles leave/arrive: the street point in front
     const cs = Math.cos(yaw), sn = Math.sin(yaw), at = (lx, lz) => ({ x: o.x + lx * cs + lz * sn, z: o.z - lx * sn + lz * cs });
-    const bays = (kind === 'police' ? [-w / 3, 0, w / 3] : [-w / 4, w / 4]).map(lx => ({ ...at(lx, -d / 2 - APRON / 2), yaw: yaw + Math.PI }));
+    const bays = bayXs.map(lx => ({ ...at(lx, -d / 2 - APRON / 2), yaw: yaw + Math.PI }));
     return { x: o.x, z: o.z, yaw, bays, s: o.s, u: o.m / streetLen(o.s), door: { x: o.p.x + o.rx * 4.2, z: o.p.z + o.rz * 4.2 }, w, d };
   };
   L.police = station('police', 18, 13, 0xdfe6ee, 0x22345a);
@@ -391,9 +441,89 @@ function build() {
   const beac = inst(new THREE.SphereGeometry(.35, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(2, .1, .05), toneMapped: false }), turb.map(t => ({ x: t.x, y: 42, z: t.z })), 'beacons');
   L.wind = turb;
 
+  // Preserve the original placement order and all other static CityLife
+  // selections. Only after those finish, move the one real low-tier café
+  // to the exact existing west site used on medium/high. No phantom claim
+  // or stale collision remains at its former doorway.
+  if(coffeeRefs&&new URLSearchParams(location.search).get('coffeepin')!=='0'){
+    const pin=coffeePinSite({scene:window.__cityScene,tier,eco:c.E,legacy:coffeeRefs.shop,spots,
+      free:(x,z,r)=>free(x,z,r,{offroad:true}),surface:a=>{
+        const cs=Math.cos(a.yaw),sn=Math.sin(a.yaw);
+        for(let lx=-5.3;lx<=5.31;lx+=.4)for(let lz=-1.56;lz<=9.11;lz+=.4){
+          const x=a.x+lx*cs+lz*sn,z=a.z-lx*sn+lz*cs;
+          const y=c.groundAt(x,z,3);if(!Number.isFinite(y)||Math.abs(y)>.1||c.isCitySurfaceWet(x,z)||distToStreets(st,x,z)<2.85)return false;
+        }return true;
+      }});
+    if(pin){const {x,z,yaw}=pin.pose,o=pin.site;
+      for(const ref of [coffeeRefs.shop,coffeeRefs.building,coffeeRefs.interior,...coffeeRefs.signs])Object.assign(ref,{x,z,yaw});
+      const layout=registerWalkInShop('main-street:coffee',{x,y:0,z},yaw,{walls:storeWalls,furniture:fixtures.coffee});
+      Object.assign(coffeeRefs.shop,{layout,door:{x:x+Math.cos(yaw)*2.6-Math.sin(yaw)*.2,z:z-Math.sin(yaw)*2.6-Math.cos(yaw)*.2},s:o.s,m:o.m,len:o.len,side:o.side});
+      Object.assign(coffeeRefs.claim,pin.claim);
+    }
+  }
+
+  // Only relocate low-tier Pixel Arcade after the unchanged CityLife allocations.
+  // The original high/medium storefront is our exact shared physical anchor.
+  if(arcadeRefs&&new URLSearchParams(location.search).get('arcadepin')!=='0'){
+    const pin=arcadePinSite({scene:window.__cityScene,tier,eco:c.E,legacy:arcadeRefs.shop,spots,
+      free:(x,z,r)=>free(x,z,r,{offroad:true}),surface:a=>{
+        const cs=Math.cos(a.yaw),sn=Math.sin(a.yaw);
+        for(let lx=-5.3;lx<=5.31;lx+=.4)for(let lz=-2.12;lz<=9.11;lz+=.4){
+          const x=a.x+lx*cs+lz*sn,z=a.z-lx*sn+lz*cs;
+          const y=c.groundAt(x,z,3);if(!Number.isFinite(y)||Math.abs(y)>.1||c.isCitySurfaceWet(x,z)||distToStreets(st,x,z)<2.85)return false;
+        }return true;
+      }});
+    if(pin){const {x,z,yaw}=pin.pose,o=pin.site;
+      for(const ref of [arcadeRefs.shop,arcadeRefs.building,arcadeRefs.interior,...arcadeRefs.signs])Object.assign(ref,{x,z,yaw});
+      const layout=registerWalkInShop('main-street:arcade',{x,y:0,z},yaw,{walls:storeWalls,furniture:fixtures.arcade});
+      Object.assign(arcadeRefs.shop,{layout,door:{x:x+Math.cos(yaw)*2.6-Math.sin(yaw)*.2,z:z-Math.sin(yaw)*2.6-Math.cos(yaw)*.2},s:o.s,m:o.m,len:o.len,side:o.side});
+      Object.assign(arcadeRefs.claim,pin.claim);
+    }
+  }
+
   // merged buildings (one draw call) + signs (one draw call, atlas)
   if (blds.length) grp.add(new THREE.Mesh(merge(blds.map(b => xf(b.geo, b.x, b.z, b.yaw))), mat));
+  if (bayPaint.length) {
+    // Match the pavement slope bias with two extra depth units on the paint alone.
+    const paint = mat.clone();
+    paint.polygonOffset = true;
+    paint.polygonOffsetFactor = -2;
+    paint.polygonOffsetUnits = -4;
+    const stripes = new THREE.Mesh(merge(bayPaint), paint);
+    stripes.name = 'station-bay-paint';
+    grp.add(stripes);
+  }
+  if (interiors.length) {
+    // Baked bounce light under shop fixtures keeps stock legible after sunset,
+    // with one batched draw call and no run-time lights or shadows.
+    const interiorMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.88,emissive:0x14100c});
+    interiorMat.onBeforeCompile=shader=>{
+      shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\n totalEmissiveRadiance += vColor.rgb * 0.30;');
+    };
+    const pieces=interiors.map(b=>xf(b.geo,b.x,b.z,b.yaw));
+    const all=merge(pieces);
+    for(const geo of pieces)geo.dispose();
+    const mesh=new THREE.Mesh(all,interiorMat);mesh.name='main-street-interiors';grp.add(mesh);
+    for(const item of interiors)item.geo.dispose();
+  }
   if (signs.length) { const gs = signs.map(sg => { const g = facePlane(sg.w, sg.h, sg.slot); g.rotateY(Math.PI); g.translate(sg.lx, sg.ly, sg.lz); return xf(g, sg.x, sg.z, sg.yaw); }); grp.add(new THREE.Mesh(merge(gs), signMat)); }
+  // Civic preview reuses the actual one-draw building sign atlas. Restrict
+  // writes to this station and the exact known atlas slot. If the local
+  // station couldn't be placed, don't repaint an invisible atlas cell.
+  const civicPreview = new URLSearchParams(location.search).get('civicsim') === '1' && signs.some(s => s.slot === 'sign_police');
+  const precinctUV = civicPreview ? AT.slots.sign_police : null;
+  const precinctOrigin = precinctUV && { x: precinctUV[0] * AT.W, y: (1 - precinctUV[3]) * AT.H };
+  if (civicPreview && precinctOrigin?.x === CIVIC_SIGN_ORIGIN.x && precinctOrigin?.y === CIVIC_SIGN_ORIGIN.y) {
+    let previous = CIVIC_SIGN_DEFAULT;
+    civicPrecinctChannel.subscribe(view => {
+      if (view === previous) return;
+      const ctx = tex.image.getContext('2d');
+      if (paintCivicPrecinctSubline(ctx, view, precinctOrigin)) {
+        tex.needsUpdate = true; previous = view;
+      }
+    });
+  }
   // ember glow on the power-plant stack
   if (L.power) { const fl = new THREE.Mesh(new THREE.SphereGeometry(1.4, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, .7, .15), toneMapped: false })); fl.position.set(L.power.stack.x, L.power.stack.y + .6, L.power.stack.z); grp.add(fl); }
 
@@ -453,21 +583,44 @@ function build() {
     shopIM.instanceMatrix.needsUpdate = true;
   }
 
+  const updateShopProps=L.shops.map(shop=>mountShopFitoutAssets(grp,shop,c.P.pos));
   // ---------------- per-frame (own light tick like the boat module; skips work when the tab is hidden)
   const clk = new THREE.Clock();
   L.update = () => {
     const dt = Math.min(clk.getDelta(), .05), t = performance.now() / 1000;
+    for(const update of updateShopProps)update();
     updSignals(t); updShoppers(dt, t); if (c.U && L.artGlow) L.artGlow(c.U.day.value);
     if (rotors) { turb.forEach((tb, i) => { const e = new THREE.Euler(0, tb.yaw, t * 1.1 + tb.ph, 'YXZ'); q.setFromEuler(e); const off = new THREE.Vector3(0, 0, -1.6).applyAxisAngle(up, tb.yaw); m4.compose(v.set(tb.x + off.x, 40.5, tb.z + off.z), q, one); rotors.setMatrixAt(i, m4); }); rotors.instanceMatrix.needsUpdate = true; }
   };
   (function tick() { requestAnimationFrame(tick); if (!document.hidden && !window.__cityPaused && L.update) L.update(); })();   // __cityPaused: The Wilds deep area
   L.counts = { junctions: X.length, signals: lamps.length, crosswalkBars: walks.length, drains: drains.length, manholes: holes.length, speedSigns: spPoles.length, billboards: boards.length, shops: L.shops.length, police: !!L.police, fire: !!L.fire, power: !!L.power, turbines: turb.length, shoppers: NSH, drawCalls: grp.children.length };
+  // Read-only observation; no per-frame work, no public purchase/action,
+  // and no client input to any server location decision.
+  L.aionMartLocation = () => {
+    try {
+      const props=window.__props;
+      return bindVisibleMart({scene:window.__cityScene,eco:c.E,shops:L.shops,streets:st,
+        colliders:c.colliders,taken:L.taken,props:props?.items,lights:props?.lights,
+        groundAt:(x,z,h)=>c.groundAt(x,z,h),wet:(x,z)=>c.isCitySurfaceWet(x,z)});
+    } catch { return null; }
+  };
+  L.aionFieldLockerLocation = () => {
+    try {const props=window.__props;return bindVisibleFieldLocker({scene:window.__cityScene,eco:c.E,shops:L.shops,streets:st,colliders:c.colliders,taken:L.taken,props:props?.items,lights:props?.lights,groundAt:(x,z,h)=>c.groundAt(x,z,h),wet:(x,z)=>c.isCitySurfaceWet(x,z)});}
+    catch{return null;}
+  };
   L.ready = true;
+  // Contextual bulletin at the placed station; no extra scene geometry/HUD.
+  if (civicPreview) mountCivicChronicle({city:c,station:L.police,channel:civicPrecinctChannel,enabled:true});
 }
 
 (function wait() {
   const c = window.__city;
   if (new URLSearchParams(location.search).has('nolife')) { L.ready = true; return; }
-  if (window.__ready && c && c.streets && c.streets.length && c.colliders.length) { try { build(); } catch (e) { console.warn('citylife', e); L.ready = true; } }
+  // The tavern's lot finder and civic station/board placement both consume the
+  // same collider registry. Give the tavern its normal first claim even when
+  // its independent boot poll is delayed (slow phones, cached or slow assets).
+  const bar = window.__emberBarBuilding;
+  const barSettled = new URLSearchParams(location.search).get('emberbar') === '0' || !bar || bar.ready || bar.error;
+  if (window.__ready && c && c.streets && c.streets.length && c.colliders.length && barSettled) { try { build(); } catch (e) { console.warn('citylife', e); L.ready = true; } }
   else setTimeout(wait, 300);
 })();

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {cardVisible,sectionVisible,formatDrops,xrpToDrops,shortWallet,resaleMessage,VIEWS} from './estate-resale-ui.mjs';
+import {cardVisible,sectionVisible,formatDrops,xrpToDrops,shortWallet,resaleMessage,listingFactLines,VIEWS} from './estate-resale-ui.mjs';
 assert.deepEqual(VIEWS,['available','owned','for-sale','mine']);
 assert.equal(cardVisible('available','available'),true);assert.equal(cardVisible('available','sales-paused'),true);assert.equal(cardVisible('available','owned'),false);
 assert.equal(cardVisible('owned','owned-by-you'),true);assert.equal(cardVisible('owned','available'),false);
@@ -32,3 +32,9 @@ assert.match(cityTheme,/--f-display/);
 assert.match(cityTheme,/@media \(max-width:700px\) and \(min-height:501px\)/);
 assert.match(cityTheme,/--row2:calc/);
 console.log('estate resale ui + layout tests passed');
+
+const facts={baseUnits:2,eligibleUpgradeUnits:3,currentRewardUnits:5,appearance:{label:'Garden'},
+ installedUpgrades:[{id:'porch-lights',name:'Porch & path lights'}]};
+assert.deepEqual(listingFactLines(facts),[['Exterior tier','Garden'],['Installed upgrades','Porch & path lights'],['Current reward weight','5 units (2 base + 3 eligible upgrade)']]);
+assert.equal(listingFactLines({...facts,currentRewardUnits:6}),null);
+assert.equal(listingFactLines(null),null);

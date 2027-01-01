@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as D from './datapad-core.mjs';
+import { SYSTEMS, STATIONS } from '../space/gof-core.mjs';
+import { OBJECTIVES, objectives, newSaga } from '../space/saga-core.mjs';
 import { createNav, nearestFit, reachable, datapadArea, STATION_POINTS, promptAt, SPAWN } from './burn-station-core.mjs';
 const nav = createNav(JSON.parse(fs.readFileSync(new URL('../assets/space/burn-station/burn-station-nav.json', import.meta.url), 'utf8')));
 const read = f => fs.readFileSync(new URL(f, import.meta.url), 'utf8');
@@ -47,3 +49,67 @@ for (const f of ['js/datapad-core.mjs', 'js/datapad.mjs', 'space/gof.mjs', 'spac
 // NPC glitch fix stays in: no in-view swaps, damped yaw, models shown only once mounted
 assert.match(inter, /npcFrustum\.containsPoint/); assert.match(inter, /cm\.yawS \+= dy/); assert.match(inter, /defaultAvatar\?\.ready/);
 console.log('datapad-core: all passed');
+
+// The story guide is navigation-only and never trusts client text/coordinates.
+const story = (obj, system, ore = 0) => ({ system, cargo: ore ? { ore } : {}, saga: { obj, objectives: objectives({ ...newSaga(), obj }) } });
+const data = { systems: SYSTEMS, stations: STATIONS, objectives: OBJECTIVES };
+const plot = (obj, system, ore = 0, opts = {}) => D.storyLeg(story(obj, system, ore), system, { ...data, ...opts })?.waypoint;
+for (const system of Object.keys(SYSTEMS)) {
+  for (const o of ['m1','m1_dax','m5']) assert.equal(plot(o, system), system === 'burn' ? 'burn-station' : 'gof:gate:burn');
+  assert.equal(plot('m2', system), system === 'ashfall' ? 'gof:st:ashfall-rig' : 'gof:gate:ashfall');
+  assert.equal(plot('m2_ore', system, 5), system === 'ashfall' ? 'gof:field' : 'gof:gate:ashfall');
+  assert.equal(plot('m2_ore', system, 6), system === 'ashfall' ? 'gof:st:ashfall-rig' : 'gof:gate:ashfall');
+  assert.equal(plot('m3', system), system === 'crimson' ? 'gof:saga' : 'gof:gate:crimson');
+  assert.equal(plot('m4', system), system === 'crimson' ? 'gof:st:redline' : 'gof:gate:crimson');
+  assert.equal(plot('done', system), undefined);
+  assert.equal(plot('m1', system, 0, { stationEnabled:false }), undefined);
+}
+assert.equal(D.storyLeg(null, 'burn', data), null);
+assert.equal(D.storyLeg(story('m2','burn'), 'ashfall', data), null);
+assert.equal(D.storyLeg(story('m2','bogus'), 'bogus', data), null);
+assert.equal(D.storyLeg({ ...story('m2','burn'), saga:{ obj:'m2', objectives:[{id:'m2_ore',main:true}] } }, 'burn', data), null);
+assert.equal(D.storyLeg({ ...story('m2_ore','ashfall'), cargo:{ore:-1} }, 'ashfall', data), null);
+assert.equal(D.storyLeg({ ...story('m2_ore','ashfall'), cargo:{ore:'6'} }, 'ashfall', data), null);
+assert.equal(D.storyLeg({ ...story('m2_ore','ashfall'), cargo:null }, 'ashfall', data), null);
+assert.equal(D.storyLeg(story('m2','burn'), 'burn', { ...data, systems:{...SYSTEMS,burn:{...SYSTEMS.burn,gates:{}}} }), null);
+const immutable = story('m2','burn'), beforePlot = JSON.stringify(immutable);
+assert.deepEqual(D.storyLeg(immutable, 'burn', data), { objective:'m2', waypoint:'gof:gate:ashfall', label:'Ashfall Belt gate' });
+assert.equal(JSON.stringify(immutable), beforePlot);
+console.log('read-only story routes: all canonical legs, disabled/malformed/stale receipts and ore threshold passed');
+
+function loyaltyView(system, side, obj = 'done', recruited = true) {
+  const saga = newSaga();
+  Object.assign(saga, { obj, side });
+  saga.comp.recruited = recruited;
+  return { system, saga: { ...saga, objectives: objectives(saga) } };
+}
+const track = v => D.trackerLine({ saga: v.saga.objectives });
+for (const system of Object.keys(SYSTEMS)) {
+  const offer = loyaltyView(system, 'l_offer'), go = loyaltyView(system, 'l_go');
+  const before = JSON.stringify([offer, go]);
+  assert.equal(track(offer).point, 'crew:dax');
+  assert.equal(track(go).text, OBJECTIVES.l_go.text);
+  assert.equal(D.storyLeg(offer, system, data).waypoint, system === 'burn' ? 'burn-station' : 'gof:gate:burn');
+  assert.equal(D.storyLeg(offer, system, { ...data, stationEnabled:false })?.waypoint,
+    system === 'burn' ? undefined : 'gof:gate:burn');
+  assert.deepEqual(D.storyLeg(go, system, data), { objective:'l_go',
+    waypoint:system === 'crimson' ? 'gof:saga' : 'gof:gate:crimson',
+    label:system === 'crimson' ? "Lio's recorder" : 'Crimson Veil gate' });
+  assert.equal(JSON.stringify([offer, go]), before);
+  const active = loyaltyView(system, 'l_go', 'm3');
+  assert.deepEqual(D.storyLeg(active, system, data), D.storyLeg(story('m3', system), system, data));
+  assert.deepEqual(track(active), track(story('m3', system)));
+  for (const v of [loyaltyView(system, 'l_done'), loyaltyView(system, 'l_go', 'done', false)]) {
+    assert.equal(track(v), null);
+    assert.equal(D.storyLeg(v, system, data), null);
+  }
+}
+const stale = loyaltyView('burn', 'l_go');
+assert.equal(D.storyLeg(stale, 'ashfall', data), null);
+assert.equal(D.storyLeg(stale, 'burn', { ...data, systems:{ ...SYSTEMS, burn:{ ...SYSTEMS.burn, gates:{} } } }), null);
+delete stale.saga.comp;
+assert.equal(D.storyLeg(stale, 'burn', data), null);
+stale.saga.comp = { recruited:true };
+stale.saga.side = 'l_offer';
+assert.equal(D.storyLeg(stale, 'burn', data), null);
+console.log('Dax loyalty tracker, route priority, stale receipts and disabled destinations passed');

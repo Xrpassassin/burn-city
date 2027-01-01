@@ -1,0 +1,98 @@
+name: Emergency station frontage native
+on:
+  pull_request:
+    paths:
+      - 'client/js/citylife.js'
+      - 'client/js/events.js'
+      - 'scripts/civic-citylife-build.test.mjs'
+      - 'scripts/civic-station-bays-browser.mjs'
+      - 'scripts/response-front.test.mjs'
+      - 'scripts/response-front-browser.mjs'
+      - '.github/workflows/civic-station-bays.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  station-bays-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - run: npm ci --ignore-scripts
+      - run: node --test scripts/civic-citylife-build.test.mjs
+      - run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Render actual stations, park and dispatch current units, walk both devices
+        env:
+          PORT: '8640'
+          DRY_RUN: 'true'
+          BURN_JOB_IN_SERVER: 'false'
+          XRPL_WSS: ws://127.0.0.1:1
+          ECO_NO_WS: '1'
+          MARKET_HOLOGRAM: '0'
+          BURN_UNIVERSE_PILOT: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/station-bays"
+          export TMPDIR="$RUNNER_TEMP/station-bays" TMP="$RUNNER_TEMP/station-bays" TEMP="$RUNNER_TEMP/station-bays"
+          export DATA_DIR=$(mktemp -d "$TMPDIR/data.XXXXXX")
+          node --require ./scripts/city-officer-mart-visit-local-only.cjs scripts/city-preview-server.cjs >"$TMPDIR/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8640/health >/dev/null
+          STATION_SHOTS="$RUNNER_TEMP/station-bays/shots" node scripts/civic-station-bays-browser.mjs http://127.0.0.1:8640 | tee "$TMPDIR/native.log"
+          kill -0 "$pid"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emergency-station-native
+          path: |
+            ${{ runner.temp }}/station-bays/shots/
+            ${{ runner.temp }}/station-bays/native.log
+          if-no-files-found: ignore
+
+  response-front-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - run: npm ci --ignore-scripts
+      - run: node --test scripts/response-front.test.mjs
+      - run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Render emergency vehicle fascia before and after, dispatch both devices
+        env:
+          PORT: '8641'
+          DRY_RUN: 'true'
+          BURN_JOB_IN_SERVER: 'false'
+          XRPL_WSS: ws://127.0.0.1:1
+          ECO_NO_WS: '1'
+          MARKET_HOLOGRAM: '0'
+          BURN_UNIVERSE_PILOT: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/response-front"
+          export TMPDIR="$RUNNER_TEMP/response-front" TMP="$RUNNER_TEMP/response-front" TEMP="$RUNNER_TEMP/response-front"
+          export DATA_DIR=$(mktemp -d "$TMPDIR/data.XXXXXX")
+          node --require ./scripts/city-officer-mart-visit-local-only.cjs scripts/city-preview-server.cjs >"$TMPDIR/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8641/health >/dev/null
+          RESPONSE_SHOTS="$RUNNER_TEMP/response-front/shots" node scripts/response-front-browser.mjs http://127.0.0.1:8641 | tee "$TMPDIR/native.log"
+          kill -0 "$pid"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emergency-vehicle-fascia-native
+          path: |
+            ${{ runner.temp }}/response-front/shots/
+            ${{ runner.temp }}/response-front/native.log
+          if-no-files-found: ignore

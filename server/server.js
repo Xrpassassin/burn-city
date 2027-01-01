@@ -8,7 +8,7 @@ const requestAudit = require('./request-audit').createRequestAudit({
   enabled: process.env.FLY_APP_NAME === 'burn-city-game' && process.env.REQUEST_AUDIT !== '0',
 });
 const walletCity = require('./wallet-city').createWalletCity({ dir: C.DATA_DIR, verifyToken: Pay.checkToken, isClassicAddress: require('xrpl').isValidClassicAddress });
-const AegisClips = require('./aegis-clips'), Cams = require('./cams'), Estates = require('./estates'), EstateWallet = require('./estate-wallet');
+const AegisClips = require('./aegis-clips'), Cams = require('./cams'), Estates = require('./estates'), EstateWallet = require('./estate-wallet'), Joey = require('./joey-wallet');
 const { inspectEstateTokenLines } = require('./estate-token-lines');
 const { preparePlxTrustlineRequest } = require('./estate-plx-xaman');
 const EstateRights = require('./estates-rights');
@@ -41,11 +41,40 @@ const estateResaleEnabled=()=>process.env.ESTATE_RESALE_ENABLED==='1'&&!require(
 const estateResale=require('./estate-resale-market').createEstateResaleMarket(Pay.sdb,{isEnabled:estateResaleEnabled,
   xrplClient:{request:async q=>(await Pay.ledger()).request(q)},
   xamanSdk:{payload:{create:(...a)=>Pay.sdk().payload.create(...a),get:(...a)=>Pay.sdk().payload.get(...a)}}});
+// Phase 1.4A bulk checkout, DEV distribution, multi-select transfer & gift return: strictly OFF by default.
+const estateBulkEnabled=()=>process.env.ESTATES_BULK_CHECKOUT==='1';
+const estateBulk=require('./estate-bulk-checkout').createEstateBulkCheckout(Pay.sdb,{isEnabled:estateBulkEnabled,treasury:C.ESTATE_TREASURY,
+  getXrplClient:()=>Pay.ledger()});
+const {handleEstateBulkRequest,isBulkRoute}=require('./estate-bulk-http');
+// Phase 2B DEV neighborhood customization: same ESTATES_BULK_CHECKOUT flag, OFF by default.
+const estateDevNeighborhoods=require('./estate-dev-neighborhood').createEstateDevNeighborhoods(Pay.sdb,{isEnabled:estateBulkEnabled});
+const {handleEstateDevNeighborhoodPublic,handleEstateDevNeighborhoodAuthed,isDevNeighborhoodRoute}=require('./estate-dev-neighborhood');
+const {readExpansionState}=require('./estate-expansion');
 const {estateTreasuryMonitor}=require('./estate-treasury-monitor');
 const estatePrestige = require('./estate-prestige-runtime').createEstatePrestigeRuntime({db:Pay.sdb,pay:Pay,config:C,paused:require('./guard').paused});
 const {createEstateTycoonRuntime,parseItemIds}=require('./estate-tycoon-runtime');
 const estateTycoon = createEstateTycoonRuntime({db:Pay.sdb,pay:Pay,config:C,paused:require('./guard').paused,onSettled:()=>estateMonthly.kick()});
 const EstateAccess = require('./estate-access');
+const YardMedia = require('./estate-yard-media');
+// Phase 3B yard media admins: reuse the estate review allowlist (ESTATE_REVIEW_ADMIN_ACCOUNTS) + x-admin-token.
+const estateYardMedia = YardMedia.createEstateYardMedia({ db: Pay.sdb, adminAccounts: estateReviewAdminAccounts, adminTokenConfigured: () => !!C.ADMIN_TOKEN });
+// Estates Phase 5A: staged 3-pool funding config + DEV PLX/project-token pool proposals + 2-slot payout preferences.
+// Record/review only; ESTATES_PAYOUTS_ENABLED stays off by default and nothing here moves funds.
+const PoolFunding = require('./estate-pool-funding');
+const PayoutPrefs = require('./estate-payout-preferences');
+const estatePoolFunding = PoolFunding.createEstatePoolFunding({ db: Pay.sdb, adminAccounts: estateReviewAdminAccounts, adminTokenConfigured: () => !!C.ADMIN_TOKEN,
+  treasury: C.ESTATE_TREASURY, verifyPool: PoolFunding.createLivePlxPoolVerifier({ getClient: () => Pay.ledger(), plxIssuer: C.PLX_ISSUER || PoolFunding.PLX_ISSUER }) });
+const estatePayoutPrefs = PayoutPrefs.createEstatePayoutPreferences({ db: Pay.sdb, approvedDevTokens: () => estatePoolFunding.approvedDevTokens() });
+const EstateBlocks = require('./estate-yard-blocks');   // Minecraft-style voxel blocks for estate yards + interiors
+const estateYardBlocks = EstateBlocks.createEstateYardBlocks({ db: Pay.sdb });
+const EstateSettlement = require('./estate-settlement-builder');   // Fallout-style settlement builder for estate yards + interiors (live WebSocket sync)
+const estateSettlement = EstateSettlement.createEstateSettlementBuilder({ db: Pay.sdb, onBroadcast: msg => EstatesPresence.broadcastAll(msg) });
+const {sharedEstateYardsEnabled}=require('./estate-shared-yard-release');
+const estateYard=(()=>{
+  if(!sharedEstateYardsEnabled({env:process.env,network:C.NETWORK,dryRun:C.DRY_RUN}))return null;
+  try{return require('./estate-shared-yard').createEstateYardStore({db:Pay.sdb,levelFor:id=>estatePrestige.quote({propertyId:id}).level,upgradesFor:id=>estateTycoon.store.state(id).unlockedItemIds});}
+  catch(error){console.error('[estate-yards] disabled: could not initialize shared yard storage',error.message);return null;}
+})();
 const estateHome = require('./estate-home-interior').createEstateHomeInteriorStore({db:Pay.sdb,accessFor:EstateAccess.accessFor,tycoonStore:estateTycoon.store});
 const estateFreeStyles = require('./estate-free-style').createEstateFreeStyleStore({db:Pay.sdb});
 const estateHangar = require('./estate-hangar-logbook').createEstateHangarLogbook({db:Pay.sdb,tycoonStore:estateTycoon.store,accessFor:EstateAccess.accessFor});
@@ -57,10 +86,12 @@ const BT = require('./blacktide'), Homefront = require('./homefront'), Homefront
 const Ithren = require('./ithren');   // Dawnmere presence shards; isolated from rooms.tron / rooms.zombie (no findRoom, no ranked)
 const homefrontOverworld = require('./homefront-overworld').createOverworld({ store: require('./homefront-store').shared });
 const homefrontGuests = HomefrontGuest.createGuestHandler({ overworld: homefrontOverworld });
+const homefrontWar = require('./homefront-war').createHomefrontWar(); homefrontWar.start();
 setInterval(() => homefrontGuests.sweep(), 60000).unref();
 const Jetpack = require('./jetpack');
-const Wardrobe = require('./avatar-wardrobe');
+const Wardrobe = require('./avatar-wardrobe'), RaccoonCompanion = require('./raccoon-companion'), ChickenCompanion = require('./chicken-companion');
 const RoostFeed = require('./roost-feed');
+const ChickenRun = require('./chicken-run');   // Chicken Academy: server-saved chickens, drills, races, seed shop
 const ProgressSync = require('./progress-sync');   // wallet cloud saves + device sessions (auth-sessions.js)
 const roostFlock=require('./chicken-arena-checkout-http').createRoostFlockHttp({config:C,pay:Pay});
 const EmberBar = require('./ember-bar');   // Ember Bar 1 XRP cosmetic drinks (/api/ember-bar), on unless EMBER_BAR_PAYMENTS=0
@@ -81,7 +112,7 @@ const npcChatRuntime = npcRuntime.then(()=>import('./npc-chat.mjs')).then(m=>{
   return chat;
 }).catch(e=>{console.error('[npc-chat] unavailable',e.message);return null;});
 // Space: Galaxy on Fire economy + KOTOR saga (/api/space/gof, server-authoritative, in-game credits only; SPACE_GOF=0 closes it) and space presence (ws ?mode=space, SPACE_MMO=0).
-const spaceGofRuntime = import('./space-gof.mjs').then(m=>m.createSpaceGof({file:path.join(C.DATA_DIR,'space-gof.json')})).catch(e=>{console.error('[space-gof] unavailable',e.message);return null;});
+const spaceGofRuntime = import('./space-gof.mjs').then(m=>m.createSpaceGof({file:path.join(C.DATA_DIR,'space-gof.json'),cinderSupply:()=>AmmLock.cinderSupply()})).catch(e=>{console.error('[space-gof] unavailable',e.message);return null;});
 const SpaceMmo = require('./space-mmo');
 // Faction War PvP rides the space presence socket; it reads factions/zones from the GoF runtime once that has loaded
 let spaceGofLoaded = null; spaceGofRuntime.then(g => { spaceGofLoaded = g; });
@@ -93,6 +124,7 @@ EmberBar.setNpcObserver?.(async event=>{await npcRuntime;if(npcWorld&&process.en
 // Opt-in read-only pilot; no scheduler or new chain signing code.
 const universe = require('./universe-release').universeRelease();
 let universeMarket;
+const readNativeMarketHologram = require('./native-market-hologram').createNativeMarketHologram();
 const readMarketHologram = require('./market-hologram').createMarketHologram({publicNodes:()=>Eco.data()?.nodes||[]});
 const TokenLogos = require('./token-logos');   // token logos for tower crowns + cards: issuer xrp-ledger.toml, XRPLMeta fallback, cached on /data (LOGOS=0 kill switch)
 const MemesCircle = require('./memes-circle');   // Circle of XRPL Memes districts: hourly xrpl.to Memes scoring (/api/memes-circle, MEMES_CIRCLE=0 kill switch)
@@ -198,13 +230,17 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/universe/market' && req.method === 'GET') {
       if (!universe.pilot) return json(res, 404, {error:'pilot_disabled'});
       if (gate('universe:' + ip, 12, 60e3)) return json(res, 429, {error:'slow_down'});
-      universeMarket ||= require('./universe-market').createUniverseMarket({apiKey:process.env.COINGECKO_DEMO_API_KEY,allowWaveTwo:universe.waveTwo});
+      universeMarket ||= require('./universe-market').createUniverseMarket({apiKey:process.env.COINGECKO_DEMO_API_KEY,allowWaveTwo:universe.waveTwo,rankedCities:process.env.BURN_UNIVERSE_RANKED_CITIES==='1'});
       const [status, value] = await universeMarket(url.searchParams.get('city'));
       return json(res,status,value);
     }
     if (url.pathname === '/api/market-hologram' && req.method === 'GET') {
       if (gate('hologram:' + ip, 12, 60e3)) return json(res, 429, {error:'slow_down'});
-      const [status,value]=await readMarketHologram(url.searchParams.get('issuer'),url.searchParams.get('currency'));
+      const city=url.searchParams.get('city');
+      if(city!==null&&city!=='xrpl'&&!universe.routes.landingCities.includes(city)&&!universe.routes.railCities.includes(city))return json(res,404,{error:'unknown_asset'});
+      const [status,value]=city===null
+       ?await readMarketHologram(url.searchParams.get('issuer'),url.searchParams.get('currency'))
+       :await readNativeMarketHologram(city);
       return json(res,status,value);
     }
     if (url.pathname === '/api/history') { if (gate('hist:' + ip, 20, 60e3)) return json(res, 429, { error: 'slow_down' });
@@ -223,12 +259,13 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/img-burns') { try { return json(res, 200, require('./img-burn').publicLog()); } catch (e) { return json(res, 503, { error: 'unavailable' }); } }   // jetpack IMG buy-and-burn ledger (public)
     if (url.pathname === '/burns') {    // public transparency log of every burn batch
       let lines = []; try { lines = fs.readFileSync(S.file('burns.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse); } catch {}
-      return json(res, 200, { dryRun: C.DRY_RUN, owedDrops: S.load('burn_owed.json', { drops: 0 }).drops, burns: lines.slice(-200) });
+      return json(res, 200, { dryRun: C.DRY_RUN, owedDrops: require('./money-store').get().burnOwed.get(), burns: lines.slice(-200) });
     }
     if (url.pathname === '/stats') { const a = [...stats.tickMs].sort((x, y) => x - y);
       return json(res, 200, { tickAvgMs: a.reduce((x, y) => x + y, 0) / (a.length || 1), tickP99Ms: a[Math.floor(a.length * 0.99)] || 0, tickMaxMs: a.at(-1) || 0, bytesOut: stats.bytesOut, upS: (Date.now() - stats.started) / 1e3, mem: process.memoryUsage().rss }); }
     const body = async () => { let b = ''; for await (const c of req) { b += c; if (b.length > 8000) throw new Error('big'); } try { const o = JSON.parse(b || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
     const who = () => Pay.checkToken((req.headers.authorization || '').replace(/^Bearer /, ''));
+    if (url.pathname === '/api/chicken' || url.pathname.startsWith('/api/chicken/')) { if (await ChickenRun.handle(req, res, url, { json, checkToken: Pay.checkToken })) return; }
     if (url.pathname === '/api/progress' || url.pathname.startsWith('/api/sessions')) { if (await ProgressSync.handle(req, res, url, { json, checkToken: Pay.checkToken, sign: Pay.sign })) return; }   // wallet cloud saves + device sessions
     if(url.pathname==='/api/npcs/chat'||url.pathname==='/api/npcs/chat/status'){
       const chat=await npcChatRuntime;
@@ -241,6 +278,7 @@ const server = http.createServer(async (req, res) => {
       if(await handler(req,res,url,{json,body,who,gate,ip}))return;
     }
     // Shared world authority; temporary guests retain disposable personal saves.
+    if (url.pathname.startsWith('/api/homefront/war/')) { if (await homefrontWar.handleHttp(req, res, url, { json, gate, ip, body })) return; }
     if (url.pathname === '/api/homefront/guest' || url.pathname.startsWith('/api/homefront/guest/')) {
       if (await homefrontGuests.handle(req, res, url, { json, gate, ip, body })) return;
     }
@@ -298,6 +336,30 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/wardrobe' && req.method === 'GET') {
       const u = who();
       return json(res, 200, { ...Wardrobe.state(u?.acct), payments: !!(C.XUMM_KEY && C.TREASURY) });
+    }
+    if (url.pathname === '/api/wardrobe/companion') {   // optional RACC-holder Raccoon Companion (ledger-verified)
+      const u = who();
+      if (req.method === 'GET') return json(res, 200, u ? await RaccoonCompanion.status(u.acct, url.searchParams.get('fresh') === '1') : { holder: false, enabled: false });
+      if (req.method === 'POST') {
+        if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });
+        if (limited(ip)) return json(res, 429, { error: 'slow_down' });
+        const { enabled } = await body();
+        const r = await RaccoonCompanion.setEnabled(u.acct, enabled === true || enabled === 1);
+        return json(res, r.ok ? 200 : 403, r.ok ? r : { ...r, error: 'racc_nft_required' });
+      }
+      return json(res, 405, { error: 'method' });
+    }
+    if (url.pathname === '/api/wardrobe/chicken-companion') {   // optional Chicken Run companion (Roost ownership verified server-side)
+      const u = who();
+      if (req.method === 'GET') return json(res, 200, u ? ChickenCompanion.status(u.acct) : { owner: false, enabled: false, count: 0, finishes: [] });
+      if (req.method === 'POST') {
+        if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });
+        if (limited(ip)) return json(res, 429, { error: 'slow_down' });
+        const { enabled } = await body();
+        const r = ChickenCompanion.setEnabled(u.acct, enabled === true || enabled === 1);
+        return json(res, r.ok ? 200 : 403, r.ok ? r : { ...r, error: 'chicken_run_chicken_required' });
+      }
+      return json(res, 405, { error: 'method' });
     }
     if (url.pathname === '/api/wardrobe/emote' && req.method === 'POST') {
       const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });
@@ -357,6 +419,16 @@ const server = http.createServer(async (req, res) => {
       const b = await body(), result = estatesInstance.leave(String(b.leaseToken || ''));
       return json(res, result.ok ? 200 : 400, result);
     }
+    // Chain cities 50/50 burn/LP split: read-only switch status (all OFF by default); ?cityburntest=1 adds a synthetic dry run.
+    // INFAMOUS economy Gate 2: gameplay-only stores + free jobs with simulated receipts (/api/infamous-economy). Off unless INFAMOUS_ECONOMY=1; own SQLite file, no Estates, no wallet.
+    if (url.pathname === '/api/infamous-economy' || url.pathname.startsWith('/api/infamous-economy/')) { if (await require('./infamous-economy').handle(req, res, url, { json, gate, ip, body })) return; }
+    if (url.pathname === '/api/city-burn-split/status' && req.method === 'GET') {
+      if (gate('cbs-ip:' + ip, 20, 60e3)) return json(res, 429, { error: 'slow_down' });
+      const CBS = require('./city-burn-split'); let out;
+      try { out = CBS.status(CBS.config()); } catch { return json(res, 500, { error: 'invalid_city_burn_split_config' }); }
+      if (url.searchParams.get('cityburntest') === '1') out.dryRun = CBS.dryRun();
+      return json(res, 200, out);
+    }
     if (url.pathname.startsWith('/api/xc/') && xcEstates) {
       if (gate('xc-ip:' + ip, 60, 60e3)) return json(res, 429, { error: 'slow_down' });
       const chain = String(url.searchParams.get('chain') || '');
@@ -370,6 +442,10 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/api/xc/quote' && req.method === 'POST') { if (gate('xc-quote-ip:' + ip, 10, 60e3)) return json(res, 429, { error: 'slow_down' }); const b = await body(); const r = await xcEstates.quote({ chain: String(b.chain || ''), propertyId: String(b.propertyId || '') }); return json(res, r.ok ? 200 : 400, r); }
       if (url.pathname === '/api/xc/confirm' && req.method === 'POST') { if (gate('xc-confirm-ip:' + ip, 20, 60e3)) return json(res, 429, { error: 'slow_down' }); const b = await body(); const r = await xcEstates.confirm({ quoteId: String(b.quoteId || ''), txid: String(b.txid || '') }); return json(res, r.ok ? 200 : 400, r); }
       return json(res, 404, { error: 'not_found' });
+    }
+    if (url.pathname === '/api/estates/expansion' && req.method === 'GET') {
+      if (gate('estates-expansion-ip:' + ip, 60, 60000)) return json(res, 429, { error: 'slow_down' });
+      return json(res, 200, readExpansionState(Pay.sdb));
     }
     if (url.pathname === '/api/estates/ownership' && req.method === 'GET') {
       if(gate('estates-ownership-ip:'+ip,60,60000))return json(res,429,{error:'slow_down'});
@@ -397,9 +473,29 @@ const server = http.createServer(async (req, res) => {
       if(gate('estates-history-ip:'+ip,60,60000))return json(res,429,{error:'slow_down'});
       return json(res,200,{propertyId:String(url.searchParams.get('propertyId')||''),history:estateResale.history(url.searchParams.get('propertyId'))});
     }
+    if (url.pathname === '/api/estates/market/fact-sheet' && req.method === 'GET') {   // Phase 4A: public verified fact sheet + title version for any owned property (original, bulk, gifted)
+      if(gate('estates-market-ip:'+ip,60,60000))return json(res,429,{error:'slow_down'});
+      const sheet=estateResale.factSheet(String(url.searchParams.get('propertyId')||''));
+      return json(res,sheet.ok?200:404,{...estateResale.status(),...sheet});
+    }
     if (url.pathname === '/api/estates/appearance' && req.method === 'GET') {
       if (gate('estates-appearance-ip:' + ip, 60, 60e3)) return json(res, 429, {error:'slow_down'});
       return json(res, 200, estatePrestige.publicState());
+    }
+    if (url.pathname === '/api/estates/bulk/catalog' && req.method === 'GET') {
+      if (gate('estate-bulk-catalog-ip:' + ip, 60, 60000)) return json(res, 429, { error: 'slow_down' });
+      const out = await handleEstateBulkRequest({ service: estateBulk, method: req.method, pathname: url.pathname, query: url.searchParams, body: null, account: null });
+      return json(res, out.status, out.body);
+    }
+    // Phase 2B public visitor reads of DEV neighborhood profiles (404 while ESTATES_BULK_CHECKOUT is off).
+    if (req.method === 'GET' && isDevNeighborhoodRoute(url.pathname) && url.pathname !== '/api/estates/dev/neighborhood/me') {
+      if (gate('estate-dev-neighborhood-ip:' + ip, 60, 60000)) return json(res, 429, { error: 'slow_down' });
+      const out = await handleEstateDevNeighborhoodPublic({ service: estateDevNeighborhoods, method: req.method, pathname: url.pathname, query: url.searchParams });
+      return json(res, out.status, out.body);
+    }
+    if (url.pathname === '/api/estates/yards' && req.method === 'GET') {
+      if(gate('estate-yards-ip:'+ip,60,60000))return json(res,429,{error:'slow_down'});
+      return json(res,200,estateYard?.world()??{enabled:false});
     }
     if (url.pathname === '/api/estates/free-styles' && req.method === 'GET') {
       if(gate('estates-free-styles-ip:'+ip,60,60000))return json(res,429,{error:'slow_down'});
@@ -414,6 +510,32 @@ const server = http.createServer(async (req, res) => {
       const u = who(), result = EstateAccess.accessFor(u ? u.acct : '', String(url.searchParams.get('propertyId') || ''));
       return json(res, result.allowed ? 200 : (result.reason === 'unknown_property' ? 404 : result.reason === 'sign_in_required' ? 401 : 403), result);
     }
+    if (YardMedia.isYardMediaRoute(url.pathname)) {   // Estates Phase 3B yard media (server/estate-yard-media.js): public reads/reports; owner/admin checks inside
+      const ymAccount = who()?.acct || null;
+      const moderatedItem = url.pathname === '/api/estates/yard-media/moderate' && req.method === 'POST';
+      const out = await YardMedia.handleYardMediaRequest({ service: estateYardMedia, req, url, ip, account: ymAccount, adminTokenValid: url.pathname.startsWith('/api/estates/yard-media/moderat') ? adminOk(req, ip) : false, gate });
+      if (moderatedItem && out.status === 200 && out.body?.propertyId) { try { estateSettlement.refreshMedia(out.body.propertyId); } catch {} }   // live billboard fallback after admin hide/remove/unhide
+      if (out.image) { res.writeHead(200, { ...SEC, 'content-type': out.image.mime, 'content-length': out.image.bytes.length, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cross-origin-resource-policy': 'cross-origin', 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=3600' }); return res.end(out.image.bytes); }
+      return json(res, out.status, out.body);
+    }
+    if (PoolFunding.isPoolFundingRoute(url.pathname)) {   // Estates Phase 5A pool funding (public reads; DEV propose needs Bearer; review needs admin allowlist + x-admin-token)
+      const out = await PoolFunding.handlePoolFundingRequest({ service: estatePoolFunding, req, url, ip, account: who()?.acct || null, adminTokenValid: url.pathname === '/api/estates/dev-pools/review' ? adminOk(req, ip) : false, gate });
+      return json(res, out.status, out.body);
+    }
+    if (PayoutPrefs.isPayoutPreferencesRoute(url.pathname)) {   // Estates Phase 5A 2-slot payout preferences (Bearer auth, preference storage only)
+      const out = await PayoutPrefs.handlePayoutPreferencesRequest({ service: estatePayoutPrefs, req, url, account: who()?.acct || null, gate });
+      return json(res, out.status, out.body);
+    }
+    if (EstateBlocks.isBlocksRoute(url.pathname)) {   // Estate voxel blocks (server/estate-yard-blocks.js): public reads; owner checks inside
+      const out = await EstateBlocks.handleBlocksRequest({ service: estateYardBlocks, req, url, ip, account: who()?.acct || null, gate });
+      return json(res, out.status, out.body);
+    }
+    if (EstateSettlement.isSettlementRoute(url.pathname)) {   // Estate settlement builder (server/estate-settlement-builder.js): public reads; owner checks inside
+      const stAcct = who()?.acct || null;
+      const stAdmin = url.pathname === '/api/estates/settlement/moderate-upload' ? (adminOk(req, ip) && !!stAcct && estateReviewAdminAccounts instanceof Set && estateReviewAdminAccounts.has(stAcct)) : false;
+      const out = await EstateSettlement.handleSettlementRequest({ service: estateSettlement, req, url, ip, account: stAcct, gate, adminOk: stAdmin });
+      return json(res, out.status, out.body);
+    }
     if (url.pathname === '/api/estates' || url.pathname.startsWith('/api/estates/')) {   // Estates (server/estates.js): bearer auth first; sales/distributions stay disabled
       const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });
       if (gate('estates:' + u.acct, 60, 60e3) || gate('estates-ip:' + ip, 120, 60e3)) return json(res, 429, { error: 'slow_down' });
@@ -422,6 +544,18 @@ const server = http.createServer(async (req, res) => {
         ...Estates.getState(u.acct),...estateSales.status(),...estateSales.capitalState(u.acct),...estateHourly.status(u.acct),
         polluxRewards:estateMonthly.polluxRewards(u.acct),monthlyPlan:estateMonthly.status(),
         portfolio:readEstatePortfolio({db:Pay.sdb,owner:u.acct}),tycoon:estateTycoon.portfolio(u.acct)});
+      if (url.pathname === '/api/estates/yard') {
+        if(!estateYard)return json(res,404,{ok:false,error:'yard_unavailable'});
+        const reading=req.method==='GET';
+        if(!reading&&req.method!=='POST')return json(res,405,{ok:false,error:'method_not_allowed'});
+        if(!reading&&gate('estate-yard-edit:'+u.acct,18,60000))return json(res,429,{ok:false,error:'slow_down'});
+        const input=reading?null:await body();
+        const result=reading?estateYard.state(url.searchParams.get('propertyId'),u.acct):
+          estateYard.save({propertyId:input.propertyId,acct:u.acct,version:input.version,revision:input.revision,props:input.props,...(Object.hasOwn(input,'upgradeMoves')?{upgradeMoves:input.upgradeMoves}:{})});
+        const code=result.ok?200:result.error==='unknown_property'?404:result.error==='property_owner_required'?403:
+          ['yard_revision_conflict','yard_grid_changed'].includes(result.error)?409:400;
+        return json(res,code,result);
+      }
       if (url.pathname === '/api/estates/free-style' && req.method === 'GET') {
         const result=estateFreeStyles.state({propertyId:String(url.searchParams.get('propertyId')||''),acct:u.acct});
         return json(res,result.ok?200:result.error==='unknown_property'?404:403,result);
@@ -578,11 +712,24 @@ const server = http.createServer(async (req, res) => {
         if (op === 'list') result = estateResale.list({ seller: u.acct, propertyId: String(b?.propertyId || ''), askDrops, approved: b?.approveTransfer === true });
         else if (op === 'reprice') result = estateResale.reprice({ seller: u.acct, listingId: String(b?.listingId || ''), askDrops, approved: b?.approveTransfer === true });
         else if (op === 'cancel') result = estateResale.cancel({ seller: u.acct, listingId: String(b?.listingId || '') });
-        else if (op === 'reserve') result = estateResale.reserve({ buyer: u.acct, listingId: String(b?.listingId || '') });
+        else if (op === 'reserve') result = estateResale.reserve({ buyer: u.acct, listingId: String(b?.listingId || ''), titleVersion: b?.titleVersion });
         else if (op === 'payment/start') result = await estateResale.startPayment({ buyer: u.acct, reservationId: String(b?.reservationId || '') });
         else if (op === 'payment/confirm') result = await estateResale.confirm({ buyer: u.acct, reservationId: String(b?.reservationId || '') });
         else return json(res, 404, { error: 'not_found' });
-        return json(res, result.ok ? 200 : result.pending ? 202 : result.error === 'estate_resale_disabled' ? 409 : 400, result);
+        return json(res, result.ok ? 200 : result.pending ? 202 : result.error === 'estate_resale_disabled' ? 403 : ['listing_reserved','stale_title_version','listing_void_title_changed','listing_void_owner_changed','listing_changed','already_listed'].includes(result.error) ? 409 : 400, result);
+      }
+      if (isBulkRoute(url.pathname)) {
+        if (gate('estate-bulk:' + u.acct, 20, 60e3) || gate('estate-bulk-ip:' + ip, 40, 60e3)) return json(res, 429, { error: 'slow_down' });
+        const b = req.method === 'POST' ? await body() : null;
+        const out = await handleEstateBulkRequest({ service: estateBulk, method: req.method, pathname: url.pathname, query: url.searchParams, body: b, account: u.acct });
+        return json(res, out.status, out.body);
+      }
+      // Phase 2B DEV neighborhood: GET own profile/summary, POST save (flag + session + verified DEV >= 75 XRP).
+      if (url.pathname === '/api/estates/dev/neighborhood' || url.pathname === '/api/estates/dev/neighborhood/me') {
+        if (gate('estate-dev-neighborhood:' + u.acct, 20, 60e3) || gate('estate-dev-neighborhood-ip:' + ip, 40, 60e3)) return json(res, 429, { error: 'slow_down' });
+        const b = req.method === 'POST' ? await body() : null;
+        const out = await handleEstateDevNeighborhoodAuthed({ service: estateDevNeighborhoods, method: req.method, pathname: url.pathname, body: b, account: u.acct });
+        return json(res, out.status, out.body);
       }
       if (url.pathname === '/api/estates/admin/treasury-monitor' && req.method === 'GET') {   // read-only; allowlisted wallet AND admin token
         if (!estateReviewAdminAccounts.has(u.acct)) return json(res, 403, { error: 'forbidden' });
@@ -616,6 +763,23 @@ const server = http.createServer(async (req, res) => {
         if (gate('estate-session:' + u.acct, 20, 60e3)) return json(res, 429, { error: 'slow_down' });
         const result = estateSales.recover({ reservationId: String(url.searchParams.get('reservationId') || ''), buyer: u.acct });
         return json(res, result.ok ? 200 : 404, result);
+      }
+      // Joey Wallet Estate payment intents (read-only verification evidence; never assigns ownership or enables sales).
+      if (url.pathname === '/api/estates/joey/payment/intent' && req.method === 'POST') {
+        if (gate('joey-intent:' + u.acct, 6, 60e3) || gate('joey-intent-ip:' + ip, 12, 60e3)) return json(res, 429, { error: 'slow_down' });
+        const b = await body();
+        const result = Joey.createPaymentIntent({ reservationId: String(b?.reservationId || ''), buyer: u.acct });
+        return json(res, result.ok ? 200 : result.error === 'reservation_not_found' ? 404 : 409, result);
+      }
+      if (url.pathname === '/api/estates/joey/payment/status' && req.method === 'GET') {
+        const result = Joey.intentStatus({ intentId: String(url.searchParams.get('intentId') || ''), buyer: u.acct });
+        return json(res, result.ok ? 200 : 404, result);
+      }
+      if (url.pathname === '/api/estates/joey/payment/verify' && req.method === 'POST') {
+        if (gate('joey-verify:' + u.acct, 12, 60e3) || gate('joey-verify-ip:' + ip, 24, 60e3)) return json(res, 429, { error: 'slow_down' });
+        const b = await body();
+        const result = await Joey.verifyPayment({ intentId: String(b?.intentId || ''), buyer: u.acct, txHash: typeof b?.txHash === 'string' ? b.txHash : '' });
+        return json(res, result.ok ? 200 : result.pending ? 202 : result.reason === 'intent_not_found' ? 404 : 400, result);
       }
       if (url.pathname === '/api/estates/purchase/quote' && req.method === 'GET') {
         if (gate('estate-quote:' + u.acct, 12, 60e3)) return json(res, 429, { error: 'slow_down' });
@@ -669,6 +833,20 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/streak' && req.method === 'POST') { const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' }); return json(res, 200, { ...Retain.streak(u.acct), hunt: Retain.huntGot(u.acct), week: LB.week() }); }
     if (url.pathname === '/api/hunt' && req.method === 'POST') { const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' }); if (gate('hunt:' + u.acct, 12, 60e3)) return json(res, 429, { error: 'slow_down' }); const b = await body(); return json(res, 200, Retain.hunt(u.acct, String(b.week || ''), +b.coin, +b.secs)); }
     if (url.pathname === '/api/leaderboard') return json(res, 200, { week: LB.week(), top: LB.top().map(({ flags, ...e }) => e) });
+    // Joey Wallet alongside Xaman (server/joey-wallet.js): public config + challenge sign-in. Additive; Xaman routes unchanged.
+    if (url.pathname === '/api/joey/config' && req.method === 'GET') return json(res, 200, Joey.config());
+    if (url.pathname === '/api/joey/signin/start' && req.method === 'POST') {
+      if (gate('joey-signin:' + ip, 10, 10 * 60e3)) return json(res, 429, { error: 'slow_down' });
+      const b = await body();
+      const result = Joey.startSignIn({ origin: req.headers.origin || b.origin, expectedAccount: b.expectedAccount == null ? null : String(b.expectedAccount) });
+      return json(res, result.ok ? 200 : 400, result);
+    }
+    if (url.pathname === '/api/joey/signin/finish' && req.method === 'POST') {
+      if (gate('joey-signin-finish:' + ip, 30, 10 * 60e3)) return json(res, 429, { error: 'slow_down' });
+      const b = await body();
+      const result = Joey.finishSignIn({ challengeId: b.challengeId, proof: b.proof, ua: req.headers['user-agent'] });
+      return json(res, result.ok ? 200 : 400, result);
+    }
     if (url.pathname === '/api/signin' && req.method === 'POST') { if (!C.XUMM_KEY) return json(res, 200, { xaman: null, error: 'signin_coming_soon' }); return json(res, 200, await Pay.startSignIn()); }
     if (url.pathname === '/api/signin/finish' && req.method === 'POST') return json(res, 200, await Pay.finishSignIn((await body()).sid, { session: true, ua: req.headers['user-agent'] }));
     if ((url.pathname === '/api/buy' || url.pathname === '/api/wardrobe/buy') && req.method === 'POST') {
@@ -709,10 +887,15 @@ wss.on('connection', (ws, req) => {
   const url = new URL(req.url || '/', 'http://x');
   if (url.searchParams.get('mode') === 'estates') { const u = url, acct = Pay.checkToken(u.searchParams.get('token'))?.acct || null;
     return EstatesPresence.attach(ws, u, estatesInstance, { look: PlayerLook.publicLook({ pm: u.searchParams.get('pm'), acct }), relook: pm => PlayerLook.publicLook({ pm, acct }) }); }
+  if (url.searchParams.get('mode') === 'estates-settlement') {   // read-only settlement live-sync listener (used inside estate interiors where presence pauses)
+    EstatesPresence.addSettlementListener(ws);
+    ws.on('message', () => {}); return;
+  }
   if (url.searchParams.get('mode') === 'city') return City.attach(ws, url, Pay.checkToken(url.searchParams.get('token')), wip, universe.routes);
   if (url.searchParams.get('mode') === 'flight') return FlightLobby.attach(ws, url);
   if (url.searchParams.get('mode') === 'ithren') return Ithren.attach(ws, url);
-  if (url.searchParams.get('mode') === 'space') { const acct = Pay.checkToken(url.searchParams.get('token'))?.acct || null; return SpaceMmo.attach(ws, url, { ident: { acct, guest: url.searchParams.get('guest'), ip: wip }, pvp: SpaceWarPvp, tagOf: async id => { const g = await spaceGofRuntime; return g ? g.tagOf(id) : ''; } }); }
+  if (url.searchParams.get('mode') === 'space') { const acct = Pay.checkToken(url.searchParams.get('token'))?.acct || null; return SpaceMmo.attach(ws, url, { ident: { acct, guest: url.searchParams.get('guest'), ip: wip }, pvp: SpaceWarPvp, tagOf: async id => { const g = await spaceGofRuntime; return g ? g.tagOf(id) : ''; }, flairOf: (id, cb) => id.acct ? require('./flair').tier(id.acct, cb) : 0, escortsOf: id => require('./space-escorts').of(id.acct) }); }
+  if (url.searchParams.get('mode') === 'homefront-war') return homefrontWar.attachWs(ws, url);
   const mode = url.searchParams.get('mode') === 'zombie' ? 'zombie' : 'tron';
   const pass = Pay.checkToken(url.searchParams.get('token'));   // optional sign-in: free play either way
   const want = (url.searchParams.get('look') || '').split(',').filter(Boolean), own = pass ? Pay.owned(pass.acct) : [], look = {};
@@ -915,7 +1098,7 @@ AegisClips.start({ online: () => City.count() });
 Cams.start();   // YouTube live-cam refresh: no-op unless YT_API_KEY / Youtube_API is set   // no-op unless AEGIS_CLIPS=1
 server.listen(C.PORT, () => console.log(`burn-city-game :${C.PORT} free=true shop=on dryRun=${C.DRY_RUN} net=${C.NETWORK}`));
 // Homefront saves are cached in memory and written on a short timer; write them out before Fly stops the machine (SIGINT on deploy) or on SIGTERM.
-for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { try { Homefront.flush(); } catch (e) { console.error('[homefront] flush on', sig, 'failed', e?.message); } requestAudit.close(); try { require('./auth-sessions').close(); } catch {} process.exit(0); });
+for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { try { Homefront.flush(); homefrontWar.flush(); } catch (e) { console.error('[homefront] flush on', sig, 'failed', e?.message); } requestAudit.close(); try { require('./auth-sessions').close(); } catch {} process.exit(0); });
 Launchpad.start();
 Eco.start();
 AmmLock.start(Eco);

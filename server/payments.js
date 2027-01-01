@@ -15,8 +15,8 @@ const sessions = new Map();                       // sid -> {created, kind, item
 for (const r of sdb.prepare('SELECT * FROM buy_sessions WHERE done=0 AND created>?').all(Date.now() - 86400e3)) sessions.set(r.sid, { created: r.created, kind: 'buy', item: r.item, account: r.acct, uuid: r.uuid || undefined });
 const used = { has: h => !!sdb.prepare('SELECT 1 FROM used_tx WHERE hash=?').get(h) };
 const usedSids = { has: sid => !!sdb.prepare('SELECT 1 FROM buy_sessions WHERE sid=? AND done=1').get(sid) };
-let client;
-async function ledger() { if (module.exports._ledger) return module.exports._ledger(); if (client && client.isConnected()) return client; client = new xrpl.Client(C.XRPL_WSS); await client.connect(); return client; }
+const XC = require('./xrpl-client');   // shared pool: connectionTimeout, reconnect on error/disconnect, node rotation (XRPL_WSS_LIST)
+async function ledger() { if (module.exports._ledger) return module.exports._ledger(); return XC.ledger(); }
 const hex = s => Buffer.from(s, 'utf8').toString('hex').toUpperCase();
 const sdk = () => module.exports._sdk ? module.exports._sdk() : sdk0(); const sdk0 = () => { const { XummSdk } = require('xumm-sdk'); return new XummSdk(C.XUMM_KEY, C.XUMM_SECRET); };
 function gc() { for (const [k, v] of sessions) if (Date.now() - v.created > (v.kind === 'buy' && v.uuid ? 86400e3 : C.SESSION_TTL_MS) && !v.done) sessions.delete(k); }
@@ -90,7 +90,7 @@ async function verify(sid, txHash) {
   if (!/^[0-9A-F]{64}$/i.test(txHash || '')) return { ok: false, reason: 'no_tx' };
   txHash = txHash.toUpperCase();
   if (used.has(txHash)) return { ok: false, reason: 'replay' };
-  let r; try { r = (await (await ledger()).request({ command: 'tx', transaction: txHash })).result; } catch { return { ok: false, reason: 'tx_not_found' }; }
+  let r; try { r = await XC.lookupTx(ledger, txHash); } catch { return { ok: false, reason: 'tx_not_found' }; }   // txnNotFound is retried for a few ledgers first
   const tx = r.tx_json || r, meta = r.meta;
   if (!r.validated) return { ok: false, reason: 'not_validated_yet' };
   if (tx.TransactionType !== 'Payment') return { ok: false, reason: 'not_payment' };
@@ -126,7 +126,7 @@ async function verify(sid, txHash) {
   if (sdb.prepare('INSERT OR IGNORE INTO used_tx VALUES(?,?,?)').run(txHash, sid, Date.now()).changes !== 1) return sdb.prepare('SELECT sid FROM used_tx WHERE hash=?').get(txHash)?.sid === sid ? { ok: true, item: s.item } : { ok: false, reason: 'replay' };   // atomic: a hash is used once, ever
   const burnDrops = Math.floor(+d * C.BURN_SHARE);
   S.append('sales.jsonl', { t: Date.now(), sid, txHash, account: tx.Account, item: s.item, drops: +d, burnDrops });
-  const owed = S.load('burn_owed.json', { drops: 0 }); owed.drops += burnDrops; S.save('burn_owed.json', owed);
+  require('./money-store').get().burnOwed.add(burnDrops);
   sdb.prepare('INSERT OR IGNORE INTO owned VALUES(?,?,?,?)').run(tx.Account, s.item, txHash, Date.now());
   sdb.prepare('UPDATE buy_sessions SET done=1 WHERE sid=?').run(sid);
   s.done = true; return { ok: true, item: s.item, hash: txHash };

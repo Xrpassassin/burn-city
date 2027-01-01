@@ -5,6 +5,17 @@ import { chainCity, cityProfile } from './chain-city.mjs';
 const SLOTS=['BURN','XRPyro','IMM','IMG','RLUSD','666','VEGAS','RACC'];
 const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0?n:null;
 const readable=(val,n)=>typeof val==='string'?val.trim().slice(0,n):'';
+// Eight shared district anchors; up to six ranked projects per outer sector.
+export function rankedPlanetPlots(count) {
+ const limit=Math.max(0,Math.min(42,Number.isInteger(count)?count:0));
+ return Array.from({length:limit},(_,i)=>{
+  const sector=i%SLOTS.length, lane=Math.floor(i/SLOTS.length);
+  const offset=[0,0,-.265,-.265,.265,.265][lane];
+  const ang=sector/SLOTS.length*2*Math.PI-Math.PI/2+offset;
+  const radius=lane%2===0?300:385;
+  return {parent:SLOTS[sector],ang,x:Math.cos(ang)*radius,z:Math.sin(ang)*radius};
+ });
+}
 export function cityGraph(snapshot,id) {
  if(!chainCity(id)||snapshot?.chain!==id||!snapshot.native?.id||!Array.isArray(snapshot.projects)||!Array.isArray(snapshot.pools))return null;
  const nodes=[], byId=new Map(), pools=[];
@@ -31,7 +42,7 @@ export function cityGraph(snapshot,id) {
   pools.push({a:a.name,b:b.name,amm:id,tvl_xrp:depth,volumeUsd:positive(p.volume24hUsd),locked_pct:0,top_lp:[]});
  }
  const raw=Number(snapshot.asOf), stamp=raw>=0&&raw<=8.64e15?raw:0;
- return {nodes,pools,ts:new Date(stamp).toISOString(),partial:!!snapshot.partial,stale:!!snapshot.stale};
+ return {nodes,pools,ts:new Date(stamp).toISOString(),ranked:snapshot.rankBasis==='catalog',partial:!!snapshot.partial,stale:!!snapshot.stale};
 }
 
 function offlineGraph(id, profile) {

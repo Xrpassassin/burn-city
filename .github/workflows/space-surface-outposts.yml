@@ -7,6 +7,8 @@ on:
       - 'client/space/faction-war.mjs'
       - 'client/space/gof*.mjs'
       - 'client/space/orbit-return*.mjs'
+      - 'client/space/space-conquest*.mjs'
+      - 'client/space/space-combat*.mjs'
       - 'client/space/war-core.mjs'
       - 'server/space-gof*.mjs'
       - 'server/space-conquest.test.mjs'
@@ -24,7 +26,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node --test client/conquest/conquest-core.test.mjs client/space/orbit-return.test.mjs client/space/gof-core.test.mjs server/space-gof.test.mjs server/space-war.test.mjs server/space-conquest.test.mjs server/space-outposts.test.mjs
+      - run: node --test client/conquest/conquest-core.test.mjs client/space/orbit-return.test.mjs client/space/gof-core.test.mjs server/space-gof.test.mjs server/space-war.test.mjs server/space-conquest.test.mjs server/space-outposts.test.mjs client/space/space-conquest-core.test.mjs
       - run: |
           npm install --no-save --ignore-scripts playwright@1.56.1
           npx playwright install --with-deps chromium

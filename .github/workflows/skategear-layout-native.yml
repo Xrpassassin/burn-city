@@ -1,0 +1,61 @@
+name: Skate gear responsive native
+on:
+  pull_request:
+    paths:
+      - 'client/js/skategear.js'
+      - 'scripts/skategear-layout-native.mjs'
+      - '.github/workflows/skategear-layout-native.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  skategear-native:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [short, normal]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned browser harness
+        run: |
+          npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+          npx playwright install --with-deps --only-shell chromium
+      - name: Native skate gear layout, preview, free equip and movement
+        env:
+          DRY_RUN: 'true'
+          SKATE_GEAR_BASELINE: '0'
+          VIEW_GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          export TMPDIR="$RUNNER_TEMP/skategear-native"
+          mkdir -p "$TMPDIR"
+          python3 -m http.server 8398 --bind 127.0.0.1 --directory client >"$TMPDIR/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8398/ >/dev/null
+          if [[ "$VIEW_GROUP" == short ]]; then
+            views=(landscape landscape-wide)
+          else
+            views=(portrait desktop)
+          fi
+          for view in "${views[@]}"; do
+            SKATE_GEAR_SHOTS="$TMPDIR/shots/$view" timeout 240s node scripts/skategear-layout-native.mjs http://127.0.0.1:8398 "$view"
+          done
+          kill -0 "$pid"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: skategear-native-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/skategear-native/shots
+            ${{ runner.temp }}/skategear-native/server.log
+          if-no-files-found: ignore

@@ -21,6 +21,7 @@ import { createMaraInteraction } from './cove-npc-interaction.mjs';
 import { createClueTrail } from './cove-clue-trail.mjs';
 import { createCoveAmbience } from './cove-ambience.mjs';
 import { createTavernVisit } from './tavern-visit.mjs';
+import { folkCast, updateCastLod, castStats } from './folk-cast.mjs';
 
 const $ = id => document.getElementById(id);
 const game = $('game');
@@ -182,6 +183,14 @@ const maraInteraction=createMaraInteraction({THREE,scene,game});
 const clueTrail=createClueTrail({THREE,scene,game});
 const coveAmbience=createCoveAmbience({THREE,scene});
 const tavernVisit=createTavernVisit({mountAvatar:mountPlayerAvatar,THREE,scene,camera,game});
+// Dec 28, 2026: the cove patrol, Mara and the tavern cast stand on realistic folk bodies once the folk set loads (folk-cast.mjs)
+const coveFolk=coveAmbience.actors.map((a,i)=>folkCast(a.actor,{sex:i===1?'f':'m',skin:[1,2,0][i],hair:i%3,hairCol:[2,0,1][i],armor:'ragged_robe',outfit:[0x49535b,0x5a4636,0x3d4a52][i],outfitK:.6},11+i,{y:.1,yaw:0,walkRate:.8}));   // the actor group already turns to its heading (atan2(dx,dz)): +Z forward, like a folk body; patrol pace .75 m/s
+const maraFolk=folkCast(maraInteraction.npc,{sex:'f',skin:1,hair:1,hairCol:1,armor:'leather_cuirass',outfit:0x735238,outfitK:.55},21,{y:0,yaw:Math.PI});   // faces -Z: the landing spot (island z-7) where the captain steps ashore
+const tavernFolk=tavernVisit.cast.map((c,i)=>{const P=[{sex:'m',skin:1,hair:0,hairCol:2,armor:'scribes_mantle',outfit:0x344b43},{sex:'m',skin:2,hair:2,hairCol:2,armor:'ragged_robe',outfit:0x4e5067},{sex:'f',skin:0,hair:1,hairCol:0,armor:'ragged_robe',outfit:0x65445b}][i]||{sex:'m',skin:1,armor:'ragged_robe'};
+  const g=c.group.position;return folkCast(c.group,{...P,outfitK:.6},31+i,{height:2.0,yaw:Math.atan2(-g.x,-1-g.z)});});   // each faces the room's middle (0,-1): the door, where the captain walks in
+const folkCamPos=new THREE.Vector3();
+if(new URLSearchParams(location.search).get('debug')==='1'){window.__btFolk=()=>({...castStats(),cove:coveFolk.map(h=>!!h.fig),mara:!!maraFolk.fig,tavern:tavernFolk.map(h=>!!h.fig)});
+  window.__btFolkDbg={camera,shore:shoreWalk,room:tavernVisit.room,mara:maraInteraction.npc,cove:coveAmbience.actors.map(a=>a.actor),tavern:tavernVisit.cast.map(c=>c.group)};}   // smoke screenshots only
 const clock=new THREE.Clock();
 function tick(){
   requestAnimationFrame(tick);
@@ -229,6 +238,10 @@ function tick(){
     clueTrail.update(shoreWalk.ashore,shoreWalk.position);
     coveAmbience.update(shoreWalk.ashore&&!tavernVisit.inside,elapsed);
     tavernVisit.update(shoreWalk.ashore,shoreWalk.position,dt,keys);
+    for(const h of coveFolk)h.update(dt,true);   // the patrol walks its harbour loop
+    if(shoreWalk.ashore&&!tavernVisit.inside)maraFolk.update(dt);
+    if(tavernVisit.inside)for(const h of tavernFolk)h.update(dt);
+    updateCastLod(camera.getWorldPosition(folkCamPos));
     if(atPort)speed=0;
     const forward=!walking&&!atPort&&hullHealth>0&&(keys.has('w')||keys.has('arrowup')||controls.forward);
     const back=!walking&&!atPort&&hullHealth>0&&(keys.has('s')||keys.has('arrowdown')||controls.back);

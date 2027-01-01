@@ -11,6 +11,20 @@ export const SHOP_FURNITURE = Object.freeze([
   [4.1,1.06,.76,0,.53,-2.2], [.55,1.65,3.4,-3.77,.825,-.48], [.55,1.65,3.4,3.77,.825,-.48]
 ]);
 
+const freezeBoxes = boxes=>Object.freeze(boxes.map(box=>Object.freeze(box)));
+export const MAIN_STREET_WALLS = freezeBoxes([
+    [.3,6.4,9,-5.05,3.2,4.5],[.3,6.4,9,5.05,3.2,4.5],[9.8,6.4,.3,0,3.2,8.85],
+    [6.38,6.4,.3,-1.71,3.2,.15],[1.18,6.4,.3,4.31,3.2,.15],
+    [2.24,3.5,.3,2.6,4.65,.15],[10.6,.5,9.2,0,6.6,4.5]
+  ]);
+const mainStreetFixtures = {
+    mart: [[1,1.65,3.4,-3.7,.825,5.2],[.85,1.4,2.6,-.8,.7,5.65],[2.8,1.05,.8,1.9,.525,7.4]],
+    smoke: [[.65,1.65,3.5,-4.16,.825,5.2],[3.05,1.05,.9,.7,.525,7.55]],
+    disp: [[.75,1.55,3.35,-4.03,.775,5.2],[3.3,1.08,.94,1.2,.54,7.4]],
+    coffee: [[1.1,.72,1.16,-2.5,.36,4],[1.1,.72,1.16,-2.6,.36,6.1],[3.25,1.1,.85,1.4,.55,7.4]],
+    arcade: [[.82,1.66,.8,-3.85,.83,3.45],[.82,1.66,.8,-3.85,.83,4.75],[.82,1.66,.8,-3.85,.83,6.05],[.82,1.66,.8,-3.85,.83,7.35]]
+  };
+export const MAIN_STREET_FIXTURES=Object.freeze(Object.fromEntries(Object.entries(mainStreetFixtures).map(([id,boxes])=>[id,freezeBoxes(boxes)])));
 const RADIUS=.39, BODY_H=1.82;
 const shops = new Map();
 export function localShopPoint(shop,p) {
@@ -20,9 +34,13 @@ export function localShopPoint(shop,p) {
 export function worldShopPoint(shop,x,y,z) {
   return { x:shop.x+x*shop.c+z*shop.s, y:shop.y+y, z:shop.z-x*shop.s+z*shop.c };
 }
-export function registerWalkInShop(id,position,yaw,{walls=SHOP_WALLS,furniture=SHOP_FURNITURE}={}) {
-  const shop={ x:position.x, y:position.y, z:position.z, c:Math.cos(yaw), s:Math.sin(yaw),
-    solids:[...walls,...furniture], ceiling:walls.slice(-2) };
+// Pure constructor: the room can use the same shell and interior without the client registry.
+export function makeWalkInShop(position,yaw,{walls=SHOP_WALLS,furniture=SHOP_FURNITURE}={}) {
+  return {x:position.x,y:position.y,z:position.z,c:Math.cos(yaw),s:Math.sin(yaw),
+    solids:[...walls,...furniture],ceiling:walls.slice(-2)};
+}
+export function registerWalkInShop(id,position,yaw,details) {
+  const shop=makeWalkInShop(position,yaw,details);
   shops.set(id,shop); return shop;
 }
 export const insideShop = (shop,p) => {
@@ -66,14 +84,14 @@ export function stopAtShopWalls(pos,prev,vel) {
     }
   }
 }
-function crossBox(a,b,[w,h,d,x,y,z]) {
+function crossBox(a,b,[w,h,d,x,y,z],pad=.11,miss=1) {
   let lo=0,hi=1;
   for (const [k,middle,half] of [['x',x,w/2],['y',y,h/2],['z',z,d/2]]) {
-    const delta=b[k]-a[k], min=middle-half-.11, max=middle+half+.11;
-    if(Math.abs(delta)<1e-8) { if(a[k]<min||a[k]>max)return 1; continue; }
+    const delta=b[k]-a[k], min=middle-half-pad, max=middle+half+pad;
+    if(Math.abs(delta)<1e-8) { if(a[k]<min||a[k]>max)return miss; continue; }
     const L=(min-a[k])/delta,U=(max-a[k])/delta;
     lo=Math.max(lo,Math.min(L,U)); hi=Math.min(hi,Math.max(L,U));
-    if(lo>hi)return 1;
+    if(lo>hi)return miss;
   }
   return lo;
 }
@@ -90,4 +108,12 @@ export function guardShopCamera(player,want) {
     want.x=p.x; want.y=p.y; want.z=p.z;
   }
   return want;
+}
+
+// Endpoints are world-space points at the needed height, not foot positions.
+// Work in shop space so a diagonal storefront never gets a fake wall across
+// its open door. Server callers must use server-owned shop placements.
+export function shopOccludes(shop,from,to) {
+  const a=localShopPoint(shop,from), b=localShopPoint(shop,to);
+  return shop.solids.some(box=>crossBox(a,b,box,0,Infinity)!==Infinity);
 }

@@ -4,7 +4,9 @@
 // this module only shows the result. Crew talk through the existing NPC chat (npc-chat.mjs -> /api/npcs/chat, holder-checked
 // again on the server). One perk: the VIP toast (POST /api/tower/penthouse/perk, one per wallet per day, cosmetic flair).
 // Kill switch ?penthouse=0. Test hooks ?penthousetest=1 (or ?debug=1) -> window.__penthouse.
+import { loungeGolfEnabled, atMat, bayBlocked, buildBay, mat, playGolf } from './penthouse-golf.mjs';
 import { buildPlayerWalker, poseWalker } from './walker.js';
+import { buildFolkNpc } from './folk-npc.mjs';
 import { openNpcChat } from './npc-chat.mjs';
 import { ROOM, VIP_CREW, VIP_LINKS, VIP_COLLECTIONS, crewById, phxDay } from './penthouse-core.mjs';
 
@@ -15,10 +17,34 @@ const state = { built: false, inside: false, lastAccess: null, lastPerk: null, o
 const tok = () => { try { return localStorage.bcToken || ''; } catch { return ''; } };
 const base = () => (A?.SRV || '').replace(/\/$/, '');
 
+// Only a successful VIP lift visit can enable the bay. Neither a bouncer
+// conversation nor a separate private residence arrival grants that visit.
+let bay=null, endGolf=null, visit=false, generation=0;
+export function leaveBay(){
+  generation++;
+  visit=false;
+  if(bay)bay.visible=false;
+  endGolf?.();endGolf=null;
+}
+addEventListener('bc:wallet-changed',leaveBay);
+addEventListener('storage',e=>{
+  if(e.key===null||e.key==='bcToken'||e.key==='bcAcct')leaveBay();
+});
+addEventListener('burntower:close',leaveBay);
+addEventListener('pagehide',leaveBay);
+export function blocksBay(x,z,r){return visit&&bayBlocked(x,z,r)}
+function canPlay(){
+  return visit&&access?.allowed===true&&A.inTower()&&atMat(A.P)&&!endGolf;
+}
+
 // ---------------------------------------------------------------- build (inside tower-interior's build(), before flushStatics)
 export function build(api) {
   if (!on || state.built) return; A = api; state.built = true;
   const { THREE, M, box, station, MEZZ } = api, y = ROOM.y;
+  if(loungeGolfEnabled(Q,window.__cityScene)){
+    const golf=station('vip-golf','Play Ember Links · Free practice',mat.x,y,mat.z,mat.r);
+    golf.available=canPlay;
+  }
   // Skyline window on the east wall: one canvas-textured plane (1 draw, no light), the neon City at night behind dark glass.
   const c = document.createElement('canvas'); c.width = 1024; c.height = 384; const g = c.getContext('2d');
   const sky = g.createLinearGradient(0, 0, 0, 384); sky.addColorStop(0, '#07050d'); sky.addColorStop(.6, '#2a0f14'); sky.addColorStop(1, '#561a10'); g.fillStyle = sky; g.fillRect(0, 0, 1024, 384);
@@ -36,7 +62,11 @@ export function build(api) {
   station('vip-toast', 'VIP toast at the bar', 43.6, y, -4.8, 2.0, [1.2, 1.4, 3.2]);
   // Crew: posed walkers (hover mage / Gas Mask Guy), only drawn when you are in their room.
   for (const spec of VIP_CREW) {
-    const w = buildPlayerWalker({ suit: spec.suit, accent: 0xd7a65e, skin: crew.length % 2, lite: api.TOUCH, model: spec.model });
+    // Dec 28, 2026: the host (Saffron) and the fixer (Marlowe) were floating hover-mage robes; they stand on realistic folk bodies
+    // now (folk-npc.mjs, CC0). Their programs link once the body loads, while they are still hidden (no stall on entering the room).
+    const w = spec.folk ? buildFolkNpc({ suit: spec.suit, accent: 0xd7a65e, skin: spec.folk.skin, sex: spec.folk.sex, armor: spec.folk.armor, hairStyle: spec.folk.hair, hair: spec.folk.hairCol, height: spec.folk.height,
+      onReady: (hero, g) => { const v = g.visible; g.visible = true; void api.warm(); g.visible = v; } })   // compileAsync collects programs synchronously
+      : buildPlayerWalker({ suit: spec.suit, accent: 0xd7a65e, skin: crew.length % 2, lite: api.TOUCH, model: spec.model });
     const fy = spec.vip ? y : 0; w.position.set(spec.post.x, fy, spec.post.z); w.rotation.y = spec.post.yaw; w.visible = false; api.scene.add(w);
     const st = station('vip:' + spec.id, (spec.vip ? 'Talk to ' : 'Velvet rope · ') + spec.name, spec.post.x, fy, spec.post.z, 2.3, [1, 1.9, 1]);
     crew.push({ spec, w, st, ph: Math.random() * 6 });
@@ -95,13 +125,25 @@ function talk(id) {
 }
 
 export async function enter() {
-  if (!on || !A || busy) return; busy = true;
+  if (!on || !A || busy || !A.inTower()) return;
+  busy = true;
+  const request=generation;
   try {
     A.closePanel(); A.toast('Checking the list…');
-    const a = await checkAccess(); state.lastAccess = a; access = a.allowed ? a : null;
+    const a = await checkAccess();
+    // A response started in a previous visit cannot enter the new room.
+    if(request!==generation||!A.inTower())return;
+    state.lastAccess = a; access = a.allowed ? a : null;
     if (!a.allowed) { A.travelTo('lift-ground'); bouncer(a.reason || 'not_holder'); return; }
-    A.travelTo('penthouse');
+    if(!A.travelTo('penthouse'))return;
+    const arrival=generation;
+    if(a.allowed===true&&A.inTower()&&loungeGolfEnabled(Q,window.__cityScene)&&
+       A.P.pos.x>=ROOM.x0&&A.P.pos.x<=ROOM.x1&&Math.abs(A.P.pos.y-ROOM.y)<.1){
+      if(!bay){bay=buildBay(A.THREE);A.scene.add(bay)}
+      bay.visible=visit=true;
+    }
     await A.warm();   // crew models may have finished loading since the tower opened: link their programs now, not mid-look
+    if(arrival!==generation||!A.inTower())return;
     const n = a.nft || {}, fl = flair();
     A.toast(`Welcome up, ${n.name || 'holder'}${n.collection && n.name !== n.collection + ' holder' ? ' · ' + n.collection : ''}${fl ? ' · ✦ ' + fl : ''}`);
   } finally { busy = false; }
@@ -122,6 +164,11 @@ async function toastPerk() {
 }
 export function interact(id) {
   if (!on || !A || typeof id !== 'string') return false;
+  if(id==='vip-golf'){
+    if(!canPlay()||document.getElementById('towerGolf'))return false;
+    endGolf=playGolf(A.root(),A.city.input,()=>{endGolf=null});
+    return true;
+  }
   if (id === 'vip-toast') { toastPerk(); return true; }
   if (!id.startsWith('vip:')) return false;
   const cid = id.slice(4);
@@ -129,4 +176,4 @@ export function interact(id) {
   return talk(cid);
 }
 
-if (on && (Q.get('penthousetest') === '1' || Q.get('debug') === '1')) window.__penthouse = { enter, interact, talk, state, crew: () => crew.map(c => ({ id: c.spec.id, visible: c.w.visible, x: c.w.position.x, y: c.w.position.y, z: c.w.position.z })), collections: VIP_COLLECTIONS };
+if (on && (Q.get('penthousetest') === '1' || Q.get('debug') === '1')) window.__penthouse = { enter, interact, talk, state, crew: () => crew.map(c => ({ id: c.spec.id, visible: c.w.visible, x: c.w.position.x, y: c.w.position.y, z: c.w.position.z, folk: c.w.userData.folkNpc ? !!c.w.userData.defaultAvatar?.hero : null })), collections: VIP_COLLECTIONS };

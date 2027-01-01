@@ -3,30 +3,41 @@ on:
   pull_request:
     paths:
       - 'client/js/city-space*.mjs'
+      - 'client/js/burn-station-interior.mjs'
+      - 'client/js/datapad.mjs'
+      - 'client/js/datapad-core*.mjs'
+      - 'client/js/fx2.js'
       - 'client/js/space-*prompt*.mjs'
       - 'client/js/space-roam*.mjs'
       - 'client/js/space-control-settings*.mjs'
       - 'client/space/gof.mjs'
+      - 'client/space/gof-core.mjs'
+      - 'client/space/saga-core*.mjs'
       - 'client/space/faction-war.mjs'
       - 'scripts/far-wake-interaction-browser.mjs'
+      - 'scripts/far-wake-story-route-browser.mjs'
+      - 'scripts/far-wake-loyalty-route-browser.mjs'
       - '.github/workflows/far-wake-interaction.yml'
 permissions:
   contents: read
 jobs:
   action-picker:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 16
     strategy:
       matrix:
-        viewport: [desktop,mobile]
+        viewport: [desktop,mobile,small,landscape]
     env:
       FAR_INTERACT_VIEW: ${{ matrix.viewport }}
+      FAR_INTERACT_AUDIO: ${{ matrix.viewport == 'landscape' && 'blocked' || 'enabled' }}
+      FAR_INTERACT_REPEAT: ${{ matrix.viewport == 'desktop' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node --test client/js/space-prompt-picker.test.mjs client/js/space-roam-core.test.mjs client/js/space-control-settings.test.mjs
+      - run: node --test client/js/city-space-radio.test.mjs client/js/space-prompt-place.test.mjs client/js/space-prompt-picker.test.mjs client/js/space-roam-core.test.mjs client/js/space-control-settings.test.mjs
+      - run: node client/js/datapad-core.test.mjs
       - run: |
           npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1
           npx playwright install --with-deps chromium
@@ -35,3 +46,77 @@ jobs:
           trap 'kill $!' EXIT
           for i in $(seq 1 15); do curl -fsS http://127.0.0.1:8094/ >/dev/null && break; sleep 1; done
           node scripts/far-wake-interaction-browser.mjs http://127.0.0.1:8094
+  story-route:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      matrix:
+        viewport: [desktop,phone]
+    env:
+      STORY_VIEW: ${{ matrix.viewport }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: |
+          node client/js/datapad-core.test.mjs
+          node --test client/space/saga-core.test.mjs
+          npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8608 --bind 127.0.0.1 --directory client >/tmp/story-route-http.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          for i in $(seq 1 15); do curl -fsS http://127.0.0.1:8608/ >/dev/null && break; sleep 1; done
+          if [ "$STORY_VIEW" = desktop ]; then
+            STORY_ROLLBACK=1 STORY_SHOTS=/tmp/story-route-rollback node scripts/far-wake-story-route-browser.mjs http://127.0.0.1:8608
+          fi
+          STORY_SHOTS=/tmp/story-route-candidate node scripts/far-wake-story-route-browser.mjs http://127.0.0.1:8608
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: far-wake-story-route-${{ matrix.viewport }}
+          path: |
+            /tmp/story-route-http.log
+            /tmp/story-route-rollback
+            /tmp/story-route-candidate
+          if-no-files-found: ignore
+
+  loyalty-route:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      matrix:
+        viewport: [desktop,phone]
+    env:
+      STORY_VIEW: ${{ matrix.viewport }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: |
+          node client/js/datapad-core.test.mjs
+          npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps --only-shell chromium
+      - run: |
+          set -euo pipefail
+          python3 -m http.server 8608 --bind 127.0.0.1 --directory client >/tmp/loyalty-http.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 15 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8608/ >/dev/null
+          STORY_SHOTS=/tmp/loyalty-recorder node scripts/far-wake-loyalty-route-browser.mjs http://127.0.0.1:8608
+          if [ "$STORY_VIEW" = desktop ]; then
+            LOYALTY_CASE=offer STORY_SHOTS=/tmp/loyalty-offer node scripts/far-wake-loyalty-route-browser.mjs http://127.0.0.1:8608
+            STORY_ROLLBACK=1 STORY_SHOTS=/tmp/loyalty-rollback node scripts/far-wake-loyalty-route-browser.mjs http://127.0.0.1:8608
+          fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: far-wake-loyalty-route-${{ matrix.viewport }}
+          path: |
+            /tmp/loyalty-http.log
+            /tmp/loyalty-recorder
+            /tmp/loyalty-offer
+            /tmp/loyalty-rollback
+          if-no-files-found: ignore

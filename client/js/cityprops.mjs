@@ -4,12 +4,13 @@
 // Phone-first: every prop is an InstancedMesh (one draw call per material, untextured materials are baked into
 // one vertex-colour material), small textures, distance culling, fewer birds on phones. Disable with ?props=0.
 import * as THREE from 'three';
+import { arcadeApproach, arcadeDistance, arcadeCanOffer, ARCADE_USE_RADIUS, arcadeGuideReadout, drawArcadeGuide } from './arcade-cabinet-core.mjs';
 import { placeYardEntrance } from './roost-yard.mjs';
 import { createPiratePartyBarge } from './pirate-party-barge.mjs';
 import { createChickenWaterfront } from './chicken-run-waterfront.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { propBudget, layoutShops, doorStep, pigeonHomes, pigeonStep, flyPos, duckPos, hash } from './cityprops-core.mjs';
+import { propBudget, layoutShops, shopPropFootprints, doorStep, doorNearest, pigeonHomes, pigeonStep, flyPos, duckPos, hash } from './cityprops-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 const ASSETS = new URL('../assets/props/', import.meta.url);
@@ -80,7 +81,43 @@ async function init() {
   // --- vending machines + arcade cabinets (static)
   const VM = kit(part(vend, 'body'), lay.vending.length, 'vending', grp); lay.vending.forEach((p, i) => VM.set(i, place(p.x, 0, p.z, p.yaw))); VM.commit(lay.vending.length);
   const AM = kit(part(arc, 'body'), lay.arcade.length, 'arcade', grp); lay.arcade.forEach((p, i) => AM.set(i, place(p.x, 0, p.z, p.yaw))); AM.commit(lay.arcade.length);
-  for (const p of [...lay.vending, ...lay.arcade]) c.colliders.push({ x: p.x, z: p.z, r: .5, h: 2 });
+  for (const p of shopPropFootprints(lay)) c.colliders.push(p);
+  // Only the existing rightmost Pixel Arcade cabinet, from its ordinary street-facing approach.
+  // Dynamic import defers emulator UI and vendor until the player deliberately uses it.
+  const cabinet=lay.arcade.at(-1),arcadeAt=arcadeApproach(cabinet);
+  if(arcadeAt&&window.__cityScene==='xrpl'&&Q.get('arcade')!=='0'){
+    const allowed=()=>arcadeCanOffer({ready:window.__ready===true,scene:window.__cityScene,mode:c.getMode(),grounded:c.P.onGround,
+      passive:window.__cityWanted?.canLeaveForPractice===true&&!window.__cityWanted?.active,
+      blocked:!!(c.privateLayer?.active||window.__wildsTravelLocked?.()||window.__exploreLock?.()||
+        window.__estatesIslandLive?.active||window.__estateInteriorId||window.__burnTowerOpen||window.__boat?.active||
+        window.__skate?.active||window.__traffic?.loaners?.active||window.__fleetShip?.()||window.__jet?.on||
+        window.__jet?.fly||window.__web?.WEB?.on||window.__npcChatOpen||document.querySelector('dialog[open]')||
+        (window.__citySpace?.state?.()?.stage||'parked')!=='parked')});
+    let loading=false,pinned=false;
+    const notifyGuide=()=>dispatchEvent(new Event('bc:arcade-directory'));
+    const clearGuide=()=>{if(pinned){pinned=false;notifyGuide();}};
+    P.arcadeGuide=Object.freeze({
+      get available(){return P.ready&&window.__cityScene==='xrpl';},
+      get active(){return pinned;},
+      pin(){
+        if(!P.ready||!allowed()||loading)return null;
+        const hint=arcadeGuideReadout(arcadeAt,c.P.pos);if(!hint)return null;
+        pinned=true;notifyGuide();return hint;
+      },
+      clear:clearGuide,
+    });
+    (window.__mmHooks||=[]).push((ctx,scale,width)=>{
+      if(pinned&&allowed()&&!loading)drawArcadeGuide(ctx,scale,width,arcadeAt);
+    });
+    const use=async()=>{if(loading||!allowed()||arcadeDistance(arcadeAt,c.P.pos)>ARCADE_USE_RADIUS)return;
+      loading=true;try{const mod=await import('../arcade/cabinet.mjs');
+        if(allowed()&&arcadeDistance(arcadeAt,c.P.pos)<=ARCADE_USE_RADIUS&&mod.openArcadeCabinet(c))clearGuide();
+      }catch{window.__bcToast?.('Arcade unavailable. Please try again.');}finally{loading=false;}
+    };
+    const interact=p=>{const d=arcadeDistance(arcadeAt,p);return !loading&&d<=ARCADE_USE_RADIUS&&allowed()?{d,label:'Play Ember Catcher',act:use}:null;};
+    (window.__interactors||=[]).push(interact);
+  }
+
 
   // --- pigeons: perched copies + two wing poses for the ones flying off
   const spawn = L.spawn || { x: 0, z: 52 };
@@ -166,19 +203,13 @@ async function init() {
 
   const WATER = .22;   // lake surface height (estate.js)
   const cam = c.C, pp = new THREE.Vector3(); let last = performance.now(), T = 0;
-  // nearest person to a door: the player, or a Main Street shopper (who has to be right at the door, +2 m)
-  const nearestTo = (x, z) => {
-    let d = Infinity; const pos = c.P && c.P.pos; if (pos) d = Math.hypot(pos.x - x, pos.z - z);
-    const sm = L.shopperMesh; if (sm) { const a = sm.instanceMatrix.array; for (let i = 0; i < sm.count; i++) { const o = i * 16; if (a[o] * a[o] + a[o + 1] * a[o + 1] + a[o + 2] * a[o + 2] < 1e-6) continue; const e = Math.hypot(a[o + 12] - x, a[o + 14] - z) + 2; if (e < d) d = e; } }
-    return d;
-  };
   function tick() {
     requestAnimationFrame(tick); if (window.__cityPaused) { partyBarge?.update(0, pp, false); return; }
     const now = performance.now(), dt = Math.min(.1, (now - last) / 1000); last = now; T += dt;
     cam.getWorldPosition(pp);
     // doors
     let moved = false;
-    for (const d of lay.doors) { const o = doorStep(d.open, nearestTo(d.x, d.z), dt); if (o !== d.open) { d.open = o; moved = true; } }
+    for (const d of lay.doors) { const o = doorStep(d.open, doorNearest(d, c.P?.pos, window.__cityCitizens, L.shopperMesh), dt); if (o !== d.open) { d.open = o; moved = true; } }
     if (moved) drawDoors();
     for (const k of [DF, DA, DB, VM, AM]) k.cull(pp, B.cullShops);
     // pigeons
@@ -204,7 +235,7 @@ async function init() {
     if (BT && boatAt) { BT.set(0, place(boatAt.x, WATER - .1 + Math.sin(T * 1.1) * .03, boatAt.z, boatAt.yaw + Math.sin(T * .3) * .04, 1, 1, 1, Math.sin(T * 1.3) * .025)); BT.commit(1); BT.cull(pp, B.cullLake); }
     P.stats = { doors: lay.doors.length, open: lay.doors.filter(d => d.open > .5).length, vending: lay.vending.length, arcade: lay.arcade.length, pigeons: birds.length, perched: np, flying: nu + nd, ducks: ducks.length, boat: !!boatAt, budget: B };
   }
-  P.birds = birds; P.doors = lay.doors; P.ducks = () => ducks; P.boat = () => boatAt; P.group = grp; P.ready = true; tick();
+  P.birds = birds; P.doors = lay.doors; P.ducks = () => ducks; P.boat = () => boatAt; P.group = grp; P.ready = true; dispatchEvent(new Event('bc:arcade-directory')); tick();
 }
 
 if (Q.get('props') !== '0') (function wait(n = 0) {

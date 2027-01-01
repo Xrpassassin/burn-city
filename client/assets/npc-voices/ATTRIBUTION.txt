@@ -1,0 +1,9 @@
+BURN City synthetic fictional NPC voice clips (initial pack)
+Generated offline with Kokoro-82M, Apache License 2.0.
+Original: hexgrad/Kokoro-82M, revision f3ff3571791e39611d31c381e3a41a3af07b4987
+https://huggingface.co/hexgrad/Kokoro-82M/tree/f3ff3571791e39611d31c381e3a41a3af07b4987
+ONNX export: onnx-community/Kokoro-82M-v1.0-ONNX, revision 1939ad2a8e416c0acfeecc08a694d14ef25f2231
+https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/tree/1939ad2a8e416c0acfeecc08a694d14ef25f2231
+US English voices am_michael, am_puck, af_heart; q8 offline CPU.
+See LICENSE.txt for the Apache License. No model binaries or voice embeddings are redistributed.
+The authored fictional game dialogue is unchanged.

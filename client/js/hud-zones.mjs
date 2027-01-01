@@ -20,11 +20,11 @@ export const HZ_ZONES = {
 // click the original control, so everything that left the always-on HUD stays one tap away.
 export const HZ_MENU = [
   { cat: 'Play & games', items: [
-    { id: 'hzGames', icon: 'device-gamepad-2', label: 'Movement & games', target: '#bcMoveGamesOpen' },
-    { id: 'hzArena', icon: 'sword', label: 'Play arena', target: '#playBtn' },
+    { id: 'hzGames', legacyDirectory: true, icon: 'device-gamepad-2', label: 'Movement & games', target: '#bcMoveGamesOpen' },
+    { id: 'hzArena', legacyDirectory: true, icon: 'sword', label: 'Play arena', target: '#playBtn' },
     { id: 'tour' }] },
   { cat: 'Estates', items: [
-    { id: 'hzEstates', icon: 'home', label: 'Estates', target: '#estatesPreviewLink' }] },
+    { id: 'hzEstates', legacyDirectory: true, icon: 'home', label: 'Estates', target: '#estatesPreviewLink' }] },
   { cat: 'Social & chat', items: [
     { id: 'hzChat', icon: 'message-circle', label: 'City chat', target: '#cityChat .cch', when: '#cityChat.on' },
     { id: 'socialBtn' }] },
@@ -126,7 +126,7 @@ export function installHudZones(win = globalThis.window) {
       const want = [];
       for (const g of HZ_MENU) {
         want.push(header(g.cat));
-        for (const it of g.items) { const el = it.label || it.info ? mkItem(it) : doc.getElementById(it.id); if (el && (el.parentElement === m || it.label || it.info)) want.push(el); }
+        for (const it of g.items) { if (it.legacyDirectory && body.classList.contains('bc-destinations-ready')) { made.get(it.id)?.remove(); continue; } const el = it.label || it.info ? mkItem(it) : doc.getElementById(it.id); if (el && (el.parentElement === m || it.label || it.info)) want.push(el); }
       }
       const extras = [...m.children].filter(c => !want.includes(c)); // anything else other modules add stays, at the end
       const order = [...want, ...extras];
@@ -135,12 +135,14 @@ export function installHudZones(win = globalThis.window) {
     } finally { sorting = false; }
     syncMenu();
   };
+  doc.addEventListener('bc:destinations-mounted', buildMenu);
   const syncMenu = () => {
     const m = menu(); if (!m) return;
     const touch = body.classList.contains('touch');
     for (const g of HZ_MENU) for (const it of g.items) {
       const el = made.get(it.id); if (!el) continue;
       let hide = false;
+      if (body.classList.contains('bc-destinations-ready') && it.legacyDirectory) hide = true;
       if (it.when && !$(it.when)) hide = true;
       if (it.desktop && touch) hide = true;
       if (it.target && !$(it.target)) hide = true;

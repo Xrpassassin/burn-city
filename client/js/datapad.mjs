@@ -12,11 +12,13 @@ let instance = null;
 const TOUR_KEY = 'bc.datapad.tour.v1';
 
 const CSS = `
+#bcPadBtn .ic,#bcStLogBtn .ic{width:20px;height:20px;display:inline-block;vertical-align:-5px;flex:none}
 #bcPadBtn{pointer-events:auto;min-width:44px;min-height:44px;padding:0 10px;border-radius:10px;border:1px solid #ffb35c;background:#1c1206e6;color:#ffd79a;font:800 13px system-ui;cursor:pointer;touch-action:manipulation;white-space:nowrap}
 #bcBst .tr #bcPadBtn{min-height:44px}
 body.bc-sw-fight #bcPadBtn{display:none!important}
 @media (max-width:360px){#bcPadBtn .lbl{display:none}}
 @media (max-width:440px){#bcSpaceHud .bot:has(#bcPadBtn){flex-wrap:nowrap;gap:6px}#bcSpaceHud .bot:has(#bcPadBtn) #bcSpRet{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#bcSpaceHud .bot #bcPadBtn .lbl,#bcSpaceHud .bot #bcStLogBtn .lbl{display:none}}
+@media (max-width:360px){#bcSpaceHud .bot:has(#bcPadBtn) #bcSpRet{white-space:normal;line-height:1.15;padding:3px 8px;text-overflow:clip}}
 #bcPad{position:fixed;inset:0;z-index:62;display:flex;align-items:center;justify-content:center;background:#0008;pointer-events:auto;padding:max(8px,env(safe-area-inset-top)) 8px max(8px,env(safe-area-inset-bottom))}
 #bcPad[hidden]{display:none}
 #bcPad .pad{position:relative;width:min(560px,100%);max-height:100%;display:flex;flex-direction:column;border-radius:18px;border:2px solid #ff9a4a;background:radial-gradient(120% 90% at 50% 0%,#2a1608f4,#0b0705f6);
@@ -36,6 +38,7 @@ body.bc-sw-fight #bcPadBtn{display:none!important}
 #bcPad .pts{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;margin-top:6px}
 #bcPad .pts button{text-align:left;font-weight:700;letter-spacing:0}
 #bcPad .pts button.wp{background:#ff9a4a33;border-color:#ffb35c}
+#bcPad .story-leg{display:block;width:100%;min-height:44px;text-align:left;letter-spacing:0;white-space:normal;margin:8px 0 4px;padding:6px 10px;border-color:#ffb35c;background:#42210c;color:#ffe1ab}
 #bcPad .q{border-top:1px solid #ff9a4a33;padding:8px 0}#bcPad .q small{display:block;color:#c89a6a}
 #bcPad .bar{height:8px;border-radius:4px;background:linear-gradient(90deg,#c0392b,#3a3330 50%,#5ad1ff);position:relative;margin:6px 0}
 #bcPad .bar i{position:absolute;top:-3px;width:4px;height:14px;background:#fff;border-radius:2px;transform:translateX(-2px)}
@@ -47,7 +50,7 @@ body.bc-sw-fight #bcPadBtn{display:none!important}
 export function getDatapad() {
   if (instance || !DATAPAD_ON) return instance;
   const st = document.createElement('style'); st.textContent = CSS; document.head.append(st);
-  const btn = document.createElement('button'); btn.type = 'button'; btn.id = 'bcPadBtn'; btn.setAttribute('aria-label', 'Datapad (M)'); btn.innerHTML = '📟<span class="lbl"> Pad</span>'; btn.hidden = true;
+  const btn = document.createElement('button'); btn.type = 'button'; btn.id = 'bcPadBtn'; btn.setAttribute('aria-label', 'Datapad (M)'); btn.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="2.5" width="14" height="19" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="8" y="5.5" width="8" height="6" rx="1" fill="currentColor" opacity=".55"/><path d="M8 14.5h8M8 17.5h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span class="lbl"> Pad</span>';   // inline SVG, not the 📟 emoji: phones without that glyph drew an empty box btn.hidden = true;
   for (const ev of ['pointerdown', 'pointerup', 'touchstart']) btn.addEventListener(ev, e => e.stopPropagation(), { passive: true });
   btn.addEventListener('click', e => { e.stopPropagation(); toggle(); });
   const root = document.createElement('div'); root.id = 'bcPad'; root.hidden = true; root.setAttribute('role', 'dialog'); root.setAttribute('aria-label', 'Datapad');
@@ -57,14 +60,20 @@ export function getDatapad() {
   root.addEventListener('click', e => { if (e.target === root) close(); });
   root.querySelector('.x').addEventListener('click', () => close());
   const title = root.querySelector('header b'), tabsEl = root.querySelector('.tabs'), body = root.querySelector('.body');
-  let ctx = null, tab = 'map', level = null, wp = null, tour = loadTour(), lastTrack = '', trackHost = null, trackEl = null, renderT = 0;
+  let ctx = null, tab = 'map', level = null, wp = null, tour = loadTour(), lastTrack = '', trackHost = null, trackEl = null, renderT = 0, questKey = null;
   function loadTour() { try { return JSON.parse(localStorage.getItem(TOUR_KEY) || '{}') || {}; } catch { return {}; } }
   const saveTour = () => { try { localStorage.setItem(TOUR_KEY, JSON.stringify(tour)); } catch {} };
   addEventListener('keydown', e => {
     if (!ctx || e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
     if (e.code === 'KeyM' && !e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); toggle(); }
-    else if (e.key === 'Escape' && !root.hidden) { e.stopImmediatePropagation(); close(); }
+    else if (e.key === 'Escape' && (!root.hidden || e.repeat && window.__datapadEscapeHeld)) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (!e.repeat) { window.__datapadEscapeHeld = true; close(); }
+    }
   }, true);
+  const releaseEscape = () => { window.__datapadEscapeHeld = false; };
+  addEventListener('keyup', e => { if (e.key === 'Escape') releaseEscape(); }, true);
+  addEventListener('blur', releaseEscape);
   function open(t) { if (!ctx) return; if (t) tab = t; root.hidden = false; window.__flightRelease?.(); window.__datapadOpen = true; render(); }
   function close() { root.hidden = true; window.__datapadOpen = false; }
   function toggle() { root.hidden ? open() : close(); }
@@ -102,11 +111,21 @@ export function getDatapad() {
     if (force || html !== lastTrack) { lastTrack = html; trackEl.innerHTML = html; trackEl.hidden = !html; }
   }
   const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
-  function tabBtn(id, label) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.dataset.tab = id; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(tab === id)); b.addEventListener('click', () => { tab = id; render(); }); return b; }
+  function tabBtn(id, label) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.dataset.tab = id; b.setAttribute('role', 'tab'); b.addEventListener('click', () => { tab = id; render(); }); return b; }
   function render() {
     if (root.hidden || !ctx) return;
     title.textContent = 'BURN·PAD · ' + (ctx.title || area()?.name || '');
-    tabsEl.replaceChildren(tabBtn('map', 'MAP'), tabBtn('quests', 'QUESTS'), tabBtn('stats', 'STATS'));
+    // Keep a live Quest action mounted while its accepted data is stable.
+    // The periodic context refresh otherwise replaces it mid-touch.
+    if (tab === 'quests') {
+      const a = area(), step = a && tourStep(a, tour[a.id] || 0);
+      const key = JSON.stringify([ctx.area, ctx.title, step, ctx.saga || [], ctx.missions || [], ctx.storyLeg || null]);
+      if (key === questKey) return;
+      questKey = key;
+    } else questKey = null;
+    // Refresh live content without detaching a focused or pressed tab.
+    if (!tabsEl.childElementCount) tabsEl.append(tabBtn('map', 'MAP'), tabBtn('quests', 'QUESTS'), tabBtn('stats', 'STATS'));
+    for (const b of tabsEl.children) b.setAttribute('aria-selected', String(tab === b.dataset.tab));
     body.replaceChildren();
     if (tab === 'map') renderMap(); else if (tab === 'quests') renderQuests(); else renderStats();
   }
@@ -136,10 +155,26 @@ export function getDatapad() {
     body.append(pts);
   }
   function renderQuests() {
-    const add = (t, s) => { const d = document.createElement('div'); d.className = 'q'; d.textContent = t; if (s) { const sm = document.createElement('small'); sm.textContent = s; d.append(sm); } body.append(d); };
+    const add = (t, s, leg = null) => {
+      const d = document.createElement('div'); d.className = 'q'; d.textContent = t;
+      if (s) { const sm = document.createElement('small'); sm.textContent = s; d.append(sm); }
+      if (leg && ctx.plotStory) {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'story-leg';
+        b.textContent = 'Plot next leg · ' + leg.label;
+        b.addEventListener('click', () => {
+          if (ctx?.plotStory?.(leg)) close();
+          else { questKey = null; render(); }
+        });
+        const hint = document.createElement('small');
+        hint.textContent = 'Sets your flight waypoint. Fly there and use the nearby action.';
+        d.append(b, hint);
+      }
+      body.append(d);
+    };
     const a = area(), step = a ? tourStep(a, tour[a.id] || 0) : null;
     if (step) add(`▸ Station tour ${step.n}/${step.of}`, step.text);
-    for (const o of ctx.saga || []) add((o.main ? '★ ' : '◇ ') + (o.mission ? `Mission ${o.mission.n}: ${o.mission.title}` : o.main ? 'The Ember Ledger' : 'Companion · Dax'), o.text);
+    for (const o of ctx.saga || []) add((o.main ? '★ ' : '◇ ') + (o.mission ? `Mission ${o.mission.n}: ${o.mission.title}` : o.main ? 'The Ember Ledger' : 'Companion · Dax'), o.text,
+      ctx.storyLeg?.objective === o.id ? ctx.storyLeg : null);
     for (const m of ctx.missions || []) add('▤ ' + m.title, m.ready ? 'Ready to turn in' : (m.progressText || ''));
     if (!step && !(ctx.saga || []).length && !(ctx.missions || []).length) add('No objectives', 'Check the mission board on the Command deck.');
   }

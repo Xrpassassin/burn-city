@@ -52,11 +52,15 @@ function createEstateCapitalAllocation(db,{policyVersion=POLICY.version}={}){
   return {capitalAllocationPolicy:POLICY,capitalAllocations:rows.map(({purchase_tx,...r})=>{
    const positions=hasJobs?db.prepare('SELECT pair,state,note,data_json FROM estate_liquidity_jobs WHERE purchase_tx=?').all(purchase_tx).filter(p=>p.state!=='manually_migrated'):[];
    const historic=r.policy_version===1;
-   if(r.policy_version===3&&db.prepare("SELECT 1 FROM sqlite_master WHERE name='estate_v4_splits'").get()&&db.prepare('SELECT 1 FROM estate_v4_splits WHERE purchase_tx=?').get(purchase_tx)){
+   const split=r.policy_version===3&&db.prepare("SELECT 1 FROM sqlite_master WHERE name='estate_v4_splits'").get()&&
+    db.prepare('SELECT plx_drops,xrp_drops,rlusd_drops FROM estate_v4_splits WHERE purchase_tx=?').get(purchase_tx);
+   if(split){
     // Policy v4 split (flag): IMG/PLX 90%, IMG/XRP 5%, IMG/RLUSD 5% (small legs folded into IMG/PLX).
     const legs=[...db.prepare('SELECT state,note,xrp_remaining_drops FROM estate_v4_deposits WHERE purchase_tx=?').all(purchase_tx),
      ...(db.prepare("SELECT 1 FROM sqlite_master WHERE name='estate_mp_deposits'").get()?db.prepare('SELECT state,note,xrp_remaining_drops FROM estate_mp_deposits WHERE source=?').all(purchase_tx):[])];
-    return {...r,pool:'IMG/PLX 90% · IMG/XRP 5% · IMG/RLUSD 5%',fundingState:legs.every(l=>l.state==='deposited')?'invested':legs.some(l=>l.note)?'held':'in_progress',
+    const fundingLegs=[['IMG/PLX',split.plx_drops],['IMG/XRP',split.xrp_drops],['IMG/RLUSD',split.rlusd_drops]]
+     .filter(([,drops])=>/^\d+$/.test(drops)&&BigInt(drops)>0n).map(([pair,drops])=>({pair,drops}));
+    return {...r,pool:fundingLegs.map(x=>x.pair).join(' · '),fundingLegs,fundingState:fundingLegs.length&&legs.length===fundingLegs.length&&legs.every(l=>l.state==='deposited')?'invested':legs.some(l=>l.note)?'held':legs.length?'in_progress':'pending',
      uninvestedXrpDrops:legs.reduce((n,l)=>n+BigInt(l.xrp_remaining_drops),0n).toString()};
    }
    if(r.policy_version===3){

@@ -44,7 +44,7 @@ try{
   assert(ready,'isolated preview binds a fresh local port');
   const health=await (await get('/healthz')).json();
   assert.deepEqual(health,{status:'preview',saves:'memory-only',payments:false});
-  for(const pathname of ['/','/arena/homefront.html','/api/homefront/guest/start',
+  for(const pathname of ['/','/arena/homefront-classic.html','/api/homefront/guest/start',
     '/api/homefront/guest/world','/client/arena/homefront-hud.mjs','/api/estates/status']){
     const response=await get(pathname);
     assert.equal(response.status,401,'unauthenticated request cannot access '+pathname);
@@ -57,7 +57,7 @@ try{
   const login=await get('/preview-login',{method:'POST',
     headers:{'content-type':'application/x-www-form-urlencoded'},body:form(pass)});
   assert.equal(login.status,303,'correct password redirects to the test game');
-  assert.equal(login.headers.get('location'),'/arena/homefront.html');
+  assert.equal(login.headers.get('location'),'/arena/homefront-classic.html');
   const cookieHeader=login.headers.get('set-cookie')||'';
   for(const attribute of ['HttpOnly','Secure','SameSite=Strict','Max-Age=14400']){
     assert(cookieHeader.includes(attribute),'preview session cookie must use '+attribute);
@@ -82,7 +82,7 @@ try{
   assert.match(guestToken,/^[a-f0-9]{64}$/);
   assert.equal(persistent,false);
   assert.equal(multiplayer,false);
-  const page=await get('/arena/homefront.html',{headers:h});
+  const page=await get('/arena/homefront-classic.html',{headers:h});
   assert.equal(page.status,200);
   const csp=page.headers.get('content-security-policy')||'';
   assert(csp.includes("connect-src 'self' blob:"),

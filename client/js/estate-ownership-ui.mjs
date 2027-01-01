@@ -27,7 +27,7 @@ export function mountEstateOwnership(container,propertyId,{api='https://burn-cit
    p('You own this property.');
    const row=state.portfolio?.properties?.find(x=>x.propertyId===propertyId),received=state.portfolio?.walletReceived;
    if(row){p('This property · recorded allocations in the last 24h: '+(state.portfolio.imgHistoryAvailable?formatRewardUnits(row.imgAllocated24hUnits)+' IMG':'IMG history unavailable')+' · '+(state.portfolio.xrpHistoryAvailable?formatRewardUnits(row.xrpAllocated24hDrops)+' XRP':'XRP history unavailable'));}
-   if(received?.complete)p('Your wallet rewards received · all properties: '+formatRewardUnits(received.imgUnits)+' IMG · '+formatRewardUnits(received.xrpDrops)+' XRP');
+   if(received?.complete)p('Your wallet rewards received · all properties: '+(received.imgAmount??formatRewardUnits(received.imgUnits))+' IMG · '+formatRewardUnits(received.xrpDrops)+' XRP'+(received.rlusdAmount===undefined?'':' · '+received.rlusdAmount+' RLUSD'));
    else p('Confirmed wallet reward totals are unavailable. View individual payments in your portfolio.');
    p('Received rewards are shown separately by asset. This is not net investment profit and does not account for purchase costs or changes in pool values.');
    const link=document.createElement('a');link.href='./estate-properties.html#owned';link.textContent='Open owned properties & payment history';link.style.color='#a7d3ff';privateBlock.append(link);

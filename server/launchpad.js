@@ -131,5 +131,8 @@ function handle(req, res, url, { json }) {   // /api/launchpad
 
 const walletRankLaunches=()=>enabled()&&Array.isArray(cur?.launchAssets)?cur.launchAssets:[];
 
-module.exports = { walletRankLaunches, start, refresh, serve, handle, enabled, graduatedKeys, photoFor, recentBonds, status: () => ({ ...status, enabled: enabled() }),
+// Match /launchpad.js's live/static selection; unknown or malformed input is
+// not silently converted into an empty footprint for geography.
+function publishedLayoutSnapshot(){try{return parseScript(enabled()&&out?out.body:fs.readFileSync(STATIC,'utf8'));}catch{return null;}}
+module.exports = { publishedLayoutSnapshot, walletRankLaunches, start, refresh, serve, handle, enabled, graduatedKeys, photoFor, recentBonds, status: () => ({ ...status, enabled: enabled() }),
   _build: build, _boot: boot, _curHex: curHex, _setFetch: f => { fetchImpl = f; }, _good: GOOD, _data: () => cur, _stop: () => { if (timer) clearTimeout(timer); timer = null; } };

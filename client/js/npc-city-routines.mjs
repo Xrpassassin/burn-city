@@ -2,6 +2,7 @@
 import { npcHash, npcRoutine, chooseNpcPlace } from './npc-life-core.mjs';
 import { npcLife, npcObserve, cityNpcMinutes, cityNpcNavigation, walkNpc } from './npc-life.mjs';
 import { createCitizenSpace, sidewalkPoint } from './citizens-space.mjs';
+import { evaluateWitness, createRumor, addRumorToNpc, propagateRumor, npcCourage } from './npc-psychology-core.mjs';
 
 export function createCitizenLives(c,L) {
   const nav=cityNpcNavigation(), space=createCitizenSpace(nav);
@@ -79,19 +80,37 @@ export function createCitizenLives(c,L) {
   function perceive(agents,now) {
     all=agents;if(now<perceiveAt)return;perceiveAt=now+1200;friendsAt=new Map();venueLoad=new Map();
     const grid=new Map(),key=(x,z)=>Math.floor(x/4)+','+Math.floor(z/4);
-    for(const a of all){if(!a.mind||a.hidden)continue;const k=key(a.x,a.z);if(!grid.has(k))grid.set(k,[]);grid.get(k).push(a);if(a.lifeTarget&&!a.lifeTarget.id.startsWith('local:')&&!a.lifeTarget.id.startsWith('home:'))venueLoad.set(a.lifeTarget.id,(venueLoad.get(a.lifeTarget.id)||0)+1);if(a.arrived&&a.lifeTarget){if(!friendsAt.has(a.lifeTarget.id))friendsAt.set(a.lifeTarget.id,new Set());friendsAt.get(a.lifeTarget.id).add(a.mind.profile.id);}}
-    const incidents=globalThis.window?.__cityEvents?.active||[];
-    for(const a of all){if(!a.mind||a.hidden)continue;
+    for(const a of all){if(!a.mind||a.hidden||a.sharedSocial)continue;const k=key(a.x,a.z);if(!grid.has(k))grid.set(k,[]);grid.get(k).push(a);if(a.lifeTarget&&!a.lifeTarget.id.startsWith('local:')&&!a.lifeTarget.id.startsWith('home:'))venueLoad.set(a.lifeTarget.id,(venueLoad.get(a.lifeTarget.id)||0)+1);if(a.arrived&&a.lifeTarget){if(!friendsAt.has(a.lifeTarget.id))friendsAt.set(a.lifeTarget.id,new Set());friendsAt.get(a.lifeTarget.id).add(a.mind.profile.id);}}
+    const wallNow=Date.now();
+    const rawLocal=globalThis.window?.__npcPsychIncidents||[];
+    const localIncidents=rawLocal.filter(ev=>ev&&wallNow-(ev.at||0)<90000);
+    if(globalThis.window?.__npcPsychIncidents&&localIncidents.length!==rawLocal.length)globalThis.window.__npcPsychIncidents=localIncidents;
+    const incidents=[...(globalThis.window?.__cityEvents?.active||[]),...localIncidents];
+    for(const a of all){if(!a.mind||a.hidden||a.sharedSocial)continue;
       let witnessed = false;
+      const courage=npcCourage(a.mind.profile);
+      const playerRel=a.mind.relationships?.get('local-player')||0;
       for(const event of incidents)if(['crime','fire'].includes(event.type)&&Math.hypot(a.x-event.x,a.z-event.z)<18){
+        const w=evaluateWitness({observer:{x:a.x,z:a.z,yaw:a.n?.yaw},incident:event,courage,relationship:playerRel});
+        if(!w.saw)continue;
         witnessed = true;
-        if(npcObserve(a.mind,'danger',a.lifeTarget?.id||a.place||'spawn')){a.lifeThink=0;a.lifeAvoid=a.lifeAnchor?.id||null;}
+        const place=event.place||a.lifeTarget?.id||a.place||'spawn';
+        if(w.decision!=='stay_quiet'){
+          const rumor=createRumor({id:event.id||(event.type+':'+Math.round(event.x/4)+','+Math.round(event.z/4)),summary:event.label||(event.type==='fire'?'a fire near '+place:'trouble over by '+place),sourceName:a.mind.profile.name,place,at:wallNow,hops:0});
+          if(rumor)addRumorToNpc(a,rumor,wallNow);
+        }
+        if(w.decision==='flee'||w.decision==='report'||w.decision==='confront'){
+          if(npcObserve(a.mind,'danger',a.lifeTarget?.id||a.place||'spawn')){a.lifeThink=0;a.lifeAvoid=a.lifeAnchor?.id||null;}
+        }
       }
       if(witnessed || a.still<1)continue;
       const gx=Math.floor(a.x/4),gz=Math.floor(a.z/4);
       for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)for(const b of grid.get((gx+dx)+','+(gz+dz))||[]){
         if(a===b||b.still<1||Math.hypot(a.x-b.x,a.z-b.z)>2.6)continue;
-        if(npcObserve(a.mind,'social',a.lifeTarget?.id||a.place||'spawn',b.mind.profile.id)){a.socialFocus=b;a.socialUntil=now+6000;}
+        if(npcObserve(a.mind,'social',a.lifeTarget?.id||a.place||'spawn',b.mind.profile.id)){
+          a.socialFocus=b;a.socialUntil=now+6000;
+          propagateRumor(a,b,{now:wallNow})||propagateRumor(b,a,{now:wallNow});
+        }
       }
     }
   }

@@ -13,10 +13,20 @@ const fixtures=Object.fromEntries(Object.entries(cfg).map(([chain,{network,gas,e
  return [chain,{rows,page:{data,included:tokens}}];
 }));
 const sample=()=>{global.gc();return process.memoryUsage();};
-let now=1000;
+let now=1000,indexReads=0;
+const index=Object.entries(fixtures).filter(([chain])=>!cfg[chain].evm).flatMap(([chain,f])=>
+ f.page.included.map(t=>({id:t.attributes.coingecko_coin_id,platforms:{[chain]:t.attributes.address}})));
+const base58='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+for(let i=0;i<3000;i++){
+ const n=base58[i%58]+base58[Math.floor(i/58)];
+ index.push({id:'catalog-'+i,platforms:{solana:'B'+n+'1'.repeat(29),sui:'0x'+(10000+i).toString(16)+'::other::OTHER'}});
+}
+for(let i=0;i<17000;i++)index.push({id:'other-chain-'+i,platforms:{'other-platform':'a'.repeat(100)}});
+const indexJson=JSON.stringify(index);
 const fetcher=async u=>{
  const x=new URL(u), ids=x.searchParams.get('ids')||'';
- const chain=Object.keys(cfg).find(k=>x.pathname.includes('/networks/'+cfg[k].network+'/')||ids.includes(k+'-project-0'));
+ if(x.pathname.endsWith('/coins/list')){indexReads++;return new Response(indexJson);}
+ const chain=Object.keys(cfg).find(k=>x.searchParams.get('category')===k+'-ecosystem'||x.pathname.includes('/networks/'+cfg[k].network+'/')||ids.includes(k+'-project-0'));
  assert.ok(chain, u);
  const f=fixtures[chain];
  return Response.json(x.pathname.startsWith('/api/v2')?f.page:f.rows);
@@ -24,19 +34,20 @@ const fetcher=async u=>{
 (async()=>{
  // Warm up Node's lazy fetch/Response globals before taking the baseline.
  await Response.json({}).arrayBuffer();
- const reader=createUniverseMarket({now:()=>now,fetcher,poolPages:1,allowWaveTwo:true});
+ const reader=createUniverseMarket({now:()=>now,fetcher,poolPages:1,allowWaveTwo:true,rankedCities:true});
  const baseline=sample();
  let serializedBytes=0;
  for(let round=0;round<30;round++){
   const reads=[];
   for(const pair of [['solana','sui'],['ethereum','base']])
    reads.push(...await Promise.all(Array.from({length:100},(_,i)=>reader(pair[i%2]))));
-  for(const [status,body] of reads) {assert.equal(status,200);assert.equal(body.projects.length,50);}
+  for(const [status,body] of reads) {assert.equal(status,200);assert.equal(body.projects.length,50);assert.equal(body.rankBasis,cfg[body.chain].evm?'pool-sample':'catalog');}
   serializedBytes=[0,1,100,101].reduce((n,i)=>n+Buffer.byteLength(JSON.stringify(reads[i][1])),0);
-  now+=6*60_000;
+  now+=60*60_000;
  }
+ assert.equal(indexReads,2);
  const after=sample(), retained=after.heapUsed-baseline.heapUsed;
  assert.ok(serializedBytes<=256*1024);
  assert.ok(retained<4*1024*1024,'refreshes retained more than 4 MiB of heap');
- console.log(JSON.stringify({reads:6000,cachedJsonBytes:serializedBytes,heapBeforeBytes:baseline.heapUsed,heapAfterBytes:after.heapUsed,rssBeforeBytes:baseline.rss,rssAfterBytes:after.rss}));
+ console.log(JSON.stringify({reads:6000,indexReads,indexBytes:Buffer.byteLength(indexJson),cachedJsonBytes:serializedBytes,heapBeforeBytes:baseline.heapUsed,heapAfterBytes:after.heapUsed,rssBeforeBytes:baseline.rss,rssAfterBytes:after.rss}));
 })().catch(e=>{console.error(e);process.exitCode=1;});

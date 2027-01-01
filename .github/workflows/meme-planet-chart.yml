@@ -1,0 +1,34 @@
+name: XRPL Meme Planet published chart
+on:
+  pull_request:
+    paths:
+      - 'client/memes-planet/**'
+      - 'client/js/memes-planet-*.mjs'
+      - 'client/js/memes-circle-core.mjs'
+      - 'scripts/meme-planet-chart-smoke.cjs'
+      - '.github/workflows/meme-planet-chart.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  published-chart:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Chromium and browser harness
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Verify published chart and live tower directory
+        run: |
+          python3 -m http.server 8080 --bind 127.0.0.1 --directory client >/tmp/meme-planet-server.log 2>&1 &
+          trap 'kill $!' EXIT
+          for i in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:8080/memes-planet/ >/dev/null; then break; fi
+            sleep 1
+          done
+          node scripts/meme-planet-chart-smoke.cjs

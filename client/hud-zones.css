@@ -85,6 +85,8 @@ html.hz body:has(#iosHint) #recap:not(#_){bottom:calc(var(--bottom) + var(--tap)
    ========================================================================== */
 @media (max-height:500px) and (orientation:landscape){
   html.hz{--hz-map:88px;--hz-map-top:calc(var(--top) + var(--tap) + var(--hz-gap))}
+  /* Short landscape Fly: the right-hand ascent button owns the space beneath the minimap. */
+  html.hz body.touch.mFly :is(#bcWalletChip,#bcWalletMenu){right:calc(var(--right,12px) + var(--hz-map,88px) + var(--hz-gap,8px))}
   html.hz #rChip:not(#_){top:var(--top)!important;bottom:auto!important;left:calc(var(--left) + var(--hz-id-w,140px) + var(--hz-gap))!important;right:auto!important}
   /* contextual gear: left column under the brand, above the joystick */
   html.hz body.touch #gearBar:not(#_){top:var(--hz-map-top)!important;left:var(--left)!important;right:auto!important}

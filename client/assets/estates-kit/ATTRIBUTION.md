@@ -24,3 +24,14 @@ Unsold front-yard For Sale signs are authored in-engine (shared canvas texture, 
 
 ## Furniture quality tiers
 Yard planting (bushes, flowers, pots and grass) scales with how many typoon upgrades a lot already has. Unsold lots keep the basic set. Hero furniture inside homes uses the existing CC BY Sketchfab collection credited in `client/assets/estates-interiors/CREDITS.md`, not additional Kenney hero meshes, so rooms stay visually consistent.
+
+## Shared-yard building pieces
+
+`building/{block-grass,brick,platform-ramp,crate,hedge}.glb` and their single
+`building/Textures/colormap.png` atlas are unchanged from Kenney's
+[Platformer Kit 4.1](https://kenney.nl/assets/platformer-kit), [author upload at
+OpenGameArt](https://opengameart.org/content/platformer-kit-0). CC0 1.0;
+see `LICENSE-kenney-platformer-kit.txt`. Source ZIP SHA-256:
+`899605d237367688c6b42e41fff2206c0fb8d626163158294556353f7baa7c1b`.
+The yard catalog sets their sizes at runtime. Existing furniture, fence,
+planter and paving meshes are reused under the licenses above.

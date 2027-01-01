@@ -4,6 +4,7 @@
 // Draws in a system: gates 2 (one instanced ring + one instanced disc), outpost 1, rocks 1 (instanced), nebula 1 (instanced
 // sprites as one Points), mining beam 1 while mining. Programs: MeshBasic + MeshStandard flat + Points, compiled on
 // first draw. Only the active system owns rendered content. No lights added.
+import { P2, labelSide, hudKeepouts, polish2Css } from './polish2.mjs';
 import * as THREE from 'three';
 import { readFrontierSave, gofShipPlan, noteGofShip, chooseShip } from '../js/space-last-ship.mjs';
 import { SYSTEMS, STATIONS, GATE_PROMPT, DOCK_PROMPT, EQUIP, rng, hash32 } from './gof-core.mjs';
@@ -11,18 +12,21 @@ import { OBJECTIVES } from './saga-core.mjs';
 import { refresh, op, gofView, onGof, why } from './gof-net.mjs';
 import { openTerminal, closeTerminal, terminalOpen, openDialogue, dialogueOpen, gofCss } from './gof-ui.mjs';
 import { edgeMarker, formatRange, spaceState } from '../js/space-roam-core.mjs';
-import { registerArea } from '../js/datapad-core.mjs';
+import { registerArea, storyLeg } from '../js/datapad-core.mjs';
 import { getDatapad } from '../js/datapad.mjs';
 import { LINKS, FACTIONS } from './gof-core.mjs';
 import { RACES as RACE_INFO } from './races-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 export const SAGA_ON = Q.get('saga') !== '0';
+const STORY_ROUTE = Q.get('storyroute') !== '0';   // read-only story-navigation aid
 const RACES_Q = Q.get('races') !== '0';   // NPC races + fleets + convoys (space-races.mjs)
 const WAR_Q = Q.get('war') !== '0';       // Faction War territory map, ranks, squad leaders, PvP (faction-war.mjs)
+const CQ_Q = Q.get('spaceconquest') !== '0' && Q.get('conquest') !== '0';   // space Conquest (space-conquest.mjs)
+const CAP_Q = (() => { try { return new URLSearchParams(location.search).get('capships') !== '0'; } catch { return true; } })();
 const say = (text, key = 'gof') => window.__bcNotify?.({ text, key, kind: 'hint' });
 
-export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight, layer }) {
+export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight, plotFlightWaypoint, stationEnabled = true, layer }) {
   const c = city, S = c.S, C = c.C, low = c.MOBILE || c.TIER === 'low';
   gofCss();
   const root = new THREE.Group(); root.name = 'gof_sectors'; roam.root.add(root);
@@ -104,7 +108,15 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight
     .catch(e => { console.warn('space races', e); }) : Promise.resolve();
   // ---- Faction War (lazy; ?war=0 = none)
   let fwar = null;
-  const warReady = WAR_Q ? import('./faction-war.mjs').then(m => { fwar = m.createFactionWar({ city: c, war, system: () => system, setFlight, getFlight, say, op }); }).catch(e => console.warn('faction war', e)) : Promise.resolve();
+  const warReady = WAR_Q ? import('./faction-war.mjs').then(m => { fwar = m.createFactionWar({ city: c, war, system: () => system, setFlight, getFlight, say, op, capWon: id => !!capital?.capWon(id) }); }).catch(e => console.warn('faction war', e)) : Promise.resolve();
+  // ---- capital-ship fleet battles (lazy, after the Faction War view; ?capships=0 = none, server SPACE_CAPSHIPS=0)
+  let capital = null;
+  const capitalReady = WAR_Q && CAP_Q ? warReady.then(() => import('./capital-battle.mjs')).then(m => { capital = m.createCapitalBattle({ city: c, war, layer, parent: root, roam, system: () => system, say, op, setFlight, getFlight, fwar: () => fwar, gofView }); })
+    .catch(e => console.warn('capital ships', e)) : Promise.resolve();
+  // ---- space Conquest (Dec 27 2026; lazy; ?spaceconquest=0 / ?conquest=0 = none, server SPACE_CONQUEST(_SPACE)=0 = no battle)
+  let conquest = null;
+  const conquestReady = war && CQ_Q ? import('./space-conquest.mjs').then(m => { if (m.SPACE_CONQUEST_ON) conquest = m.createSpaceConquest({ city: c, war, layer, parent: root, system: () => system, say, op, setFlight, getFlight, frontier }); })
+    .catch(e => console.warn('space conquest', e)) : Promise.resolve();
   // ---- state
   let system = 'burn', docked = null, mining = null, lastReach = 0, spawnCd = 0, bountyTag = 'gof-bounty';
   const homeExtras = () => [iss?.(), ...roam.root.children.filter(o => o.name === 'burn_station' || o.name === 'orbital_frontier')].filter(Boolean);
@@ -162,6 +174,8 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight
     if (races?.raid) { const rp = races.prompt(f); if (rp) return [rp]; }
     for (const [to, p] of Object.entries(S0.gates)) { const d = d3(f, p) - 120; if (d < GATE_PROMPT) choices.push({ id: 'gate:' + to, action: 'gof-jump', to, label: 'Jump to ' + SYSTEMS[to].name, sub: formatRange(Math.max(0, d)) }); }
     for (const id of S0.stations) { if (id === 'burn-station') continue; const st = STATIONS[id], d = d3(f, st.pos) - st.radius; if (d < DOCK_PROMPT) choices.push({ id: 'dock:' + id, action: 'gof-dock', station: id, label: 'Dock at ' + st.name, sub: formatRange(Math.max(0, d)) }); }
+    if (capital) { const cp = capital.prompts(f); if (cp.length) choices.unshift(...cp); }
+    if (conquest) choices.push(...conquest.prompts(f));
     if (fwar) choices.push(...fwar.prompts(f));
     const rp = races?.prompt(f); if (rp) choices.push(system === 'burn' ? { ...rp, weak: true } : rp);
     const e = resident; if (e?.rocks) { const t = performance.now() / 1000; let best = -1, bd = 220; e.rockPos.forEach((p, i) => { if (e.rockLive[i] > t) return; const d = d3(f, p) - p.s; if (d < bd) { bd = d; best = i; } }); if (best >= 0) choices.push({ id: 'rock:' + best, action: 'gof-mine', rock: best, label: 'Mine asteroid', sub: formatRange(Math.max(0, bd)) }); }
@@ -170,6 +184,8 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight
   const prompt = f => prompts(f)[0] || null;
   async function act(p, f) {
     if (p.action?.startsWith('gof-races-')) { races?.act(p, f); return; }
+    if (p.action?.startsWith('gof-cq-')) { if (!docked && !mining && !terminalOpen() && !dialogueOpen()) conquest?.act(p, f); return; }
+    if (p.action?.startsWith('gof-cap-')) { if (!docked && !mining && !terminalOpen() && !dialogueOpen()) capital?.act(p, f); return; }
     if (p.action === 'gof-war-wing' || p.action === 'gof-war-ground') { if (!docked && !mining && !terminalOpen() && !dialogueOpen()) fwar?.act(p, f); return; }
     if (p.action === 'gof-jump') {
       roam.flash(420); const r = await op({ op: 'jump', to: p.to });
@@ -191,13 +207,18 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight
   async function undock() { if (!docked) return; docked = null; await op({ op: 'undock' }); }
   async function finishMine() {
     const m = mining; mining = null; beam.visible = false; const r = await op({ op: 'mine', rock: m.rock });
-    if (r.ok) { const cooldowns = depleted.get(m.system); if (cooldowns) cooldowns[m.rock] = performance.now() / 1000 + 90; say(`+${r.view.cargo.ore ? r.view.cargo.ore - (prevOre || 0) : 2} ore · hold ${r.view.used}/${r.view.stats.cargo}`, 'gof-mine'); }
-    else say(why(r.reason), 'gof-mine');
-    prevOre = r.view?.cargo?.ore || 0;
+    if (r.ok) {
+      const cooldowns = depleted.get(m.system); if (cooldowns) cooldowns[m.rock] = performance.now() / 1000 + 90;
+      // op() publishes the new view before it resolves; use the exact award
+      // from this operation rather than subtracting two asynchronously updated balances.
+      const award = Number.isSafeInteger(r.ore) && r.ore > 0 ? `+${r.ore} ore` : 'Mining complete';
+      const hold = Number.isSafeInteger(r.view?.used) && Number.isSafeInteger(r.view?.stats?.cargo) ? ` · hold ${r.view.used}/${r.view.stats.cargo}` : '';
+      say(award + hold, 'gof-mine');
+    } else say(why(r.reason), 'gof-mine');
   }
-  let prevOre = 0; const offOre = onGof(v => { if (!mining) prevOre = v.cargo?.ore || 0; });
 
   // ---- HUD markers (gates, outposts, field, saga) in the roam marker style
+  polish2Css();
   const hud = document.createElement('div'); hud.id = 'bcGofMarks'; hud.className = 'gofMarks'; document.body.append(hud);
   const markEls = new Map();
   function markList(f) {
@@ -206,6 +227,8 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight
     if (S0.field) out.push({ id: 'field', name: 'Ore field', p: S0.field, c: '#c8a98a' });
     if (races && f) out.push(...races.marks(f));
     if (fwar && f) out.push(...fwar.marks(f));
+    if (capital && f) out.push(...capital.marks(f));
+    if (conquest && f) out.push(...conquest.marks(f));
     const sr = sagaReach(); if (sr) out.push({ id: 'saga', name: '◆ ' + (sr.o.side ? 'Recorder' : 'Wreck'), p: sr.o.at, c: '#7fd8ff' });
     return out;
   }
@@ -218,8 +241,15 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight
       if (!e) { e = document.createElement('div'); e.className = 'sr-m gofm'; e.innerHTML = '<i></i><span></span>'; e.style.setProperty('--c', m.c); hud.append(e); markEls.set(m.id, e); }
       P3.set(m.p.x + roam.root.position.x, m.p.y + roam.root.position.y, m.p.z + roam.root.position.z).project(C);
       const behind = P3.z > 1, em = edgeMarker(P3.x, P3.y, behind), x = (em.x + 1) / 2 * vw, y = (1 - em.y) / 2 * vh;
-      e.style.transform = `translate(${Math.round(x - 6)}px,${Math.round(y - 6)}px)`; e.classList.toggle('off', !em.on); if (!em.on) e.style.setProperty('--a', (-em.angle) + 'rad');
       e.lastElementChild.textContent = `${m.name} · ${formatRange(Math.max(0, d3(f, m.p)))}`;
+      // polish pass 2 (?p2cq=0): a label (e.g. "⚑ Conquest · …") never sits under the waypoint picker / HUD chrome: flip it
+      // left of its diamond, else hide only its text (the diamond stays). Width is re-read only when the text length changes.
+      e.classList.toggle('off', !em.on); if (!em.on) e.style.setProperty('--a', (-em.angle) + 'rad');
+      let side = 'r';   // width measured only while the text shows (an .off edge marker hides it) and only when its length changes
+      if (P2.cq && em.on) { const n = e.lastElementChild.textContent.length; if (e._n !== n) { e._n = n; e._w = e.offsetWidth; } side = labelSide(x, y, e._w || 120, 16, vw, vh, hudKeepouts()); }
+      else e._n = -1;
+      e.classList.toggle('p2l', side === 'l'); e.classList.toggle('p2hide', side === 'hide');
+      e.style.transform = `translate(${Math.round(side === 'l' ? x + 6 - (e._w || 0) : x - 6)}px,${Math.round(y - 6)}px)`;
     }
     for (const [id, e] of markEls) if (!seen.has(id)) { e.remove(); markEls.delete(id); }
   }
@@ -239,7 +269,7 @@ body:not(.bc-space) .gofMarks,body.bc-sw-fight .gofMarks .gofm:not(:last-child){
       if (d3(f, mining.at) - mining.at.s > 320) { mining = null; beam.visible = false; say('Mining interrupted: too far', 'gof-mine'); }
       else if (mining.t > 1.6) finishMine();
     }
-    races?.frame(dt, f); fwar?.frame(dt, f);
+    races?.frame(dt, f); fwar?.frame(dt, f); capital?.frame(dt, f); conquest?.frame(dt, f);
     markers(f, true); padFrame();
     // saga marker arrival
     const sr = sagaReach();
@@ -256,7 +286,7 @@ body:not(.bc-space) .gofMarks,body.bc-sw-fight .gofMarks .gofm:not(:last-child){
     if ((spawnCd -= dt) <= 0) { spawnCd = 6; const need = v?.missions?.find(m => (m.type === 'bounty' || m.type === 'defend') && (m.foe || 'corsairs') === 'corsairs' && m.system === system && !m.ready);
       if (need && system !== 'burn' && (war?.ev?.alive?.(bountyTag) || 0) === 0 && war?.ev?.flying) { const S0 = SYSTEMS[system], at = S0.pirates?.at || S0.field || { x: 0, y: 600, z: -2000 }; const k = spawnPirates(Math.min(3, need.units - need.progress), { x: (at.x + f.x) / 2, y: (at.y + f.y) / 2, z: (at.z + f.z) / 2 }, bountyTag); if (k) { say(`${k} pirates on your scope`, 'gof-bounty'); spawnCd = 40; } } }
   }
-  function hide() { unmountSystem(); races?.hide(); fwar?.hide(); hud.hidden = true; if (mining) { mining = null; beam.visible = false; } if (padOn && !window.__bstInside) { pad.setContext(null); padOn = false; } }
+  function hide() { unmountSystem(); races?.hide(); fwar?.hide(); capital?.hide(); conquest?.hide(); hud.hidden = true; if (mining) { mining = null; beam.visible = false; } if (padOn && !window.__bstInside) { pad.setContext(null); padOn = false; } }
   // ---- datapad in space: the sector map (3 systems + gates), objectives, ship/cargo/faction stats
   const pad = getDatapad(); let padOn = false;
   const MAPK = 100, GAL = registerArea({ id: 'galaxy', name: 'Sector map', levels: [{ id: 0, name: 'Sectors', bounds: { x0: -160, z0: -100, x1: 160, z1: 52 } }],
@@ -270,10 +300,19 @@ body:not(.bc-space) .gofMarks,body.bc-sw-fight .gofMarks .gofm:not(:last-child){
     g.textAlign = 'center'; if (!fwar?.hideStationNames()) for (const s0 of Object.values(SYSTEMS)) { const p = fit.to(s0.map.x * MAPK, s0.map.z * MAPK); g.fillText(s0.stations.map(id => STATIONS[id].name).join(', '), p.u, p.v + 38); } g.textAlign = 'left';
     fwar?.draw(g, fit, MAPK);
   }
+  const nextStoryLeg = () => STORY_ROUTE && SAGA_ON && plotFlightWaypoint ? storyLeg(gofView(), system, {
+    systems: SYSTEMS, stations: STATIONS, objectives: OBJECTIVES, stationEnabled,
+  }) : null;
+  function plotStory(expected) {
+    // A sheet can outlive a server view update. Do not act on an old leg.
+    const next = nextStoryLeg();
+    return !!next && next.objective === expected.objective && next.waypoint === expected.waypoint &&
+      plotFlightWaypoint(next.waypoint) === true;
+  }
   function padFrame() {
     if (!pad) return; const v = gofView(), s0 = SYSTEMS[system]; padOn = true;
     pad.setContext({ area: GAL.id, title: 'Sector map', pose: { level: 0, x: s0.map.x * MAPK, z: s0.map.z * MAPK, yaw: 0 }, slot: document.querySelector('#bcSpaceHud .bot'), track: null, drawBase: drawGalaxy,
-      saga: v?.saga && SAGA_ON ? v.saga.objectives : [], missions: v?.missions || [], align: v?.saga && SAGA_ON ? { value: v.saga.align, label: v.saga.label } : null,
+      saga: v?.saga && SAGA_ON ? v.saga.objectives : [], storyLeg: nextStoryLeg(), plotStory, missions: v?.missions || [], align: v?.saga && SAGA_ON ? { value: v.saga.align, label: v.saga.label } : null,
       stats: { lines: v ? [[`${v.credits.toLocaleString()} credits · ${s0.name}`, s0.blurb], [`${v.stats.name} · ${v.stats.cls}`, `Hull ${v.stats.hull} · shield +${v.stats.shield} · gun ×${v.stats.dps} · engine ×${v.stats.speed}`],
         [`Cargo ${v.used}/${v.stats.cargo}`, Object.entries(v.cargo).map(([k, n]) => `${k} ×${n}`).join(' · ') || 'empty'], [v.faction ? `Faction · ${v.tag}` : 'No faction yet', v.factions.map(f => `${FACTIONS[f.id].name} ${f.rep}`).join(' · ')], ...(fwar?.statLines() || [])] : [['Connecting…']] } });
   }
@@ -283,6 +322,7 @@ body:not(.bc-space) .gofMarks,body.bc-sw-fight .gofMarks .gofm:not(:last-child){
     for (const id of S0.stations) if (id !== 'burn-station') out.push({ id: 'gof:st:' + id, label: STATIONS[id].name });
     if (S0.field) out.push({ id: 'gof:field', label: 'Ore field' });
     if (races) out.push(...races.waypoints());
+    if (conquest) out.push(...conquest.waypoints());
     const sr = sagaReach(); if (sr) out.push({ id: 'gof:saga', label: '◆ ' + (sr.o.side ? 'Lio\'s recorder' : 'Ember Ledger wreck') });
     return out;
   }
@@ -293,18 +333,19 @@ body:not(.bc-space) .gofMarks,body.bc-sw-fight .gofMarks .gofm:not(:last-child){
     if (k === 'field') return S0.field || null;
     if (k === 'saga') return sagaReach()?.o.at || null;
     if (k.startsWith('race:')) return races?.navPoint(k) || null;
+    if (k === 'cq') return conquest?.navPoint(id) || null;
     return null;
   }
-  function controls(input) { return docked || mining || dialogueOpen() ? { ...input, x: 0, y: 0, throttle: 0, boost: false, brake: true } : input; }
+  function controls(input) { input = capital ? capital.controls(input) : input; if (conquest) input = conquest.controls(input); return docked || mining || dialogueOpen() ? { ...input, x: 0, y: 0, throttle: 0, boost: false, brake: true } : input; }
   return {
     root, prompt, prompts, act, frame, hide, waypoints, navPoint, controls, applySystem,
     get system() { return system; }, get away() { return system !== 'burn'; }, get docked() { return docked; }, get busy() { return !!(docked || mining || dialogueOpen() || terminalOpen()); },
-    get races() { return races; }, racesReady, get factionWar() { return fwar; }, warReady,
+    get races() { return races; }, racesReady, get factionWar() { return fwar; }, warReady, get capital() { return capital; }, capitalReady, get conquest() { return conquest; }, conquestReady,
     stats: () => ({ races: races?.stats() || null, war: fwar?.stats() || null, system, docked, mining: !!mining, draws: c.R?.info?.render?.calls, resident: resident?.id ?? null, rocks: resident?.rockPos?.length ?? 0, view: gofView() }),
     tp(kind, id) { const S0 = SYSTEMS[system]; const p = kind === 'gate' ? S0.gates[id] : kind === 'station' ? STATIONS[id]?.pos : kind === 'field' ? resident?.rockPos?.find((r, i) => !(resident.rockLive[i] > performance.now() / 1000)) : kind === 'saga' ? sagaReach()?.o.at : ['fleet', 'convoy', 'base'].includes(kind) ? races?.where(kind, id) : ['sector', 'leader'].includes(kind) ? fwar?.where(kind, id) : null; if (!p) return false; const off = kind === 'saga' ? 60 : kind === 'field' ? 120 : kind === 'base' ? 700 : kind === 'fleet' || kind === 'convoy' ? 450 : kind === 'leader' ? 250 : kind === 'sector' ? 0 : 300; setFlight(spaceState({ x: p.x, y: p.y + 20, z: p.z + off }, 0, 0, 0)); return true; },
     spawnPirates, undock, dispose() {
       if (disposed) return;
-      disposed = true; hide(); off(); offOre(); hud.remove(); css.remove();
+      disposed = true; hide(); off(); hud.remove(); css.remove();
       root.removeFromParent(); beamGeo.dispose(); beam.material.dispose();
       for (const geometry of [ringGeo, discGeo, rockGeo]) geometry.dispose();
       nebMat.map.dispose();

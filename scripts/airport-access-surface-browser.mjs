@@ -40,7 +40,18 @@ async function compare(p,device,weather){
   rollback.transparent=live.transparent;rollback.depthWrite=live.depthWrite;
   const savedTarget=c.R.getRenderTarget(),rt=new T.WebGLRenderTarget(w,h,{depthBuffer:true});
   const pose=()=>JSON.stringify([c.P.pos.toArray(),c.C.position.toArray(),c.C.quaternion.toArray(),c.input.yp.yaw,c.input.yp.pitch,m.geometry.uuid,m.position.toArray(),m.renderOrder,c.U.day.value,c.U.storm.value,c.U.wet.value]);
-  const signature=pose();
+  const signature=pose(),bloomStrength=c.bloom.strength;
+  if(!c.bloom.enabled||!(bloomStrength>0)||c.bokeh.enabled)throw Error('expected real enabled bloom and ordinary gameplay camera');
+  const bright=c.bloom.renderTargetBright,brightSize=[bright.width,bright.height];
+  if(!brightSize.every(n=>Number.isInteger(n)&&n>0))throw Error('actual bloom target dimensions missing');
+  // Bound the edge neighborhood to the first actual separable-blur kernel's
+  // furthest tap. The implementation loops i=1; i<KERNEL_RADIUS, so the
+  // largest displacement is radius-1 texels on the bright target in each
+  // axis. Higher mips are deliberately NOT admitted. Read the runtime shader
+  // define and fail closed on a different algorithm instead of tuning pixels.
+  const kernelRadius=Number(c.bloom.separableBlurMaterials?.[0]?.defines?.KERNEL_RADIUS);
+  if(kernelRadius!==3)throw Error('unexpected first bloom kernel');
+  const reachX=Math.ceil((kernelRadius-1)*w/bright.width),reachY=Math.ceil((kernelRadius-1)*h/bright.height);
   const hash=a=>{let k=2166136261;for(const b of a)k=Math.imul(k^b,16777619);return k>>>0;};
   const select=which=>{m.visible=which!=='blank';m.material=which==='old'?rollback:which==='coverage'?coverage:live;setUv(which==='old'?oldUv:canonicalUv);};
   const render=(which,save=false)=>{select(which);gl.finish();c.R.info.reset();c.comp.render();gl.finish();const pixels=new Uint8Array(w*h*4);gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);return {pixels,hash:hash(pixels),png:save?c.R.domElement.toDataURL('image/png').split(',')[1]:null,draws:c.R.info.render.calls,triangles:c.R.info.render.triangles,geometries:c.R.info.memory.geometries,textures:c.R.info.memory.textures};};
@@ -52,26 +63,75 @@ async function compare(p,device,weather){
    render('old');render('new');
    const before=render('old',true),after=render('new',true),again=render('new');
    const blank=raw('blank'),actualCoverage=raw('coverage'),rawOld=raw('old'),rawNew=raw('new'),rawAgain=raw('new');
+   // Keep the exact same scene/camera, render passes, sanitize and output
+   // conversion. Vary only this actual compositor's additive bloom strength.
+   // This distinguishes bloom from quantization/AA or other scene leakage.
+   c.bloom.strength=0;
+   const zeroBefore=render('old',true),zeroAfter=render('new',true),zeroAgain=render('new');
+   c.bloom.strength=bloomStrength;
+   const restored=render('new');
+   const footprint=new Uint8Array(w*h),actualChange=new Uint8Array(w*h);
+   for(let j=0;j<footprint.length;j++){
+    footprint[j]=diff(blank,actualCoverage,j*4)>1?1:0;
+    actualChange[j]=diff(rawOld,rawNew,j*4)>0?1:0;
+   }
+   const closeToActualChange=j=>{
+    const x=j%w,y=Math.floor(j/w);
+    for(let yy=Math.max(0,y-reachY);yy<=Math.min(h-1,y+reachY);yy++)for(let xx=Math.max(0,x-reachX);xx<=Math.min(w-1,x+reachX);xx++)if(actualChange[yy*w+xx])return true;
+    return false;
+   };
+   const maskRgba=new Uint8ClampedArray(w*h*4);
+   let zeroOutside=0,zeroMaxOutside=0,fullExcess=0,nonCausalExcess=0;
+   const exceptions=[];
    let inside=0,changed=0,outside=0,compositeInside=0,compositeOutside=0,compositeMaxOutside=0,total=0,min=255,max=0,grayOld=0,grayNew=0;
    for(let i=0;i<rawOld.length;i+=4){
-    const oldFootprint=diff(blank,actualCoverage,i)>1,rawD=diff(rawOld,rawNew,i),d=diff(before.pixels,after.pixels,i);
+    const j=i/4,oldFootprint=footprint[j]===1,rawD=diff(rawOld,rawNew,i),d=diff(before.pixels,after.pixels,i),z=diff(zeroBefore.pixels,zeroAfter.pixels,i);
+    // Raw GL coordinates start at lower left; PNG rows start at upper left.
+    const mi=((h-1-Math.floor(j/w))*w+j%w)*4;
+    maskRgba[mi+3]=255;
+    if(oldFootprint)maskRgba[mi]=maskRgba[mi+1]=maskRgba[mi+2]=255;
     if(oldFootprint){inside++;if(rawD)changed++;total+=rawD;min=Math.min(min,rawNew[i]);max=Math.max(max,rawNew[i]);grayOld+=rawOld[i];grayNew+=rawNew[i];if(d>1)compositeInside++;}
-    else {if(rawD)outside++;if(d>2)compositeOutside++;compositeMaxOutside=Math.max(compositeMaxOutside,d);}
+    else {
+     if(rawD)outside++;
+     if(d>2)compositeOutside++;
+     compositeMaxOutside=Math.max(compositeMaxOutside,d);
+     if(z>2)zeroOutside++;
+     zeroMaxOutside=Math.max(zeroMaxOutside,z);
+     if(d>5){
+      fullExcess++;
+      const adjacent=closeToActualChange(j),causal=z<=1&&adjacent;
+      if(!causal)nonCausalExcess++;
+      exceptions.push({x:j%w,y:h-1-Math.floor(j/w),full:d,zero:z,adjacent,raw:rawD});
+      maskRgba[mi]=255;maskRgba[mi+1]=causal?210:0;maskRgba[mi+2]=0;
+     }else if(z>5){maskRgba[mi+2]=255;}
+    }
    }
    if(signature!==pose())throw Error('native grounded camera or real game state changed within matched A/B');
-   delete before.pixels;delete after.pixels;delete again.pixels;
-   return {before,after,repeat:after.hash===again.hash,rawRepeat:hash(rawNew)===hash(rawAgain),inside,changed,outside,compositeInside,compositeOutside,compositeMaxOutside,meanDelta:total/inside,min,max,oldMean:grayOld/inside,newMean:grayNew/inside,w,h,day:c.U.day.value,storm:c.U.storm.value,wet:c.U.wet.value,sharedUniforms:['t','day','wet','storm','flash','sunD'].every(k=>live.uniforms[k]===c.streetMaterial.uniforms[k]),shader:live.isShaderMaterial};
-  }finally{select('new');rollback.dispose();coverage.dispose();c.R.setRenderTarget(savedTarget);rt.dispose();c.comp.render();}
+   const mask=document.createElement('canvas');mask.width=w;mask.height=h;
+   mask.getContext('2d').putImageData(new ImageData(maskRgba,w,h),0,0);
+   const footprintPng=mask.toDataURL('image/png').split(',')[1];
+   for(const x of [before,after,again,zeroBefore,zeroAfter,zeroAgain,restored])delete x.pixels;
+   return {before,after,zeroBefore,zeroAfter,footprintPng,exceptions,bloomStrength,brightSize,kernelRadius,reachX,reachY,zeroOutside,zeroMaxOutside,fullExcess,nonCausalExcess,zeroRepeat:zeroAfter.hash===zeroAgain.hash,restoredRepeat:after.hash===restored.hash,repeat:after.hash===again.hash,rawRepeat:hash(rawNew)===hash(rawAgain),inside,changed,outside,compositeInside,compositeOutside,compositeMaxOutside,meanDelta:total/inside,min,max,oldMean:grayOld/inside,newMean:grayNew/inside,w,h,day:c.U.day.value,storm:c.U.storm.value,wet:c.U.wet.value,sharedUniforms:['t','day','wet','storm','flash','sunD'].every(k=>live.uniforms[k]===c.streetMaterial.uniforms[k]),shader:live.isShaderMaterial};
+  }finally{c.bloom.strength=bloomStrength;select('new');rollback.dispose();coverage.dispose();c.R.setRenderTarget(savedTarget);rt.dispose();c.comp.render();}
  });
- for(const k of ['before','after']){writeFileSync(out+'/'+device+'-'+weather+'-'+k+'.png',Buffer.from(r[k].png,'base64'));delete r[k].png;}
+ for(const k of ['before','after','zeroBefore','zeroAfter']){writeFileSync(out+'/'+device+'-'+weather+'-'+k+'.png',Buffer.from(r[k].png,'base64'));delete r[k].png;}
+ writeFileSync(out+'/'+device+'-'+weather+'-raw-footprint.png',Buffer.from(r.footprintPng,'base64'));delete r.footprintPng;
  writeFileSync(out+'/'+device+'-'+weather+'.json',JSON.stringify(r,null,2));console.log(device,weather,'native matched material',JSON.stringify(r));
- assert.ok(r.rawRepeat&&r.repeat);assert.ok(r.inside>500&&r.changed>300&&r.compositeInside>30,'real actual rendered roadway difference');
- // Raw direct render exact outside the real lot's affected footprint;
- // one-value compositing drift is harmless, never broaden to unrelated city.
+ assert.ok(r.rawRepeat&&r.repeat&&r.zeroRepeat&&r.restoredRepeat);assert.ok(r.inside>500&&r.changed>300&&r.compositeInside>30,'real actual rendered roadway difference');
+ // Retain exact raw isolation and the original full-composer count bound.
+ // The original max=5 gate still applies to the entire same pipeline at zero
+ // bloom strength. A full-strength exception is admissible only if controlled
+ // intervention proves it vanished (<=1) AND it borders changed road pixels
+ // within the first actual bloom blur kernel support. No blanket max relaxation.
  assert.equal(r.outside,0);
- assert.ok(r.compositeOutside<=Math.max(5,r.inside*.01)&&r.compositeMaxOutside<=5);
+ const countBound=Math.max(5,r.inside*.01);
+ assert.ok(r.compositeOutside<=countBound);
+ assert.ok(r.zeroOutside<=countBound&&r.zeroMaxOutside<=5);
+ assert.equal(r.nonCausalExcess,0,'full composer >5 outside without proven local bloom causality');
+ if(r.compositeMaxOutside>5)assert.ok(r.fullExcess>0);
+ else assert.equal(r.fullExcess,0);
  assert.ok(r.shader&&r.sharedUniforms);
- for(const key of ['draws','triangles','geometries','textures'])assert.equal(r.before[key],r.after[key],key);
+ for(const key of ['draws','triangles','geometries','textures']){assert.equal(r.before[key],r.after[key],key);assert.equal(r.zeroBefore[key],r.zeroAfter[key],'zero-bloom '+key);}
  assert.ok(r.newMean<70&&Math.abs(r.newMean-r.oldMean)<55,'canonical asphalt is not luminous');
  return r;
 }

@@ -14,6 +14,7 @@ import { createOutdoorEnvMap } from './homefront-war-pbr.mjs';
 import { FirstPersonRig, CLASS_CONFIG, SCOPE_LEVELS, BASE_AIM_FOV, zoomSensitivityScale } from './homefront-war-weapons.mjs';
 import { VehicleManager, VEHICLE_SPECS } from './homefront-war-vehicles.mjs';
 import { TycoonWorkshop } from './homefront-war-tycoon.mjs';
+import { BREACH_RANGE, breachEligibility, breachPositionError } from './homefront-breach-rules.mjs';
 import { createWarTouchControls } from './homefront-war-touch.mjs';
 
 const FORT_ORDER = ['turret', 'floodlight', 'gate', 'sandbag', 'wire', 'trench', 'garden', 'workbench', 'guardpost', 'ammo', 'artillery'];
@@ -412,6 +413,7 @@ export class HomefrontWarApp {
       if (e.code === 'KeyE') this.bandaging = false;
     });
 
+    $('hf-breach-prompt')?.addEventListener('click', e => { e.stopPropagation(); this.plantBreachCharge(); });
     const cvs = this.renderer.domElement;
     cvs.addEventListener('mousedown', e => {
       if (this.touch?.enabled) return;
@@ -424,6 +426,8 @@ export class HomefrontWarApp {
         this.mouseDown = true;
         this.primaryFire();
       } else if (e.button === 2) {
+        // Right-click aims a weapon, which ends passive building.
+        if (this._leaveBuildForCombat()) return;
         this.adsDown = true;
         if (this.activeVehicleId) {
           const av = this.vehicleMgr.vehicles.get(this.activeVehicleId);
@@ -521,6 +525,7 @@ export class HomefrontWarApp {
     const willOpen = typeof force === 'boolean' ? force : ov.classList.contains('hidden');
     this.campOpen = willOpen;
     ov.classList.toggle('hidden', !willOpen);
+    this.tycoon?._syncDom();
     if (willOpen) {
       this.mouseDown = false;
       this.adsDown = false;
@@ -581,6 +586,7 @@ export class HomefrontWarApp {
     const next = typeof force === 'boolean' ? force : !this.droneActive;
     if (next === this.droneActive) return;
     this.droneActive = next;
+    if (next) this.tycoon?.exitFor('drone');
     const hud = $('drone-hud');
     if (hud) hud.classList.toggle('show', this.droneActive);
     this.rig.root.visible = !this.droneActive;
@@ -667,26 +673,64 @@ export class HomefrontWarApp {
     }
   }
 
-  _findNearestRivalFort(maxDist = 6.5) {
+  _breachOwnPlot() {
+    const plots = this.war?.plots || [];
+    const owned = plots.find(p => p.ownerKey && p.ownerKey === this.ownerKey);
+    if (owned) return owned;
+    const id = this.war?.settlement?.activePlotId;
+    return id ? plots.find(p => p.id === id) || null : null;
+  }
+
+  _findNearestRivalFort(maxDist = BREACH_RANGE) {
     const myKey = this.ownerKey;
-    let best = null, bestD = maxDist;
+    if (!this.deployed || this.downed || this.droneActive || this.campOpen || this.tycoon?.active
+      || this.inTruck || this.activeVehicleId || this.onArtillery) return null;
+    const ownPlot = this._breachOwnPlot();
+    // No breaches while standing inside your own settlement.
+    if (ownPlot && Math.hypot(this.pos.x - ownPlot.x, this.pos.z - ownPlot.z) <= ownPlot.radius) return null;
+    let best = null, bestD = Infinity;
     for (const f of (this.war?.fortifications || [])) {
-      const fOwn = f.ownerKey || f.owner || 'default';
-      if (fOwn === myKey) continue;
+      if (breachEligibility(f, myKey, ownPlot)) continue;
+      if (breachPositionError(f, this.pos.x, this.pos.z, this.yaw)) continue;
       const d = Math.hypot(f.x - this.pos.x, f.z - this.pos.z);
-      if (d < bestD) { bestD = d; best = f; }
+      if (d <= maxDist && d < bestD) { bestD = d; best = f; }
     }
     return best;
   }
 
+  _operatingMode() {
+    if (this.inTruck || this.activeVehicleId || this.onArtillery) return 'vehicle';
+    if (this.droneActive) return 'drone';
+    return '';
+  }
+
+  _sendBuildPosition() {
+    if (!this.ws || this.ws.readyState !== 1) return;
+    this.ws.send(JSON.stringify({
+      t: 'mv', x: +this.pos.x.toFixed(2), y: +this.pos.y.toFixed(2), z: +this.pos.z.toFixed(2),
+      yaw: +this.yaw.toFixed(3), mode: this._operatingMode(),
+    }));
+  }
+
+  _isBuildPassive() {
+    return !!this.tycoon?.isPassive?.();
+  }
+
+  _leaveBuildForCombat() {
+    if (!this.tycoon?.active) return false;
+    this.tycoon.exitFor('combat');
+    return true;
+  }
+
   plantBreachCharge() {
     if (!this.deployed || this.droneActive) return;
-    const fort = this._findNearestRivalFort(6.5);
-    if (!fort) {
-      this.toast('Move near a RIVAL wall or gate to plant a Breaching Charge [X]', 2200);
-      return;
-    }
-    this.sendAction({ type: 'plant_breach', fortId: fort.id, owner: this.ownerKey });
+    const fort = this._findNearestRivalFort(BREACH_RANGE);
+    if (!fort) return;
+    this._sendBuildPosition();
+    this.sendAction({
+      type: 'plant_breach', fortId: fort.id, owner: this.ownerKey,
+      x: +this.pos.x.toFixed(2), z: +this.pos.z.toFixed(2), yaw: +this.yaw.toFixed(3),
+    });
     this.audio.playBreachBeep?.(false);
     this.toast(`BREACHING CHARGE ARMED ON TIER ${fort.tier || 1} ${fort.type.toUpperCase()} — STAND BACK!`, 2400);
   }
@@ -1102,6 +1146,7 @@ export class HomefrontWarApp {
   }
 
   _emitNoise(amount, alertRadius = 0) {
+    if (this.tycoon?.active) return;
     this.noiseLevel = Math.min(1, Math.max(this.noiseLevel, amount));
     const now = performance.now();
     if (alertRadius > 0 && now - this.lastNoiseAlertAt > 1400) {
@@ -1160,6 +1205,7 @@ export class HomefrontWarApp {
 
   toggleTool() {
     if (this.carryingCrate || this.inTruck || this.activeVehicleId || this.onArtillery) return;
+    if (this.tycoon?.active) { this.tycoon.setActive(false); return; }
     if (this.cls === 'engineer') {
       this.toolActive = !this.toolActive;
       this.rig.setMode(this.toolActive ? 'hammer' : 'engineer');
@@ -1422,6 +1468,7 @@ export class HomefrontWarApp {
   }
 
   sendAction(a) {
+    if (this.tycoon?.active && a && ['pvp_hit', 'zombie_hit', 'boss_hit', 'damage_nest', 'fire_artillery', 'plant_breach', 'siphon_vault', 'noise_alert'].includes(a.type)) return;
     if (this.ws && this.ws.readyState === 1) {
       const raw = JSON.stringify({ t: 'act', a });
       if (raw.length < 500) { this.ws.send(raw); return; }
@@ -1485,9 +1532,13 @@ export class HomefrontWarApp {
   }
 
   _handleWsMsg(m) {
-    if (m.t === 'init') {
+    if (m.t === 'workshop_state') {
+      this.tycoon?.onServerMode(m);
+      return;
+    } else if (m.t === 'init') {
       this.myId = m.id;
       this._applyWarSnapshot(m.war);
+      if (this.tycoon?.active) this.tycoon.reconnect();
       if (!this._spawnPlaced) {
         this._spawnPlaced = true;
         this._placeAtHomefrontPlot();
@@ -1563,7 +1614,7 @@ export class HomefrontWarApp {
     } else if (m.t === 'boss_slam') {
       this.audio.explosion?.();
       this._spawnParticles(new THREE.Vector3(m.x, getTerrainHeight(m.x, m.z) + 0.5, m.z), 0xff6228, 22, 9, 0.38);
-      if (Math.hypot(this.pos.x - m.x, this.pos.z - m.z) < (m.radius || 13)) {
+      if (!this._isBuildPassive() && Math.hypot(this.pos.x - m.x, this.pos.z - m.z) < (m.radius || 13)) {
         this.shake = Math.min(1, this.shake + 0.75);
         this.hp = Math.max(0, this.hp - (m.dmg || 22)); this._triggerDamageFeedback(m.dmg || 22);
       }
@@ -1664,7 +1715,7 @@ export class HomefrontWarApp {
         this.toast(`INFESTATION NEST CLEARED! +${m.reward.materials} MATERIALS${bpTxt}`, 3600);
       }
     } else if (m.t === 'pvp_hit') {
-      if (m.targetId === this.myId) {
+      if (m.targetId === this.myId && !this._isBuildPassive()) {
         this.hp = m.hp;
         this.shake = Math.max(this.shake, 0.35);
         if (m.killed) this._respawnPlayer(`ELIMINATED IN PVP BY ${m.by}`);
@@ -2080,7 +2131,7 @@ export class HomefrontWarApp {
 
   _syncRemotePlayers(list) {
     const seen = new Set();
-    for (const [id, cls, x, y, z, yaw, downed] of list) {
+    for (const [id, cls, x, y, z, yaw, downed, carrying, building] of list) {
       if (id === this.myId) continue;
       seen.add(id);
       let rp = this.remotePlayers.get(id);
@@ -2096,14 +2147,50 @@ export class HomefrontWarApp {
       rp.group.position.set(x, getTerrainHeight(x, z), z);
       rp.group.rotation.y = yaw;
       rp.group.rotation.z = downed ? Math.PI / 2 : 0;
+      const buildingNow = building === undefined ? !!this.tycoon?.remoteBuilding?.get(id) : !!building;
+      if (this.tycoon) {
+        if (!this.tycoon.remoteBuilding) this.tycoon.remoteBuilding = new Map();
+        if (buildingNow) this.tycoon.remoteBuilding.set(id, true);
+        else this.tycoon.remoteBuilding.delete(id);
+      }
+      this._setRemoteBuilding(rp, buildingNow);
     }
     for (const [id, rp] of this.remotePlayers) {
-      if (!seen.has(id)) { this.scene.remove(rp.group); this.remotePlayers.delete(id); }
+      if (!seen.has(id)) {
+        this.scene.remove(rp.group);
+        if (rp.buildingTag) {
+          this.scene.remove(rp.buildingTag);
+          rp.buildingTag.material.map?.dispose();
+          rp.buildingTag.material.dispose();
+        }
+        this.tycoon?.remoteBuilding?.delete(id);
+        this.remotePlayers.delete(id);
+      }
+    }
+  }
+
+  _setRemoteBuilding(rp, building) {
+    rp.buildingPassive = !!building;
+    if (building && !rp.buildingTag) {
+      const tag = makeSurvivorNameplate();
+      paintSurvivorNameplate(tag, '[BUILDING]', 0x4dff7a);
+      tag.scale.set(1.35, 0.3, 1);
+      this.scene.add(tag);
+      rp.buildingTag = tag;
+    }
+    if (rp.buildingTag) {
+      rp.buildingTag.visible = !!building;
+      rp.buildingTag.position.set(rp.x, getTerrainHeight(rp.x, rp.z) + 2.25, rp.z);
     }
   }
 
   primaryFire() {
     if (this.inTruck || this.carryingCrate) return;
+    // Left click / primary action places the hologram; it never fires while building.
+    if (this.tycoon?.active) {
+      this.tycoon.primary();
+      return;
+    }
 
     // 1. Active Vehicle Weapons (Armored Car MG, Heavy Tank Cannon, Strike Aircraft MG)
     if (this.activeVehicleId) {
@@ -2209,7 +2296,18 @@ export class HomefrontWarApp {
     if (this.ammo === 0 && this.reserve > 0) this.startReload();
   }
 
+  // Explicit weapon input ends passive building without dealing damage on that same input.
+  attemptWeaponFire() {
+    if (this._leaveBuildForCombat()) {
+      this.mouseDown = false;
+      if (this.touch?.state) this.touch.state.fire = false;
+      return;
+    }
+    this.primaryFire();
+  }
+
   _fireBulletRay(damage, spread, tracerColor) {
+    if (this.tycoon?.active) return;
     const dir = new THREE.Vector3(
       (Math.random() - 0.5) * spread,
       (Math.random() - 0.5) * spread,
@@ -2368,6 +2466,7 @@ export class HomefrontWarApp {
   }
 
   useSecondary() {
+    if (this._leaveBuildForCombat()) return;
     if (this.inTruck || this.onArtillery) return;
     if (this.activeVehicleId) {
       const av = this.vehicleMgr.vehicles.get(this.activeVehicleId);
@@ -2393,6 +2492,7 @@ export class HomefrontWarApp {
   }
 
   dropAircraftBomb(av) {
+    if (this._leaveBuildForCombat()) return;
     if (this.artyCooldown > 0) return;
     this.artyCooldown = 2.0;
     const start = new THREE.Vector3(av.x, av.y - 1.2, av.z);
@@ -2411,7 +2511,7 @@ export class HomefrontWarApp {
   _spawnArtilleryImpact(tx, tz, newlyDestroyed = []) {
     this._emitNoise(1.0, 95);
     for (const nest of this.world.nestMeshes.values()) {
-      if (Math.hypot(nest.group.position.x - tx, nest.group.position.z - tz) < 12) {
+      if (!this.tycoon?.active && Math.hypot(nest.group.position.x - tx, nest.group.position.z - tz) < 12) {
         this.sendAction({ type: 'damage_nest', nestId: nest.id, dmg: 180, owner: this.ownerKey });
       }
     }
@@ -2583,6 +2683,8 @@ export class HomefrontWarApp {
         this.toast(`CARRYING ${kind.toUpperCase()} CRATE — PRESS [E] TO DELIVER!`);
       } else {
         this.inTruck = true;
+        this.tycoon?.exitFor('vehicle');
+        this._sendBuildPosition();
         this.rig.setVisible(false);
         this.toast('DRIVING SUPPLY TRUCK · [WASD] DRIVE · [H] HORN · [E] EXIT');
       }
@@ -2593,6 +2695,8 @@ export class HomefrontWarApp {
     const nearV = this.vehicleMgr.findNearest(this.pos.x, this.pos.z, 5.2);
     if (nearV) {
       this.activeVehicleId = nearV.id;
+      this.tycoon?.exitFor('vehicle');
+      this._sendBuildPosition();
       this.rig.setVisible(false);
       const spec = VEHICLE_SPECS[nearV.type];
       this.toast(spec.flyable
@@ -2604,6 +2708,8 @@ export class HomefrontWarApp {
     // 11. Emplaced Field Artillery
     if (Math.hypot(this.pos.x - this.world.artilleryPos.x, this.pos.z - this.world.artilleryPos.z) < 4.5) {
       this.onArtillery = true;
+      this.tycoon?.exitFor('vehicle');
+      this._sendBuildPosition();
       this.yaw = -0.55;
       this.pitch = 0.08;
       this.rig.setVisible(false);
@@ -2709,6 +2815,7 @@ export class HomefrontWarApp {
   }
 
   _respawnPlayer(reason) {
+    this.tycoon?.exitFor('respawn');
     if (this.pos.x > -92) {
       this.sendAction({ type: 'drop_loot_bag', owner: this.ownerKey, x: this.pos.x, z: this.pos.z });
     }
@@ -2902,7 +3009,7 @@ export class HomefrontWarApp {
       if (z.mixer) {
         const movingNow = Math.hypot(z.tx - z.x, z.tz - z.z) > 0.12;
         const distP = Math.hypot(this.pos.x - z.x, this.pos.z - z.z);
-        const attacking = this.deployed && !this.inTruck && !this.activeVehicleId && distP < 2.4;
+        const attacking = this.deployed && !this._isBuildPassive() && !this.inTruck && !this.activeVehicleId && distP < 2.4;
         if (attacking) {
           // Face the player while swiping at them.
           z.yaw = ZG.easeYaw(z.yaw, Math.atan2(this.pos.x - z.x, this.pos.z - z.z), dt);
@@ -2918,7 +3025,7 @@ export class HomefrontWarApp {
         this._updateZombieEyes(z);
       }
 
-      if (this.deployed && !this.inTruck && !this.activeVehicleId && Math.hypot(this.pos.x - z.x, this.pos.z - z.z) < 2.1) {
+      if (this.deployed && !this.tycoon?.active && !this.inTruck && !this.activeVehicleId && Math.hypot(this.pos.x - z.x, this.pos.z - z.z) < 2.1) {
         const atk = (this.threatInfo?.attackMult ?? 0.55) * (this.threatInfo?.graceActive ? 0.45 : 1);
         this.hp = Math.max(0, this.hp - 14 * atk * dt); if (this.damageFlash < 0.35) this._triggerDamageFeedback(14 * atk);
         this.shake = Math.max(this.shake, 0.16);
@@ -2939,7 +3046,7 @@ export class HomefrontWarApp {
       }
     }
     // Bleeding HP drain
-    if (this.deployed && this.bleeding) {
+    if (this.deployed && this.bleeding && !this._isBuildPassive()) {
       this.hp = Math.max(0, this.hp - 2.2 * dt);
       if (this.hp <= 0) this._respawnPlayer('BLED OUT — FIELD PACK DROPPED');
     }
@@ -3041,7 +3148,7 @@ export class HomefrontWarApp {
         const gp = g.mesh.position;
         this._spawnArtilleryImpact(gp.x, gp.z, []);
         for (const z of this.zombies.values()) {
-          if (Math.hypot(z.x - gp.x, z.z - gp.z) < 9.5) this.sendAction({ type: 'zombie_hit', id: z.id, dmg: 180 });
+          if (!this.tycoon?.active && Math.hypot(z.x - gp.x, z.z - gp.z) < 9.5) this.sendAction({ type: 'zombie_hit', id: z.id, dmg: 180 });
         }
         this.scene.remove(g.mesh);
         this.grenadeObjs.splice(i, 1);
@@ -3221,6 +3328,15 @@ export class HomefrontWarApp {
       }
       promptEl.textContent = txt;
       promptEl.classList.toggle('show', !!txt);
+    }
+    const breachPrompt = $('hf-breach-prompt');
+    if (breachPrompt) {
+      const fort = !this.touch?.enabled ? this._findNearestRivalFort(BREACH_RANGE) : null;
+      breachPrompt.hidden = !fort;
+      if (fort) {
+        const label = '[X] Breach enemy ' + String(fort.type === 'gate' ? 'gate' : 'wall / barricade');
+        if (breachPrompt.textContent !== label) breachPrompt.textContent = label;
+      }
     }
 
     this._drawMinimap();
@@ -3517,7 +3633,7 @@ export class HomefrontWarApp {
     if (!this.autoFireEnabled || !this.deployed) return true;
     if (this.reloading || this.toolActive || this.droneActive || this.campOpen) return true;
     if (this.inTruck || this.activeVehicleId || this.onArtillery || this.carryingCrate) return true;
-    if (this.tycoon?.active) return true;
+    if (this.tycoon?.active || this.buildingPassive) return true;
     if (this.ammo <= 0) return true;
     const overlay = document.getElementById('deploy-overlay');
     if (overlay && !overlay.classList.contains('hidden')) return true;
@@ -3625,7 +3741,7 @@ export class HomefrontWarApp {
       }
     }
 
-    if (this.deployed && this.mouseDown && !this.toolActive && !this.inTruck && !this.onArtillery && !this.carryingCrate) {
+    if (this.deployed && this.mouseDown && !this.tycoon?.active && !this.toolActive && !this.inTruck && !this.onArtillery && !this.carryingCrate) {
       if (this.activeVehicleId) {
         const av = this.vehicleMgr.vehicles.get(this.activeVehicleId);
         if (av && VEHICLE_SPECS[av.type]?.weapon !== 'cannon') this.primaryFire();
@@ -3800,7 +3916,7 @@ export class HomefrontWarApp {
         t: 'mv',
         x: +this.pos.x.toFixed(1), y: +this.pos.y.toFixed(1), z: +this.pos.z.toFixed(1),
         yaw: +this.yaw.toFixed(2), pitch: +this.pitch.toFixed(2),
-        cls: this.cls, carrying: this.carryingCrate,
+        cls: this.cls, carrying: this.carryingCrate, mode: this._operatingMode(),
         hp: Math.round(this.hp), bleeding: !!this.bleeding,
       }));
       if (this.inTruck) {

@@ -699,6 +699,7 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
     #ghostBtn .gh-kbd{font:700 10px/1 var(--f-mono,monospace);padding:3px 5px;border-radius:5px;border:1px solid rgba(255,255,255,.22);color:rgba(255,232,198,.8);background:rgba(255,255,255,.06)}
     body.mFly #ghostBtn{bottom:calc(env(safe-area-inset-bottom,0px) + 74px)}
     body.uiHudOpen #ghostBtn,body.uiHudOpen #ghostComms{opacity:0;pointer-events:none}
+    body:has(#bcSpaceHud.on) #ghostBtn,body:has(#bcSpaceHud.on) #ghostComms,body.wl-travel #ghostBtn,body.wl-travel #ghostComms{display:none!important}
 
     #ghostComms{
       position:fixed;left:50%;transform:translateX(-50%) translateY(10px);
@@ -1198,7 +1199,7 @@ function initCityGhost(city) {
   addEventListener('keydown', (e) => {
     if (e.code !== 'KeyG' || e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
     if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) return;
-    if (window.__skate?.active || window.__cityWanted?.active || window.__npcChatOpen) return;
+    if (window.__skate?.active || window.__cityWanted?.active || window.__npcChatOpen || document.querySelector('#bcSpaceHud.on') || document.body.classList.contains('wl-travel')) return;
     if (document.querySelector('dialog[open]')) return;
     e.preventDefault();
     setOpen();
@@ -1326,7 +1327,9 @@ function initCityGhost(city) {
       estatesFlight: !!window.__estatesIslandLive?.flightActive,
       transmatActive: false,
     });
-    ghostRig.root.visible = !hide;
+    const otherExperience = !!document.querySelector('#bcSpaceHud.on') || document.body.classList.contains('wl-travel');
+    ghostRig.root.visible = !hide && !otherExperience;
+    if (otherExperience && state.open) { state.open = false; ui.setOpen(false); }
 
     if (!hide) {
       const yaw = city.avatar.rotation.y || 0;
@@ -1405,7 +1408,83 @@ function initCityGhost(city) {
     }
   };
 
+  // Keep the Ghost controls off contextual HUD controls (fishing, shops, drones, prompts).
+  // The default CSS position wins whenever it is free.
+  function placeGhostHud() {
+    if (document.hidden || document.querySelector('#bcSpaceHud.on') || document.body.classList.contains('wl-travel')) return;
+    const W = window.innerWidth, H = window.innerHeight;
+    const obstacles = [];
+    const selector = 'button,a[href],input,select,textarea,[role=button],[role=dialog],dialog[open],#joy,#minimap,#hud,#rChip,#btns,#fBar,#droneBar,#prompt,#help,#cityChat,#recap,#banner';
+    for (const el of document.querySelectorAll(selector)) {
+      if (el.id === 'bcMenuGear' || el.closest('#ghostBtn,#ghostComms,#labels')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2 || r.right <= 0 || r.bottom <= 0 || r.left >= W || r.top >= H) continue;
+      if (r.width * r.height > W * H * 0.55) continue;
+      if (el.checkVisibility) {
+        if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true, opacityProperty: true, visibilityProperty: true })) continue;
+      } else {
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity < 0.1) continue;
+      }
+      obstacles.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+    }
+
+    const place = (el) => {
+      const w = el.offsetWidth, h = el.offsetHeight;
+      if (!w || !h) return;
+      const leftAligned = el === ui.btn && W <= 700;
+      const bx = el.offsetLeft - (leftAligned ? 0 : w / 2);
+      const by = el.offsetTop;
+      const margin = 6;
+      const free = (x, y) => {
+        if (x < 0 || y < 0 || x + w > W + 0.5 || y + h > H + 0.5) return false;
+        for (const o of obstacles) {
+          if (Math.min(x + w, o.right) - Math.max(x, o.left) > 0 &&
+              Math.min(y + h, o.bottom) - Math.max(y, o.top) > 0) return false;
+        }
+        return true;
+      };
+      let best = null;
+      if (free(bx, by)) best = { x: bx, y: by, cost: 0 };
+      else {
+        const xs = [bx, 10, W - w - 10];
+        const ys = [by, 10, H - h - 10];
+        for (const o of obstacles) {
+          xs.push(o.right + margin, o.left - w - margin);
+          ys.push(o.bottom + margin, o.top - h - margin);
+        }
+        const cost = (x, y) => Math.abs(x - bx) * 1.35 + Math.abs(y - by);
+        for (const x of [bx, 10, W - w - 10]) {
+          for (const y of ys) {
+            const c = cost(x, y);
+            if ((!best || c < best.cost) && free(x, y)) best = { x, y, cost: c };
+          }
+        }
+        for (const x of xs) {
+          const c = cost(x, by);
+          if ((!best || c < best.cost) && free(x, by)) best = { x, y: by, cost: c };
+        }
+        if (!best) {
+          for (const x of xs) for (const y of ys) {
+            const c = cost(x, y);
+            if ((!best || c < best.cost) && free(x, y)) best = { x, y, cost: c };
+          }
+        }
+      }
+      const dx = best ? Math.round(best.x - bx) : 0;
+      const dy = best ? Math.round(best.y - by) : 0;
+      const value = dx || dy ? dx + 'px ' + dy + 'px' : '';
+      if (el.style.translate !== value) el.style.translate = value;
+      const x = best ? best.x : bx, y = best ? best.y : by;
+      obstacles.push({ left: x, right: x + w, top: y, bottom: y + h });
+    };
+    place(ui.btn);
+    if (state.open) place(ui.panel);
+  }
+  setInterval(placeGhostHud, 400);
+  addEventListener('resize', placeGhostHud);
   window.__preRender = window.__preRender || [];
+
   window.__preRender.push(tick);
 
   // Public hook consumed by app.js setMode() + QA inspection
@@ -1413,6 +1492,10 @@ function initCityGhost(city) {
     handleModeTransition(prevMode, nextMode, applyRealSetMode) {
       if (!window.__ready) return false;
       if (prevMode === nextMode) { if (state.transmat) { cancelTransmat(); return true; } return false; }
+      if (document.querySelector('#bcSpaceHud.on') || document.body.classList.contains('wl-travel')) {
+        if (state.transmat) cancelTransmat();
+        return false;
+      }
       if ((prevMode === 'explore' && nextMode === 'fly') || (prevMode === 'fly' && nextMode === 'explore')) {
         return startTransmat(prevMode, nextMode, applyRealSetMode);
       }

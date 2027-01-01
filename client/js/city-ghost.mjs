@@ -20,6 +20,7 @@ import {
   ghostOfflineReply,
   computeTransmatPose,
   shouldHideGhost,
+  createGhostMemory,
 } from './city-ghost-core.mjs';
 
 const Q = new URLSearchParams(location.search);
@@ -939,6 +940,8 @@ function initCityGhost(city) {
   const beacon = buildWaypointBeacon(city.S, beamTex);
   const portal = buildTransmatPortal(city.S, glowTex, beamTex);
 
+  const ghostMemory = createGhostMemory({ storage: window.localStorage });
+  let lastVisitSync = 0;
   const state = {
     open: false,
     waypoint: null,
@@ -1013,7 +1016,7 @@ function initCityGhost(city) {
     if(controlsBlocked())return;
     refreshLandmarks();
     const nearest = findNearestLandmark(getPlayerPos(), state.landmarks);
-    const ans = ghostOfflineReply(question, {mode:city.getMode?.()||'orbit',nearest,waypoint:state.waypoint,landmarks:state.landmarks});
+    const ans = ghostOfflineReply(question, {mode:city.getMode?.()||'orbit',nearest,waypoint:state.waypoint,landmarks:state.landmarks,memory:ghostMemory,now:Date.now()});
     if(typeof ans==='string')say(ans,'summon');
     else{if(ans.suggestWaypoint)setWaypoint(ans.suggestWaypoint,true);say(ans.text,'summon');}
   };
@@ -1040,10 +1043,11 @@ function initCityGhost(city) {
     if (state.transmat) cancelTransmat();
 
     if(controlsBlocked())return false;
-    if(prefersReducedMotion()){applyRealSetMode(toMode);return true;}
+    if(prefersReducedMotion()){ghostMemory.recordTransmat(toMode === 'fly' ? 'ascend' : 'descend', Date.now());applyRealSetMode(toMode);return true;}
     const originalCam={position:city.C.position.clone(),quaternion:city.C.quaternion.clone()};
     const originalAvatar={position:city.avatar.position.clone(),quaternion:city.avatar.quaternion.clone(),scale:city.avatar.scale.clone(),visible:city.avatar.visible};
     const direction = toMode === 'fly' ? 'ascend' : 'descend';
+    ghostMemory.recordTransmat(direction, Date.now());
     const baseFov = city.C.fov;
 
     if (direction === 'ascend') {
@@ -1150,7 +1154,7 @@ function initCityGhost(city) {
       ui.setMode(mode);
       ui.setZone(city.P?.district ? `${city.P.district} District` : nearest.zoneName);
       if (state.waypoint) ui.setWaypoint(state.waypoint, wpDist);
-      say(ghostContextLine({ mode, nearest, waypoint: state.waypoint, waypointDist: wpDist, district: city.P?.district || '' }), 'summon');
+      say(ghostContextLine({ mode, nearest, waypoint: state.waypoint, waypointDist: wpDist, district: city.P?.district || '', memory: ghostMemory, now: Date.now() }), 'summon');
     } else {
       playGhostChirp(city, 'dismiss');
     }
@@ -1354,9 +1358,15 @@ function initCityGhost(city) {
         ui.setWaypoint(state.waypoint, dist);
         if (dist <= WAYPOINT_ARRIVAL_RADIUS) {
           const arrived = state.waypoint;
+          ghostMemory.recordVisit(arrived.id, Date.now(), { force: true });
           clearWaypoint(true);
           say(`Arrived at ${arrived.name}. ${arrived.tip}`, 'arrive');
         }
+      }
+      if (now - lastVisitSync > 1500) {
+        lastVisitSync = now;
+        const nearNow = findNearestLandmark(getPlayerPos(), state.landmarks);
+        if (nearNow?.inside && nearNow.landmark?.id) ghostMemory.recordVisit(nearNow.landmark.id, Date.now());
       }
       if (state.open) {
         const nearest = findNearestLandmark(getPlayerPos(), state.landmarks);
@@ -1469,6 +1479,8 @@ function initCityGhost(city) {
     cancelTransmat,
     transmatTo(nextMode) { window.__setBurnModeCinematic?.(nextMode); },
     pauseTransmatAt(p) { state.pausedProgress = p; },
+    getMemory: () => ghostMemory.getSnapshot(),
+    noteNotableAction: (ev) => ghostMemory.recordNotable(ev),
     getState: () => ({
       open: state.open,
       ghostVisible: ghostRig.root.visible,

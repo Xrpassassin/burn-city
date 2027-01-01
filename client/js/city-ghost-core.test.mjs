@@ -9,6 +9,8 @@ import {
   computeTransmatPose,
   shouldHideGhost,
   easeInOutCubic,
+  GHOST_MEMORY_KEY,
+  createGhostMemory,
 } from './city-ghost-core.mjs';
 
 // 1. Easing boundaries
@@ -78,4 +80,43 @@ assert.equal(shouldHideGhost({ mode: 'fly' }), true);
 assert.equal(shouldHideGhost({ mode: 'fly', transmatActive: true }), false);
 assert.equal(shouldHideGhost({ mode: 'explore', undercroftActive: true }), true);
 
+
+// 7. Remembering Ember Ghost: visits, transmats, habits, notable events, and dismissible Undercroft curiosity arc
+const memMap = new Map();
+const mockStorage = {
+  getItem: (k) => (memMap.has(k) ? memMap.get(k) : null),
+  setItem: (k, v) => memMap.set(k, String(v)),
+};
+const gMem = createGhostMemory({ storage: mockStorage });
+const gt0 = 1_700_000_000_000;
+assert.equal(gMem.recordVisit('plaza', gt0), true);
+assert.equal(gMem.recordVisit('plaza', gt0 + 1000), false, 'debounces rapid duplicate visit');
+assert.equal(gMem.recordVisit('burn', gt0 + 2000), true);
+gMem.recordTransmat('ascend', gt0 + 3000);
+gMem.recordTransmat('ascend', gt0 + 4000);
+gMem.recordTransmat('ascend', gt0 + 5000);
+assert.equal(gMem.getHabit(), 'flyer');
+assert.ok(memMap.has(GHOST_MEMORY_KEY));
+
+// Persistence across reload
+const gMemReloaded = createGhostMemory({ storage: mockStorage });
+assert.equal(gMemReloaded.getSnapshot().visits.plaza.count, 1);
+assert.equal(gMemReloaded.getSnapshot().transmats.toDrone, 3);
+
+// Notable action colors Ghost context line
+gMemReloaded.recordNotable({ kind: 'takedown', place: 'Plaza', summary: 'a scuffle near Plaza', at: gt0 + 6000 });
+const notableLine = ghostContextLine({ mode: 'explore', nearest: nearBurn, memory: gMemReloaded, now: gt0 + 10_000 });
+assert.ok(notableLine.includes('Plaza') && notableLine.includes('scuffle'));
+
+// Curiosity arc subtly favors Undercroft on "guide me", then permanently drops on "drop it"
+const guide1 = ghostOfflineReply('guide me', { mode: 'explore', landmarks: resolved, memory: gMemReloaded, now: gt0 + 20_000 });
+assert.equal(guide1.suggestWaypoint, 'undercroft');
+assert.ok(guide1.text.includes('drop it'));
+
+const dropReply = ghostOfflineReply('drop it, leave undercroft alone', { mode: 'explore', landmarks: resolved, memory: gMemReloaded, now: gt0 + 21_000 });
+assert.ok(dropReply.text.toLowerCase().includes('dropping'));
+assert.equal(gMemReloaded.getSnapshot().curiosity.dismissed, true);
+assert.equal(gMemReloaded.shouldNudgeUndercroft(gt0 + 999_999), false);
+
 console.log('city-ghost-core.test.mjs: ALL PASSED');
+

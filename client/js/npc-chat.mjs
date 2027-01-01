@@ -7,6 +7,7 @@ import { civicSupportOffer } from './civic-precinct-chronicle.mjs';
 import { creditsPreviewAvailable } from './city-credits-core.mjs';
 import { addCinderMarket, cinderMarketAvailable } from './npc-cinder-enterprise.mjs';
 import { npcAffectChatLabel } from './npc-affect.mjs';
+import { getSharedPsychStore, recordPlayerAction, advanceForgiveness, greetingForNpc, buildPsychContextLine, isApologyText, isPositiveChatText } from './npc-psychology-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 let creditsPreview;
@@ -294,7 +295,15 @@ function renderStarters(){
 function render() {
   const log = sheet.querySelector('.npcc-log'); log.textContent = '';
   const h = histories.get(current.id) || [];
-  if (!h.length) line('sys', `You walk up to ${current.name}.`);
+  if (!h.length) {
+    line('sys', `You walk up to ${current.name}.`);
+    try {
+      const psych = getSharedPsychStore();
+      const place = window.__city?.P?.district || current.agent?.place || 'plaza';
+      const g = greetingForNpc(psych, current.id, { role: current.role, place, rumors: current.agent?.rumors, now: Date.now() });
+      if (g?.text) line('npc', g.text);
+    } catch { /* optional psychology greeting */ }
+  }
   if (cinderMarketAvailable(window.__cityScene, Q.get('cinder-market'), current.id)) addCinderMarket(log);
   if(creditsPreviewAvailable(window.__cityScene,Q.get('city-credits'),current.id)){
     const mount=document.createElement('div');log.append(mount);
@@ -430,18 +439,32 @@ async function send(raw) {
   if (h.length === 1) { sheet.querySelector('.npcc-m.sys')?.remove(); sheet.querySelector('.npcc-starters')?.remove(); }
   line('me', text); input.value = ''; busy = true; btn.disabled = true; state.sent++;
   const typing = line('npc npcc-typing', ''); typing.innerHTML = '<span></span><span></span><span></span>'; typing.setAttribute('aria-label', npc.name + ' is typing');
-  let reply = null, ai = false, data = null;
+  let reply = null, ai = false, data = null, localPsychReply = null;
   try {
     const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 16000), tok = tokenOf();
+    const psych = getSharedPsychStore();
+    const place = window.__city?.P?.district || npc.agent?.place || 'plaza';
+    try {
+      const hadGrudge = psych.getNpc(npc.id)?.grudge;
+      if (hadGrudge && hadGrudge.stage !== 'forgiven') {
+        const step = advanceForgiveness(psych, npc.id, { text, now: Date.now() });
+        if (step.changed && step.line) localPsychReply = step.line;
+      } else if (isPositiveChatText(text)) {
+        recordPlayerAction(psych, { npcId: npc.id, npcName: npc.name, kind: 'check_in', place, now: Date.now() });
+      } else if (!isApologyText(text)) {
+        recordPlayerAction(psych, { npcId: npc.id, npcName: npc.name, kind: 'greeting', place, now: Date.now() });
+      }
+    } catch { /* optional psychology update */ }
+    const psychLine = buildPsychContextLine(psych, npc.id, { role: npc.role, place, rumors: npc.agent?.rumors, now: Date.now() });
     const r = await fetch(base + '/api/npcs/chat', { method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: ctl.signal,
-      headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) }, body: JSON.stringify({ npcId: npc.id, text, history, guest: guestId(), ...(EVENTS_OFF ? { events: false } : {}) }) });
+      headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) }, body: JSON.stringify({ npcId: npc.id, text, history, guest: guestId(), ...(psychLine ? { ctx: { psych: psychLine } } : {}), ...(EVENTS_OFF ? { events: false } : {}) }) });
     clearTimeout(to);
     const j = await r.json().catch(() => null);
     if (r.ok && j && typeof j.reply === 'string') { reply = j.reply.slice(0, 500); ai = !!j.ai; data = j; }
     else if (j?.error === 'npc_chat_disabled') reply = `${npc.name} nods, but isn't up for talking right now.`;
   } catch { /* offline / timeout */ }
   typing.remove(); busy = false; btn.disabled = sharedPaused;updateStarterState();
-  if (!reply) reply = `${npc.name} seems distracted. Try again in a moment.`;
+  if (!reply) reply = localPsychReply || `${npc.name} seems distracted. Try again in a moment.`;
   // conversation-driven events (client/js/station-events.mjs validates + logs them): the line gets a visible tag
   let ev = null;
   for (const f of window.__npcChatOnReply || []) { try { const t = f({ npc, data, text }); if (t) ev = t; } catch { /* optional module */ } }
@@ -488,6 +511,7 @@ export function startNpcChat({ server = '', token } = {}) {
     };
   }
   window.__npcChatStarted = true; base = server || ''; if (token) tokenOf = token;
+  window.__npcPsych = getSharedPsychStore();
   // Protect the lazy-import window too: mute or focus loss invalidates even a
   // not-yet-created voice session. No voice initializer runs when the rollback flag is set.
   if(VOICE_ENABLED){

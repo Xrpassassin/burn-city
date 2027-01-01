@@ -46,6 +46,14 @@ window.crewImageDifference=()=>{
   }
   return {pixels, height:pixels?high-low+1:0, maxDifference};
 };
+// An instance count alone does not guarantee the teleported camera and the
+// replacement idle character have both been committed to the visible frame.
+window.crewPoseReady=(viewerZ,bodyZ)=>{
+  const crew=S.getObjectByName('boarding_crew');
+  if(!crew||crew.count!==1||Math.abs(C.position.x)>.025||Math.abs(C.position.z-viewerZ)>.025)return false;
+  const m=new T.Matrix4();crew.getMatrixAt(0,m);
+  return Math.abs(m.elements[12])<.025&&Math.abs(m.elements[13])<.025&&Math.abs(m.elements[14]-bodyZ)<.025;
+};
 window.crewMounted=()=>!!S.getObjectByName('boarding_crew');
 R.setSize(innerWidth,innerHeight);document.body.append(R.domElement);S.add(parent);C.layers.set(5);window.pilot=installPilot(document.querySelector('#bcSpaceHud'));
 S.add(new T.HemisphereLight(0xffffff,0xaabbee,3));S.children.at(-1).layers.enable(5);
@@ -337,7 +345,7 @@ requestAnimationFrame(frame);
         const b=window.__capInterior, w=b.world();
         const sample=w.foes.find(f=>!f.leader);
         for (const id of ['hangar','corA','gen','bridge','reactor']) w.squads[id]={};
-        w.foes.splice(0,w.foes.length,{...sample,id:700,state:'idle',x:0,z:-78,yaw:0,ph:0,cool:9,react:99,hp:80,lastHit:-99,alert:false,moveTo:null,squad:'hangar'});
+        w.foes.splice(0,w.foes.length,{...sample,id:700,state:'idle',x:0,z:-78,yaw:0,ph:0,moving:false,cool:9,react:99,hp:80,lastHit:-99,alert:false,moveTo:null,squad:'hangar'});
         b.god(true);
         b.tp(0,-35,0);
       });
@@ -345,10 +353,11 @@ requestAnimationFrame(frame);
       assert.deepEqual(await page.evaluate(()=>window.__capInterior.crewVisual()),{textured:true,map:true,depthTest:true,triangles:1483,count:1,capacity:15,layer:true,fog:false});
       await page.waitForFunction(()=>document.querySelector('#bcFps .arrival').hidden);
       assert.equal(await page.locator('#bcFps .obj').textContent(),'Destroy the shield generator emitters','objective outlives arrival');
+      await page.waitForFunction(()=>window.crewPoseReady(-35,-78));
       const exposed=await page.evaluate(()=>window.crewImageDifference());
       assert.ok(exposed.pixels>=15&&exposed.height>=12&&exposed.maxDifference>=20,'43m full-body contrast '+JSON.stringify(exposed));
       await page.evaluate(()=>{const b=window.__capInterior; b.world().foes[0].z=-130;b.tp(0,-110,0);});
-      await page.waitForFunction(()=>window.cam.position.z < -108);
+      await page.waitForFunction(()=>window.crewPoseReady(-110,-130));
       assert.equal((await page.evaluate(()=>window.crewImageDifference())).pixels,0,'blast door hides crew completely');
       await toggle();
       await page.waitForFunction(()=>document.querySelector('#bcCapIn button.ads').getAttribute('aria-pressed')==='true');

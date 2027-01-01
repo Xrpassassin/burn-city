@@ -88,6 +88,7 @@ import {goldCoreRadiusFraction,towerHelixRadius,towerStreamTaper,towerStreamOpac
 import {createCityBlimp} from './city-blimp.mjs';
 import {installCityNature} from './city-nature-render.mjs';
 import {buildCityTreeGeometry,makeCityTreeMaterial} from './street-tree-geometry.mjs';
+import {waterbirdsEnabled} from './city-waterbirds-plan.mjs';
 import {installCityBirds} from './city-birds-render.mjs';   // verified LP-lock halos + per-token black-hole singularities (/api/amm-lock, +3 draws)
 import {placePromoted,HOME as PROMO_HOME,quarterA0} from './memes-promote-core.mjs';   // promoted meme districts: placement beside the Meme Circle quarter
 import {towerShape,shapeMode,plotMaxW,sameLook} from './tower-shape-core.mjs';   // tower shape: base = AMM liquidity, height = market cap, grade (?shape=classic = old ruler)
@@ -2381,7 +2382,19 @@ if(!planet&&minePortalEnabled(Q)&&EXPERIENCE_REGISTRY.get('ember-mine')?.availab
  catch(e){releaseMineReservations(colliders,mineEntranceReservations);console.warn('Ember Mine entrance optional preview',e);}
 }
 try { if(!Q.has('nonature')) window.__cityNature=installCityNature({scene:S,nodes:BASE_NODES,onRoad:(x,z,r)=>onRoad(x,z,r)||ESTATE.beach.contains(x,z,r),colliders,tier:TIER}); } catch(e) { console.warn('city nature optional pass',e); }
-try { if(!Q.has('nobirds')) window.__cityBirds=installCityBirds({scene:S,nodes:BASE_NODES,tier:TIER,anim}); } catch(e) {console.warn('city birds optional pass',e)}
+try { if(!Q.has('nobirds')) {
+ let shoreBirdColliders=null;
+ const water=waterbirdsEnabled(Q,window.__cityScene)&&ESTATE?{
+  frame:{base:ESTATE.bridgeStart,side:ESTATE.side,dir:ESTATE.dir,waterY:S.getObjectByName('estates-city-lake-water')?.position.y},
+  U,ready:()=>window.__cityProps?.ready===true,
+  isWater:(x,z)=>ESTATE.inLake(x,z),
+  isBlocked:(x,z)=>{
+   if(!shoreBirdColliders)shoreBirdColliders=colliders.filter(c=>{if(!(c.r>0))return false;const dx=c.x-ESTATE.bridgeStart.x,dz=c.z-ESTATE.bridgeStart.z,u=dx*ESTATE.side.x+dz*ESTATE.side.z,v=dx*ESTATE.dir.x+dz*ESTATE.dir.z;return Math.abs(u)<42+c.r&&v>-2-c.r&&v<38+c.r;});
+   return window.__deckAt?.(x,z)!=null||!!window.__cityProps?.partyBarge?.blocksBoat(x,z)||!!window.__cityProps?.chickenWaterfront?.blocksBoat(x,z)||shoreBirdColliders.some(c=>Math.hypot(x-c.x,z-c.z)<c.r+1);
+  }
+ }:null;
+ window.__cityBirds=installCityBirds({scene:S,nodes:BASE_NODES,tier:TIER,anim,waterfront:water});
+} } catch(e) {console.warn('city birds optional pass',e)}
 {let af=0;anim.push(t=>{if(MOBILE&&(af++%3))return;for(const b of bridges){if(b.act==null||!b.group.visible)continue;const k=b.act,sp=.6+4.4*k*k;b.core.material.color.copy(b.actCol).lerp(WHITE_C,RAIL_CORE_WHITE);b.core.material.opacity=(b.minor?.3:.35+.65*b.Lv)*(.55+.45*(.5+.5*Math.sin(t*sp+b.r*7)))}})}
 
 function updFX(t,dt){

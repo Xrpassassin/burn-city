@@ -586,7 +586,7 @@ function heroTower(n,rb){rb=rb===true;const g=new THREE.Group();if(!rb){g.positi
    const plan=mausoleum?(companion?companionColumnPlan(profile,cw,sh,sides,COMPANION_LITE):columnPlan(cw,sh,sides)):null;const rib=plan?(companion?makeCompanionColumn(THREE,plan):makeClassicalColumn(THREE,plan)):hub?new THREE.BoxGeometry(1,1,1):new THREE.BoxGeometry(.35,sh*.9,cw*.28);
    if(hub){const p=rib.attributes.position;for(let i=0;i<p.count;i++)p.setXYZ(i,...emberHubRibVertex(p.getX(i),p.getY(i),p.getZ(i),cw,sh));rib.computeVertexNormals();}
    const fin=new THREE.Mesh(rib,plan?art.stone:hub?PM.padM:neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.fin:.35));
-   if(plan){const an=k/sides*Math.PI*2;fin.position.set(Math.cos(an)*plan.center,plan.foot+plan.height*.5,Math.sin(an)*plan.center);}
+   if(plan){const an=k/sides*Math.PI*2+(plan.phase||0);fin.position.set(Math.cos(an)*plan.center,plan.foot+plan.height*.5,Math.sin(an)*plan.center);}
    else if(!hub)fin.position.set(Math.cos(a)*cw*.98,sh*.45,Math.sin(a)*cw*.98);fin.rotation.y=-a;g.add(fin)}
   y+=sh;cw=pen?top:grand?top*.8:SIL===0?top*.96:SIL===1?top*.78:top*.9}
  if(companion&&!n.minor&&!plain){const pediment=makeCompanionPediment(THREE,profile,segInfo[0],sides,companionFrontDirection(n,sides));g.add(new THREE.Mesh(pediment,art.cornice));}

@@ -12,7 +12,7 @@ import {loadStreetFleetData} from './traffic-art.mjs';
 import {emberBeachFleetEnabled,beachFleetSlots,buildBeachFleetGeometry} from './beach-fleet-art.mjs';
 import {emberShoreEnabled,colorShoreBand} from './beach-shore-art.mjs';
 import {beachParkingEnabled,beachParkingLocal,beachParkingPlan,safeBeachWalkEnd,approachMarkOutsideLot} from './beach-parking-plan.mjs';
-import {beachAsphaltEnabled,makeBeachAsphaltMap,projectBeachAsphaltUV} from './beach-asphalt-art.mjs';
+import {beachAsphaltEnabled,makeBeachAsphaltMap,projectBeachAsphaltUV,installBeachRoadLighting,installBeachPaintLighting,BEACH_PAINT} from './beach-asphalt-art.mjs';
 import {beachPaversEnabled,makeBeachPaverMap,projectBeachPaverUV} from './beach-paver-art.mjs';
 import {beachWayfindingEnabled,makeBeachWayfinding} from './beach-wayfinding.mjs';
 const box = (w, h, d, x, y, z, ry = 0) => { const g = new THREE.BoxGeometry(w, h, d); if (ry) g.rotateY(ry); return g.translate(x, y, z); };
@@ -39,12 +39,16 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
     return dryBeachPoint(p.x,p.z)&&!colliders.some(c=>c.r>0&&Math.hypot(p.x-c.x,p.z-c.z)<c.r+.75);
   }):26;
   const localBeach=p=>beachParkingLocal(p,parkOrigin,dir,side);
-  // Muted tarmac and painted lane ends instead of glowing lines in this preview.
-  const AsphaltMaterial=parkingPreview?THREE.MeshBasicMaterial:THREE.MeshLambertMaterial;
-  const asphalt=new AsphaltMaterial({color:parkingPreview?0x383d41:beachFleetArt?0x4c5052:0x36383a,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4}),stripe=new THREE.MeshBasicMaterial({color:beachFleetArt?0x949187:0xd9d4bd,polygonOffset:true,polygonOffsetFactor:-5,polygonOffsetUnits:-5});
+  // The existing roadway and lot now share the canonical road's diffuse
+  // palette/weather and the verified airport aggregate; no geometry, traffic
+  // or footprint changes. Ordinary and preview parking remain independent.
+  const asphaltArt=beachAsphaltEnabled(beachQuery,window.__cityScene,beachPlacementFound);
+  const AsphaltMaterial=asphaltArt||parkingPreview?THREE.MeshBasicMaterial:THREE.MeshLambertMaterial;
+  const asphalt=new AsphaltMaterial({color:asphaltArt?0xffffff:parkingPreview?0x383d41:beachFleetArt?0x4c5052:0x36383a,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4}),stripe=new THREE.MeshBasicMaterial({color:beachFleetArt?0x949187:0xd9d4bd,polygonOffset:true,polygonOffsetFactor:-5,polygonOffsetUnits:-5});
   const walkway=new THREE.MeshLambertMaterial({color:0xafa287,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4}),carPaint=[0x36546b,0x9b4638,0xb9b9ad,0x526656].map(color=>new THREE.MeshLambertMaterial({color}));
-  const asphaltArt=beachAsphaltEnabled(beachQuery,window.__cityScene,parkingPreview);
-  if(asphaltArt)asphalt.map=makeBeachAsphaltMap(THREE);
+  const roadLight=material=>installBeachRoadLighting(material,U,{low,query:beachQuery});
+  const paintLight=(material,tone)=>{material.color.setRGB(...BEACH_PAINT[tone]);return installBeachPaintLighting(material,U);};
+  if(asphaltArt){asphalt.map=makeBeachAsphaltMap(THREE);roadLight(asphalt);paintLight(stripe,'white');}
   // Follow the same route that the animated arrival car uses. A broad tapered
   // entrance avoids a disconnected asphalt strip or a sharp 90-degree corner.
   const beachArrivalRoute=geometry.controlPoints,displayClearance=beachPlacementFound?certifyBeachDisplayClearance(geometry):null;
@@ -63,7 +67,7 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
     roadShape.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));roadShape.setIndex(inds);
     roadShape.computeVertexNormals();
     if(asphaltArt)projectBeachAsphaltUV(THREE,roadShape,(x,z)=>localBeach({x,z}));
-    const accessMat=asphalt.clone();accessMat.side=THREE.DoubleSide;
+    const accessMat=asphalt.clone();accessMat.side=THREE.DoubleSide;if(asphaltArt)roadLight(accessMat);
     const access=new THREE.Mesh(roadShape,accessMat);access.name='beach-access-asphalt';G.add(access);
     // A subtle centreline makes the approach readable against dark terrain without adding traffic physics.
     const centerline=new THREE.BufferGeometry(),markVerts=[],markIndices=[];
@@ -78,7 +82,7 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
     }
     centerline.setAttribute('position',new THREE.Float32BufferAttribute(markVerts,3));
     centerline.setIndex(markIndices);
-    const markings=new THREE.Mesh(centerline,stripe.clone());markings.material.side=THREE.DoubleSide;G.add(markings);
+    const markings=new THREE.Mesh(centerline,stripe.clone());markings.name='beach-access-markings';markings.material.side=THREE.DoubleSide;if(asphaltArt)paintLight(markings.material,'amber');G.add(markings);
   }
   const inBeach=(x,z,pad=0)=>{
     const point={x,z},margin=Math.max(.01,pad);
@@ -113,6 +117,7 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
       walk:new THREE.MeshBasicMaterial({color:0x6e7373,polygonOffset:true,polygonOffsetFactor:-5,polygonOffsetUnits:-5}),
       curb:new THREE.MeshBasicMaterial({color:0x7e8181,polygonOffset:true,polygonOffsetFactor:-5,polygonOffsetUnits:-5}),
     };
+    if(asphaltArt){paintLight(materials.paint,'white');paintLight(materials.hatch,'amber');paintLight(materials.lane,'lane');}
     if(beachPaversEnabled(beachQuery,window.__cityScene,parkingPreview)){
       paverMaterial=materials.walk;paverMaterial.map=makeBeachPaverMap(THREE);
     }

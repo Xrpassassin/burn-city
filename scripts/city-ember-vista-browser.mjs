@@ -47,7 +47,7 @@ try {for(const [label,viewport,mobile,cam] of views.filter(v=>!process.env.EMBER
    const page=await ctx.newPage(),faults=[];
    page.on('pageerror',e=>faults.push(e.message));page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))faults.push(m.text())});
    const q=new URLSearchParams({q:closeOnly?'medium':'low',synccompile:'1',live:'0',noaegis:'1',noguide:'1',skybox:'0',space:'0',shot:'1',shadercheck:'1',debug:'1',locktest:'1',weather:'clear',tod:'.32',cam});
-   q.set('immmausoleum','0');q.set('pyromausoleum','0'); // isolate the original Ember facade/core comparison
+   q.set('immmausoleum','0');q.set('pyromausoleum','0');q.set('imgmausoleum','0');q.set('raccmausoleum','0');q.set('fusemausoleum','0');q.set('kyc3mausoleum','0'); // isolate the original Ember facade/core comparison
    if(!adoptedBurn)q.set('mausoleum','0');
    if(snapshotOnly)q.delete('locktest');if(enabled||priorArt)q.set('embervista','1');if(!enabled&&priorArt)q.set(hubCompare?'emberhub':streetCompare?'emberstreet':landscapeCompare?'emberlandscape':blackHoleCompare?'emberblackhole':waterCompare?'emberwater':fireCompare?'emberfire':architecture?'emberarchitecture':'emberrails','0');await page.goto(base+'/?'+q,{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>window.__ready&&window.__traffic?.ready&&window.__cityLife?.ready&&window.__info?.calls>0&&window.__city.U.day.value===.32,null,{timeout:120000});

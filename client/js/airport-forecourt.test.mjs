@@ -107,3 +107,31 @@ test('daylight-grade is local diffuse only; night disabled and weather attenuate
   assert.equal(m.customProgramCacheKey(),'bc-airport-lot-daylight-v1');
   m.map.dispose();m.dispose();
 });
+
+test('straight access adopts canonical asphalt without changing city or airport surface geometry',async()=>{
+  const {airportAccessSurfaceEnabled,airportAccessFragment,applyAirportAccessSurface}=await import('./airport-forecourt.mjs');
+  const T=await import('../vendor/three/build/three.module.min.js');
+  const f='e=a-2.5,lit=; float cl=step(abs(a-.13),.055); abs(a-2.24),.06 ;a-1.25;a-1.25';
+  assert.equal(airportAccessSurfaceEnabled(new URLSearchParams(),'xrpl'),true);
+  assert.equal(airportAccessSurfaceEnabled(new URLSearchParams('airportaccesssurface=0'),'xrpl'),false);
+  assert.equal(airportAccessSurfaceEnabled(new URLSearchParams(),'solana'),false);
+  assert.equal(airportAccessFragment(f),'e=a-6.0,lit=; float cl=step(abs(a-.13),.055); abs(a-5.74),.06 ;a-3.0;a-3.0');
+  assert.equal(airportAccessFragment(f.replace('a-2.24','a-2.23')),null);
+  assert.equal(airportAccessFragment(f+f),null);
+  const canonical=new T.ShaderMaterial({side:T.DoubleSide,polygonOffset:true,vertexShader:'attribute vec4 aj;',fragmentShader:f,uniforms:{day:{value:.8},wet:{value:0},storm:{value:0}}});
+  const g=new T.PlaneGeometry(12,180);for(let i=0;i<4;i++)g.attributes.uv.setY(i,g.attributes.uv.getY(i)*180/8);
+  const m=new T.Mesh(g,new T.MeshStandardMaterial({transparent:true,depthWrite:false}));
+  const pos=Array.from(g.attributes.position.array),uvBefore=Array.from(g.attributes.uv.array),old=m.material;
+  assert.equal(applyAirportAccessSurface(T,m,canonical,{length:179}),false);
+  assert.equal(m.material,old);assert.deepEqual(Array.from(g.attributes.uv.array),uvBefore);
+  assert.equal(applyAirportAccessSurface(T,m,canonical),true);
+  assert.notEqual(m.material,canonical);assert.equal(canonical.fragmentShader,f);
+  assert.equal(canonical.side,T.DoubleSide);assert.equal(canonical.transparent,false);assert.equal(canonical.depthWrite,true);assert.equal(canonical.polygonOffset,true);
+  assert.equal(m.material.side,T.FrontSide);assert.equal(m.material.transparent,true);assert.equal(m.material.depthWrite,false);assert.equal(m.material.polygonOffset,false);
+  for(const k of ['day','wet','storm'])assert.equal(m.material.uniforms[k],canonical.uniforms[k]);
+  canonical.uniforms.wet.value=1;assert.equal(m.material.uniforms.wet.value,1);
+  assert.deepEqual(Array.from(g.attributes.position.array),pos);
+  assert.deepEqual(Array.from(g.attributes.uv.array),[-6,180,6,180,-6,0,6,0]);
+  assert.deepEqual(Array.from(g.attributes.aj.array),Array(16).fill(0));assert.equal(g.index.count,6);
+  canonical.dispose();m.material.dispose();g.dispose();
+});

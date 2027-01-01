@@ -108,7 +108,7 @@ const DETAIL_FS = `
         vec3 L = normalize(uSunDir), V = normalize(cameraPosition - vWorld);
         float lam = max(0., dot(wn, L)), day = smoothstep(-.18, .25, dot(wn0, L));
         float cavity = smoothstep(.25, .75, h0);
-        vec3 rockA = vec3(.012, .022, .05), rockB = vec3(.045, .075, .125), dust = vec3(.085, .08, .1);
+        vec3 rockA = vec3(.02, .035, .075), rockB = vec3(.085, .12, .19), dust = vec3(.15, .14, .17);
         vec3 ground = mix(rockA, rockB, cavity);
         ground = mix(ground, dust, smoothstep(.62, .82, fbm(n * 24. + 3., max(2., oct - 2.))) * .45);
         float district = cap * (1. - smoothstep(districtEdge - .012, districtEdge, r));
@@ -119,7 +119,8 @@ const DETAIL_FS = `
         vec3 albedo = ground;
         albedo = mix(albedo, zone * (.22 + .2 * blocks), district * .6 * (1. - avenue * .6));
         vec3 sky = vec3(.05, .09, .16);
-        vec3 color = albedo * (lam * 1.1 + .1 + sky * (.6 + .4 * bn.y));
+        float fill = max(0., dot(wn, V)) * .3;   // soft fill from the viewer: relief still reads on the night side
+        vec3 color = albedo * (lam * 1.15 + .06 + fill + sky * (.6 + .4 * bn.y));
         float spec = pow(max(0., dot(reflect(-L, wn), V)), 24.) * .12 * (1. - cavity) * day;
         color += spec * vec3(.8, .9, 1.);
         float fres = pow(1. - max(0., dot(wn0, V)), 3.);

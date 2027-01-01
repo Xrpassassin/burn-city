@@ -2820,18 +2820,26 @@ export class WarWorld {
     const c = spr.userData.canvas;
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, 512, 128);
-    ctx.fillStyle = 'rgba(12, 14, 16, 0.74)';
-    ctx.fillRect(6, 14, 500, 100);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 5;
-    ctx.strokeRect(6, 14, 500, 100);
+    ctx.font = '600 40px "Barlow Condensed", "Arial Narrow", system-ui, sans-serif';
+    const w = Math.min(500, ctx.measureText(text).width + 64);
+    const x = (512 - w) / 2, y = 30, h = 68, cut = 10;
+    ctx.beginPath();
+    ctx.moveTo(x + cut, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + h - cut);
+    ctx.lineTo(x + w - cut, y + h); ctx.lineTo(x, y + h); ctx.lineTo(x, y + cut); ctx.closePath();
+    ctx.fillStyle = 'rgba(12, 15, 14, 0.78)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(232, 226, 210, 0.28)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
     ctx.fillStyle = color;
-    ctx.font = 'bold 38px system-ui, sans-serif';
+    ctx.fillRect(x, y + cut, 6, h - cut);
+    ctx.fillStyle = '#eae4d3';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, 256, 66, 480);
+    ctx.fillText(text, 256 + 4, y + h / 2 + 1, w - 30);
     spr.userData.tex.needsUpdate = true;
   }
+
 
   _tycoonStructure(kind, tier) {
     const g = new THREE.Group();

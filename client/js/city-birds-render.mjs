@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import {planBirdFlocks} from './city-birds-plan.mjs';
+import {installCityWaterbirds} from './city-waterbirds-render.mjs';
 // Lightweight silhouettes only: one draw call, bounded animation and no scene collisions.
-export function installCityBirds({scene,nodes,tier='medium',anim}) {
+export function installCityBirds({scene,nodes,tier='medium',anim,waterfront=null}) {
+ const waterbirds=waterfront?installCityWaterbirds({scene,tier,anim,...waterfront}):null;
  const flocks=planBirdFlocks({nodes,tier});
- if(!flocks.length)return {count:0,dispose(){}};
+ if(!flocks.length)return {count:0,waterbirds,dispose(){waterbirds?.dispose();}};
  const material=new THREE.LineBasicMaterial({color:0x909fa8,transparent:true,opacity:.7,depthWrite:false});
  // Each bird is a shallow V of two wings (two line segments).
  const points=new Float32Array(flocks.length*12),g=new THREE.BufferGeometry();
@@ -20,5 +22,5 @@ export function installCityBirds({scene,nodes,tier='medium',anim}) {
  // Populate world-space positions before the first rendered frame, avoiding a brief origin flash.
  update(0);
  if(Array.isArray(anim))anim.push(update);
- return {count:flocks.length,dispose(){active=false;scene.remove(lines);g.dispose();material.dispose();if(Array.isArray(anim)){const i=anim.indexOf(update);if(i>=0)anim.splice(i,1)}}};
+ return {count:flocks.length,waterbirds,dispose(){waterbirds?.dispose();active=false;scene.remove(lines);g.dispose();material.dispose();if(Array.isArray(anim)){const i=anim.indexOf(update);if(i>=0)anim.splice(i,1)}}};
 }

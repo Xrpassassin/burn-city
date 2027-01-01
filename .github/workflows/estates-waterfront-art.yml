@@ -1,0 +1,79 @@
+name: Estates ordinary waterfront art
+on:
+  pull_request:
+    paths:
+      - 'client/js/city-waterbirds-*'
+      - 'client/js/city-waterbirds.test.mjs'
+      - 'client/js/city-birds-render.mjs'
+      - 'client/js/tackle-exterior-art*'
+      - 'client/js/walk-in-shop.mjs'
+      - 'scripts/estates-waterbirds-native.mjs'
+      - 'scripts/tackle-village-native.mjs'
+      - 'scripts/city-preview-server.cjs'
+      - 'scripts/city-officer-mart-visit-local-only.cjs'
+      - '.github/workflows/estates-waterfront-art.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ordinary-waterfront-unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - run: node --test client/js/city-birds-plan.test.mjs client/js/city-waterbirds.test.mjs client/js/tackle-exterior-art.test.mjs client/js/walk-in-shop-core.test.mjs
+  ordinary-waterfront-native:
+    strategy:
+      fail-fast: false
+      matrix:
+        feature: [waterbirds, tackle]
+        device: [desktop, phone]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - run: npm ci --ignore-scripts
+      - run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Ordinary city matched visual rollback, weather and real input
+        env:
+          PORT: '8646'
+          DRY_RUN: 'true'
+          BURN_JOB_IN_SERVER: 'false'
+          XRPL_WSS: ws://127.0.0.1:1
+          ECO_NO_WS: '1'
+          MARKET_HOLOGRAM: '0'
+          WATERBIRD_DEVICE: ${{ matrix.device }}
+          TACKLE_VILLAGE_DEVICE: ${{ matrix.device }}
+          FEATURE: ${{ matrix.feature }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ordinary-waterfront"
+          export TMPDIR="$RUNNER_TEMP/ordinary-waterfront" TMP="$RUNNER_TEMP/ordinary-waterfront" TEMP="$RUNNER_TEMP/ordinary-waterfront"
+          export DATA_DIR=$(mktemp -d "$TMPDIR/data.XXXXXX")
+          guard=./scripts/city-officer-mart-visit-local-only.cjs
+          node --require "$guard" scripts/city-preview-server.cjs >"$TMPDIR/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8646/health >/dev/null
+          case "$FEATURE" in
+            waterbirds) WATERBIRD_SHOTS="$TMPDIR/shots" node scripts/estates-waterbirds-native.mjs http://127.0.0.1:8646 ;;
+            tackle) TACKLE_VILLAGE_SHOTS="$TMPDIR/shots" node scripts/tackle-village-native.mjs http://127.0.0.1:8646 ;;
+            *) exit 1 ;;
+          esac 2>&1 | tee "$TMPDIR/native.log"
+          kill -0 "$pid"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ordinary-waterfront-${{ matrix.feature }}-${{ matrix.device }}
+          path: |
+            ${{ runner.temp }}/ordinary-waterfront/shots/
+            ${{ runner.temp }}/ordinary-waterfront/native.log
+            ${{ runner.temp }}/ordinary-waterfront/server.log
+          if-no-files-found: ignore

@@ -37,6 +37,9 @@ const SYS = { 'sys:burn': 'burn', 'sys:ashfall': 'ashfall', 'sys:crimson': 'crim
 // Keep the sector list in step with client/space/war-core.mjs (space-war.test.mjs checks it).
 const WAR_SECTORS = ['burn-drift', 'burn-belt', 'burn-moon', 'ash-field', 'ash-gate', 'cri-gate', 'cri-shoals'];
 const CONQUEST_ZONES = WAR_SECTORS.flatMap(s => ['league', 'corsairs', 'covenant'].map(f => `gc:${s}:${f}`));
+// Battlefront assaults (client/conquest/battlefront-*.mjs): each campaign phase has its own co-op room per sector + faction
+// (…:bfg = the ground assault, …:bfi = the flagship invasion). BATTLEFRONT=0 = no such rooms (the page falls back to Incursions).
+const BATTLEFRONT_ZONES = process.env.BATTLEFRONT === '0' ? [] : CONQUEST_ZONES.flatMap(z => [z + ':bfg', z + ':bfi']);
 const GC_MAX = 2000, GC_PER_S = 6;
 
 const dirOf = (yaw, pitch) => { const f = Math.cos(pitch); return { x: Math.sin(yaw) * f, y: Math.sin(pitch), z: -Math.cos(yaw) * f }; };
@@ -127,4 +130,4 @@ function rooms(stats, sector) {
   const out = {}; for (const f of ['league', 'corsairs', 'covenant']) out[f] = (stats[`gc:${sector}:${f}`] || []).reduce((a, n) => a + n, 0);
   return out;
 }
-module.exports = { create, rooms, inSafe, WING_HP, WING_HIT_MS, WING_DMG, HIT_MS, RANGE, HP, PROTECT_MS, DMG, SAFE_R, UNDOCK_MS, SPAWN_MS, CONQUEST_ZONES, WAR_SECTORS };
+module.exports = { create, rooms, inSafe, WING_HP, WING_HIT_MS, WING_DMG, HIT_MS, RANGE, HP, PROTECT_MS, DMG, SAFE_R, UNDOCK_MS, SPAWN_MS, CONQUEST_ZONES, BATTLEFRONT_ZONES, WAR_SECTORS };

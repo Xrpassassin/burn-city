@@ -228,3 +228,28 @@ body.cq-rover-lab #cqKeys{bottom:calc(var(--hud-bottom) + 78px)}
 /* narrow portrait phones: the name gets the whole first row (with ✕), the side picker drops to its own row */
 @media (orientation:portrait) and (max-width:440px){.depTop{flex-wrap:wrap;row-gap:4px}.depHead{flex:1 1 calc(100% - 60px);order:0}#cqLeave{order:1}#cqSideWrap{order:2;flex:1 1 100%}#cqSideWrap .row{justify-content:center}
   .depHead h1#cqTitle{font-size:14px;-webkit-line-clamp:2}}
+/* Battlefront assaults (battlefront-hud.mjs): objective line, minimap, objective pins, orbital strike button */
+#cqTop .post[hidden]{display:none}
+#cqBfObj{position:absolute;top:calc(var(--hud-top) + 42px);left:50%;transform:translateX(-50%);max-width:min(560px,calc(100% - var(--hud-left) - var(--hud-right) - 120px));box-sizing:border-box;padding:3px 10px;border-radius:9px;background:#0b0705b8;border:1px solid #ffc85a44;font:800 11px ui-monospace,monospace;color:#ffe3b0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+#cqBfObj.new{border-color:#ffc85a;color:#fff;box-shadow:0 0 10px #ffc85a66}
+body.cq-bf #cqCap{top:calc(var(--hud-top) + 68px)}
+#cqBfMini{position:absolute;left:var(--hud-left);top:calc(var(--hud-top) + 52px);width:132px;height:132px;border-radius:50%;pointer-events:none}
+body.cq-bf #cqFeed{top:calc(var(--hud-top) + 194px)}
+#cqBfPins{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+#cqBfPins .pin{position:absolute;left:0;top:0;margin:-14px 0 0 -12px;width:24px;display:flex;flex-direction:column;align-items:center;gap:1px;pointer-events:none}
+#cqBfPins .pin[hidden]{display:none}
+#cqBfPins .pin b{width:20px;height:20px;display:flex;align-items:center;justify-content:center;transform:rotate(45deg);background:#ffc85ad0;border:1px solid #0b0705;color:#0b0705;font:900 11px ui-monospace,monospace}
+#cqBfPins .pin b::first-letter{}
+#cqBfPins .pin small{font:800 9px ui-monospace,monospace;color:#ffe3b0;text-shadow:0 1px 2px #000}
+#cqBfPins .pin.edge b{background:#ffc85a80}
+#cqBfPins .pin.hot b{background:#ff5a2a;color:#fff}
+#cqBfStrike{position:absolute;right:var(--hud-right);bottom:calc(var(--hud-bottom) + 112px);width:44px;height:44px;border-radius:50%!important;font-size:20px!important;background:#5a2a08d0!important;border:1px solid #ffc85a!important;color:#ffe3b0}
+#cqBfStrike[hidden]{display:none}
+#cqBfStrike:disabled{opacity:.55;font-size:13px!important}
+body.touch #cqBfStrike{bottom:calc(var(--hud-bottom) + var(--fire-size) + 106px)}
+@media (max-width:700px),(max-height:500px){
+  #cqBfObj{left:auto;right:var(--hud-right);transform:none;top:calc(var(--hud-top) + 34px);font-size:10px;padding:2px 8px;max-width:calc(100% - var(--hud-left) - var(--hud-right) - 100px)}
+  #cqBfMini{width:88px;height:88px}
+  body.cq-bf #cqFeed{top:calc(var(--hud-top) + 148px)}
+  body.cq-bf #cqCap{top:calc(var(--hud-top) + 58px);left:calc(var(--hud-left) + 96px);transform:none;max-width:calc(100% - var(--hud-left) - var(--hud-right) - 100px);overflow:hidden;text-overflow:ellipsis}
+}

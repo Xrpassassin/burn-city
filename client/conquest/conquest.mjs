@@ -37,6 +37,13 @@ import * as H from './combat-core.mjs';
 import { mountHalo } from './halo-player.mjs';
 import { createCinematics } from './cinematics.mjs';
 import { createShieldLook } from './shield-look.mjs';
+import * as BFC from './battlefront-core.mjs';
+import { bfMap } from './battlefront-maps.mjs';
+import { buildFrontArt } from './battlefront-art.mjs';
+import { mountFrontHud } from './battlefront-hud.mjs';
+import { createFrontCommander } from './front-commander.mjs';
+import { capitalOf } from '../space/capital-core.mjs';
+import { playCutscene, orbit as csOrbit } from '../js/cutscene.mjs';
 
 const Q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
@@ -55,7 +62,7 @@ const savePrefs = p => { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ c
 
 const sector = Object.hasOwn(SECTORS, Q.get('sector')) ? Q.get('sector') : 'burn-drift';
 const field = battlefield(sector) || { name: SECTORS[sector][0], terrain: '', style: 'relay' }, style = battlefieldStyle(field.style);
-const postName = id => id + ' · ' + style.posts[id];
+const postName = id => id + ' · ' + (BFMAP ? BFMAP.posts.find(p => p.id === id)?.name : style.posts[id]);
 const me = POWER[Q.get('me')] && ['league', 'corsairs', 'covenant'].includes(Q.get('me')) ? Q.get('me') : 'league';
 const foe = POWER[Q.get('foe')] && Q.get('foe') !== me ? Q.get('foe') : 'vorr';
 let token = /^[a-z0-9]{6,24}$/.test(Q.get('token') || '') ? Q.get('token') : null;
@@ -65,10 +72,16 @@ const gearLab = !token && Q.get('loadout') === 'lab' && Q.get('coop') === '0' &&
 // ?incursion=0 = the old Ground Conquest; the server's INCURSIONS=0 reaches here as ?incursion=0 from the space prompt and
 // as war.incursion === false (loadMeta turns the rules off). ?terrain=<ridge|dunes|marsh|canyon|crater|flats> forces one.
 let INC = Q.get('incursion') !== '0' && !peacefulVisit && !gearLab && !roverLab;
-const terrain = INC ? I.terrainFor(sector, I.dayOf(), Q.get('terrain')) : null;
-const incName = INC ? I.incursionName(sector, terrain) : null;
-const battleMode = peacefulVisit ? 'Surface outpost' : gearLab ? 'Loadout Lab' : token ? (Q.get('defend') === '1' ? (INC ? 'Incursion defense' : 'Territory defense') : (INC ? 'Faction incursion' : 'Faction conquest')) : (INC ? 'Practice incursion' : 'Ground practice');
-const siteName = () => INC && incName ? incName : field.name;
+// Battlefront assaults (battlefront-core/-maps/-art/-hud.mjs): ?bf=1 (set by the space launchers) = the linked Galactic Assault
+// campaign on its own large maps: the ground assault (&phase=ground) and the flagship invasion (&phase=invasion), chained by
+// &stage / &link / &camp. ?battlefront=0 (and the server's BATTLEFRONT=0 → war.battlefront === false) = the Incursion as before.
+const BF = BFC.bfWanted(Q) && !peacefulVisit && !gearLab && !roverLab && !OFF;
+const CAMP = BF ? BFC.parseCampaign(Q) : null, BFK = CAMP?.phase || null;
+const shipName = () => capitalOf(foe)?.name || 'enemy flagship';
+const terrain = INC && !BF ? I.terrainFor(sector, I.dayOf(), Q.get('terrain')) : null;
+const incName = BF ? (BFK === 'invasion' ? `Boarding the ${shipName()}` : `${I.AREAS[sector] || 'Frontier'} Front Assault`) : INC ? I.incursionName(sector, terrain) : null;
+const battleMode = BF ? (BFK === 'invasion' ? 'Galactic Assault · ship invasion' : 'Galactic Assault · ground') : peacefulVisit ? 'Surface outpost' : gearLab ? 'Loadout Lab' : token ? (Q.get('defend') === '1' ? (INC ? 'Incursion defense' : 'Territory defense') : (INC ? 'Faction incursion' : 'Faction conquest')) : (INC ? 'Practice incursion' : 'Ground practice');
+const siteName = () => (INC || BF) && incName ? incName : field.name;
 document.title = siteName() + ' · ' + battleMode + ' | Far Wake';
 const warBattle = !!token;   // started from a contested sector in space (faction locked); else a practice battle (side picked here)
 let renown = 0, practiceAsked = false;   // server-recorded renown (class unlocks); read from /api/space/gof/war
@@ -98,26 +111,30 @@ const surf = terrain ? { ...surf0, ground: new THREE.Color(surf0.ground).lerp(ne
 // Incursion map dressing (incursion-maps.mjs layout + map-dress.mjs art): landmarks, lanes, ruins, trenches, wire, craters,
 // battle smoke and per-terrain haze. ?mapdress=0 = the plain terrain layouts from #1169 (no props, no craters, old fog).
 const MAPDRESS = Q.get('mapdress') !== '0';
-const DH = terrain && MAPDRESS ? dressFog(surf.fog, DRESS[terrain]?.haze) : null, fogHex = DH?.color ?? surf.fog;
-S.background = new THREE.Color(surf.sky); S.fog = new THREE.Fog(fogHex, DH?.near ?? 60, DH?.far ?? 260);
+const BFMAP = BF ? bfMap(BFK, sector, foe) : null, INV = BFK === 'invasion';
+const DH = BFMAP ? (INV ? { color: 0x0c121c, near: 24, far: 150 } : dressFog(surf.fog, BFMAP.dress.haze)) : terrain && MAPDRESS ? dressFog(surf.fog, DRESS[terrain]?.haze) : null, fogHex = DH?.color ?? surf.fog;
+S.background = new THREE.Color(INV ? 0x04060c : surf.sky); S.fog = new THREE.Fog(fogHex, DH?.near ?? 60, DH?.far ?? 260);
 const FOV_WIDE = 68, FOV_SHOULDER = 36;
 const C = new THREE.PerspectiveCamera(FOV_WIDE, innerWidth / innerHeight, .1, 600);
 // surface art (surface-art.mjs): per-look sun/fill, painted sky dome + far ridges, grained terrain. Kill switch ?surfaceart=0 = the flat look from before.
 const SURFACE_ART = Q.get('surfaceart') !== '0';
-if (SURFACE_ART) { S.add(...surfaceLighting(field.style)); surfaceHorizon(S, field.style, surf.sky, fogHex); }
+if (SURFACE_ART) { S.add(...surfaceLighting(field.style)); if (!INV) surfaceHorizon(S, field.style, surf.sky, fogHex); }   // the flagship's decks have no sky
 else { S.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a2a20, 1.6)); const sun = new THREE.DirectionalLight(0xfff0dc, 1.8); sun.position.set(60, 120, 40); S.add(sun); }
 const growCrowd = () => crowdGrow.value.set(Math.max(1, R.getDrawingBufferSize(new THREE.Vector2()).y), SOLDIERS ? .6 : 0, .07);   // distant silhouettes ≥ ~1 px limbs (infantry-model.mjs)
 growCrowd();
 addEventListener('resize', () => { R.setSize(innerWidth, innerHeight, false); C.aspect = innerWidth / innerHeight; C.updateProjectionMatrix(); growCrowd(); });
 
-const st = K.createBattle({ sector, terrain, me, foe, defend, bonus, cap: lowTier ? 12 : 20, humans: 1, aim: Q.get('groundaim') !== '0', halo: HALO_ON, dress: MAPDRESS });   // ?groundaim=0 = classic AI hit roll
+const BF_CAP = BF ? BFC.tierCap({ touch, w: screen.width || innerWidth, h: screen.height || innerHeight, cores: navigator.hardwareConcurrency || 4, tier: Q.get('tier') || '' }) : 0;   // soldiers per tier (SE 16 · phones 22 · 4-core 26 · desktop 36)
+const st = K.createBattle({ sector, terrain, me, foe, defend: BF ? false : defend, bonus, map: BFMAP || undefined, capMax: 40, cap: BF ? BF_CAP : lowTier ? 12 : 20, humans: 1, aim: Q.get('groundaim') !== '0', halo: HALO_ON, dress: MAPDRESS });   // ?groundaim=0 = classic AI hit roll
 if (roverLab) st.units.length = 0;
 const map = st.map;
-const CMD = Q.get('commander') === '0' ? null : createCommander(st, { power: { p: me, e: foe } });
+const BFR = BF ? BFC.createFront(st, { stage: BFC.resumeStage(BFK, CAMP.stage), link: CAMP.link }) : null;
+const CMD = Q.get('commander') === '0' ? null : BF ? createFrontCommander(st, { power: { p: me, e: foe }, front: BFC }) : createCommander(st, { power: { p: me, e: foe } });
+const FLD = map.field || K.FIELD;   // Battlefront maps are larger than the classic 120 m field
 // Same height field and single mesh, with mipmapped terrain grain and blended work pads.
-const gy = (x, z) => K.heightAt(map, x, z), GROUND_SEGS = map.dress ? 104 : 72;   // dressed maps: a finer grid so shell craters read
+const gy = (x, z) => K.heightAt(map, x, z), GROUND_SEGS = BF ? 136 : map.dress ? 104 : 72;   // dressed maps: a finer grid so shell craters read
 {
-  const g = new THREE.PlaneGeometry(K.FIELD * 2.6, K.FIELD * 2.6, GROUND_SEGS, GROUND_SEGS); g.rotateX(-Math.PI / 2);
+  const g = new THREE.PlaneGeometry(FLD * 2.6, FLD * 2.6, GROUND_SEGS, GROUND_SEGS); g.rotateX(-Math.PI / 2);
   let mat;
   if (SURFACE_ART) mat = dressTerrain(g, field.style, surf.ground, style.groundAccent, st.posts, gy);
   else {   // flat vertex-coloured height field (1 draw)
@@ -127,7 +144,7 @@ const gy = (x, z) => K.heightAt(map, x, z), GROUND_SEGS = map.dress ? 104 : 72; 
     mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, flatShading: true });
   }
   const m = new THREE.Mesh(g, mat);
-  m.name = 'cq_ground'; S.add(m);
+  m.name = 'cq_ground'; m.visible = !INV; S.add(m);   // invasion: the deck plates (battlefront-art) are the floor
   if (TEST) { canvas.dataset.conquestSurface = SURFACE_ART ? field.style : 'flat'; canvas.dataset.terrain = terrain || 'classic'; }
 }
 // rocks (1 draw)
@@ -140,24 +157,26 @@ const gy = (x, z) => K.heightAt(map, x, z), GROUND_SEGS = map.dress ? 104 : 72; 
   im.name = 'cq_rocks'; S.add(im);
 }
 // map dressing art (3 draws: props, ground decals, smoke billboards); built before the warm-up compile below
-const DRESSART = map.dress ? buildMapDress(S, map, gy, { meshY: gridSampler(gy, K.FIELD * 2.6, GROUND_SEGS), rockHex: style.rock }) : null;
+const DRESSART = map.dress ? buildMapDress(S, map, gy, { meshY: gridSampler(gy, FLD * 2.6, GROUND_SEGS), rockHex: style.rock }) : null;
+const BFART = BF ? buildFrontArt(S, map, gy, { lowTier }) : null;   // objectives, the flagship interior, strike FX (built before the warm-up compile)
+if (TEST && BFART) canvas.dataset.bfart = JSON.stringify(BFART.stats());
 if (TEST) canvas.dataset.mapdress = DRESSART ? JSON.stringify(DRESSART.stats()) : 'off';
 // command posts: ground rings (1 draw) + pole/flag (1 draw), coloured by owner
 const SIDE_CSS = { p: POWER[me].css, e: POWER[foe].css, null: '#d8d0c0' };
-const ringIM = new THREE.InstancedMesh(new THREE.RingGeometry(K.RING - .6, K.RING, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ transparent: true, opacity: .75, depthWrite: false, side: THREE.DoubleSide }), 3);
+const ringIM = new THREE.InstancedMesh(new THREE.RingGeometry(K.RING - .6, K.RING, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ transparent: true, opacity: .75, depthWrite: false, side: THREE.DoubleSide }), st.posts.length);
 const flagGeo = mergeGeometries([new THREE.CylinderGeometry(.08, .08, 6, 6).translate(0, 3, 0), new THREE.BoxGeometry(1.6, 1, .05).translate(.82, 5.4, 0)]);
-const flagIM = new THREE.InstancedMesh(flagGeo, new THREE.MeshStandardMaterial({ roughness: .7 }), 3);
+const flagIM = new THREE.InstancedMesh(flagGeo, new THREE.MeshStandardMaterial({ roughness: .7 }), st.posts.length);
 ringIM.name = 'cq_rings'; flagIM.name = 'cq_flags'; S.add(ringIM, flagIM);
 st.posts.forEach((p, i) => { const M = new THREE.Matrix4().makeTranslation(p.x, gy(p.x, p.z) + .15, p.z); ringIM.setMatrixAt(i, M); flagIM.setMatrixAt(i, new THREE.Matrix4().makeTranslation(p.x, gy(p.x, p.z), p.z)); });
 const tmpC = new THREE.Color();
 function paintPosts() { st.posts.forEach((p, i) => { tmpC.set(SIDE_CSS[p.own]); ringIM.setColorAt(i, tmpC); flagIM.setColorAt(i, tmpC); }); ringIM.instanceColor.needsUpdate = flagIM.instanceColor.needsUpdate = true; }
 ringIM.setColorAt(0, tmpC); flagIM.setColorAt(0, tmpC); paintPosts();
-void mountConquestLandmarks(S, st.posts, gy, field.style, sector).then(stats => {
+if (!BF) void mountConquestLandmarks(S, st.posts, gy, field.style, sector).then(stats => {
   if (TEST) canvas.dataset.conquestLandmarks = JSON.stringify(stats);
 });
 
 // soldiers: body (torso + head + arms holding the gun, 1 draw) and legs (2 instances each, 1 draw), colour per side
-const MAXU = 24;
+const MAXU = BF ? 44 : 24;   // instance slots (soldiers + co-op peers + the preview); Battlefront fields up to 40
 const bodyGeo = mergeGeometries([
   new THREE.BoxGeometry(.5, .66, .3).translate(0, 1.2, 0), new THREE.SphereGeometry(.17, 10, 8).translate(0, 1.7, 0), new THREE.BoxGeometry(.36, .1, .2).translate(0, 1.72, -.12),
   new THREE.BoxGeometry(.12, .12, .5).translate(.2, 1.32, -.24), new THREE.BoxGeometry(.12, .12, .42).translate(-.12, 1.3, -.3), new THREE.BoxGeometry(.44, .2, .26).translate(0, .82, 0)]);
@@ -227,7 +246,7 @@ let trI = 0;
 // weapon FX (bolts, flashes, impacts; 2 draws, pooled) + per-unit last shot time for the recoil/fire animation
 const FXW = createWeaponFx(S, { lowTier }), fireT = new Map();
 // cutscenes (cinematics.mjs, shared client/js/cutscene.mjs): dropship landing on the first deploy, victory orbit; ?cutscenes=0 = none
-const CIN = peacefulVisit || gearLab ? null : createCinematics({ S, C, gy, me, power: POWER[me], sectorName: field.name, from: Q.get('from') || '', FXW, lowTier });
+const CIN = peacefulVisit || gearLab ? null : createCinematics({ S, C, gy, me, power: POWER[me], sectorName: BF ? siteName() : field.name, from: Q.get('from') || '', FXW, lowTier });
 let showVictor = false;   // keep your soldier drawn for the victory scene
 let shotSeen = 0, kickP = 0, kickY = 0;
 const MZ = new THREE.Matrix4();
@@ -267,6 +286,12 @@ function incursionOff() { INC = false; st.crit = null; st.toughK = st.spreadK = 
 const applyBR = () => { if (INC) brScale = I.applyRating(st, I.battleRating(renown, P.cls)); };
 incursionOn(); applyBR(); P.name = (() => { try { return (localStorage.getItem('bc_name') || 'You').slice(0, 14); } catch { return 'You'; } })();
 let camYaw = 0, camPitch = -.12, alive = false, deployedOnce = false;
+// Battlefront campaign record (sessionStorage, this tab only): the practice token and your running score carry across the
+// phases of one Galactic Assault, so the end card and war-battle-end report the whole campaign once
+const CAMP_KEY = 'bc.bfront.v1';
+let campId = CAMP?.camp || null;
+function campSave() { if (!BF) return; campId ||= Math.random().toString(36).slice(2, 12).replace(/[^a-z0-9]/g, 'x').padEnd(10, 'x'); try { sessionStorage.setItem(CAMP_KEY, JSON.stringify({ camp: campId, token, kills: P.kills, deaths: P.deaths, caps: P.caps, sector, me, foe })); } catch {} }
+if (BF && campId) { try { const c = JSON.parse(sessionStorage.getItem(CAMP_KEY) || 'null'); if (c && c.camp === campId && c.sector === sector && c.me === me) { if (!token && /^[a-z0-9]{6,24}$/.test(c.token || '')) { token = c.token; practiceAsked = true; } P.kills = c.kills | 0; P.deaths = c.deaths | 0; P.caps = c.caps | 0; } } catch {} }
 const playerLook = buildPlayerWalker({ model: getPlayerModel(), lite: lowTier, tint: null });
 playerLook.name = 'cq_selected_player';
 playerLook.visible = false;
@@ -311,7 +336,8 @@ const incEl = $('cqInc');
 const postEls = st.posts.map(p => { const e = document.createElement('span'); e.className = 'post'; e.textContent = p.id; e.title = postName(p.id); e.setAttribute('aria-label',postName(p.id)); $('cqPosts').append(e); return e; });
 function renderHud() {
   if (incEl) { const now = performance.now(), live = critMsg && critMsg.until > now, msg = !live && incMsg && incMsg.until > now ? incMsg : null; incEl.hidden = !INC; if (INC) { incEl.classList.toggle('crit', !!live); incEl.classList.toggle('swap', !!msg); incEl.textContent = live ? (critMsg.k === 'jam' ? '⚠ Jammed' : '⚠ Leg hit') : msg ? msg.text : `BR${brScale?.label || '1.0'} ♟${I.party(st, P).filter(u => u.alive).length} ⇄${swapsLeft}`; incEl.title = live ? I.critText(critMsg.k) : msg ? msg.title : 'Battle rating · squad alive · squad swaps left'; } }
-  $('cqTkP').textContent = st.tickets.p; $('cqTkE').textContent = st.tickets.e;
+  $('cqTkP').textContent = st.tickets.p; $('cqTkE').textContent = BF ? BFC.ticketText(st.tickets.e) : st.tickets.e;
+  if (BF) { st.posts.forEach((p, i) => { postEls[i].hidden = p.lock; }); BFHUD?.render(); }   // only the stage's posts in the ticket bar
   st.posts.forEach((p, i) => { const e = postEls[i], k = Math.abs(p.prog); e.style.setProperty('--c', p.prog >= 0 ? SIDE_CSS.p : SIDE_CSS.e); e.style.setProperty('--p', Math.round(k * 100) + '%'); e.style.setProperty('--b', SIDE_CSS[p.own]); });
   const here = alive && st.posts.find(p => (P.x - p.x) ** 2 + (P.z - p.z) ** 2 <= K.RING * K.RING);
   const cap = $('cqCap');
@@ -336,6 +362,10 @@ function renderHud() {
 // kill feed: every line the core (or the page) pushes also lands in the DOM feed for 6 s
 function showFeed(text) { const d = document.createElement('div'); d.textContent = text; feedEl.append(d); while (feedEl.children.length > 4) feedEl.firstChild.remove(); setTimeout(() => d.remove(), 6000); }
 { const push = st.feed.push.bind(st.feed); st.feed.push = x => { showFeed(x.text); return push(x); }; }
+// Battlefront HUD (battlefront-hud.mjs): objective line, minimap, objective pins, orbital strike button
+const BF_AIM = new THREE.Vector3();
+function aimGround() { for (let d = 4; d < 140; d += 1.5) { BF_AIM.copy(aimO).addScaledVector(aimD, d); if (BF_AIM.y <= gy(BF_AIM.x, BF_AIM.z) + .2 || K.solidAt(map, BF_AIM.x, BF_AIM.y, BF_AIM.z)) return { x: BF_AIM.x, z: BF_AIM.z }; } return { x: BF_AIM.x, z: BF_AIM.z }; }
+const BFHUD = BF ? mountFrontHud({ st, P, C, gy, THREE, touch, css: SIDE_CSS, aimPoint: aimGround, onStrike: (x, z) => { if (net.guest) net.strikeRemote(x, z); else BFC.callStrike(st, x, z, 'player'); } }) : null;
 
 // ---------- deploy screen (Battlefront II 2005 + Battlefield): tactical spawn map with held posts and squadmates, class tabs,
 // the class soldier previewed in 3D in the main view (turntable, holding the class gun), weapon + optic + attachments + a
@@ -344,8 +374,8 @@ function openSpawn(msg = '') {
   hud.hidden = true; $('cqSpawn').hidden = false; alive = false; releaseInput();
   if (INC && P.cls !== prefs.cls && K.unlocked(prefs.cls, renown)) P.cls = prefs.cls;   // a squad swap may have changed your class
   $('cqTitle').textContent = siteName();
-  $('cqBrief').textContent = INC ? `${battleMode} · ${field.name} · ${I.TERRAIN[terrain].blurb}${brScale ? ' · BR ' + brScale.label : ''}` : field.terrain ? battleMode + ' · ' + field.terrain : battleMode;
-  $('cqSub').textContent = msg || `${POWER[me].name} ${defend ? 'defends' : 'attacks'} against ${POWER[foe].name}. Hold more command posts to bleed their reinforcements.`;
+  $('cqBrief').textContent = BF ? `${battleMode} · ${BFC.stageOf(st)?.name || ''} · ${BFC.stageOf(st)?.brief || ''}` : INC ? `${battleMode} · ${field.name} · ${I.TERRAIN[terrain].blurb}${brScale ? ' · BR ' + brScale.label : ''}` : field.terrain ? battleMode + ' · ' + field.terrain : battleMode;
+  $('cqSub').textContent = msg || (BF ? `${POWER[me].name} attacks ${INV ? 'the ' + shipName() : POWER[foe].name + ' lines'}. Complete each objective before the clock runs out${st.bf.cut ? ': their reinforcements are cut' : ''}.` : `${POWER[me].name} ${defend ? 'defends' : 'attacks'} against ${POWER[foe].name}. Hold more command posts to bleed their reinforcements.`);
   if (!K.unlocked(P.cls, renown)) P.cls = 'trooper';
   drawClasses(); drawSides();
   const sp = $('cqSpawns'); sp.replaceChildren(); const own = K.spawnPosts(st, 'p');
@@ -416,10 +446,10 @@ let mapT = 0;
 function drawMap() {
   const r = mapCv.getBoundingClientRect(); if (r.width < 20) return; const dpr = Math.min(2, devicePixelRatio || 1);
   if (mapCv.width !== Math.round(r.width * dpr)) { mapCv.width = Math.round(r.width * dpr); mapCv.height = Math.round(r.height * dpr); }
-  const x = mapCv.getContext('2d'), W = mapCv.width, H = mapCv.height, F = K.FIELD * 1.05, sc = Math.min(W, H) / (F * 2), ox = W / 2, oz = H / 2, P2 = (px, pz) => [ox + px * sc, oz + pz * sc];
+  const x = mapCv.getContext('2d'), W = mapCv.width, H = mapCv.height, F = FLD * 1.05, sc = Math.min(W, H) / (F * 2), ox = W / 2, oz = H / 2, P2 = (px, pz) => [ox + px * sc, oz + pz * sc];
   x.clearRect(0, 0, W, H); x.fillStyle = '#16100bcc'; x.fillRect(0, 0, W, H);
-  x.strokeStyle = '#ff9a4a33'; x.lineWidth = 1 * dpr; x.strokeRect(ox - K.FIELD * sc, oz - K.FIELD * sc, K.FIELD * 2 * sc, K.FIELD * 2 * sc);
-  for (let gx = -K.FIELD; gx <= K.FIELD; gx += 40) { x.beginPath(); x.moveTo(...P2(gx, -K.FIELD)); x.lineTo(...P2(gx, K.FIELD)); x.moveTo(...P2(-K.FIELD, gx)); x.lineTo(...P2(K.FIELD, gx)); x.stroke(); }
+  x.strokeStyle = '#ff9a4a33'; x.lineWidth = 1 * dpr; x.strokeRect(ox - FLD * sc, oz - FLD * sc, FLD * 2 * sc, FLD * 2 * sc);
+  for (let gx = -FLD; gx <= FLD; gx += 40) { x.beginPath(); x.moveTo(...P2(gx, -FLD)); x.lineTo(...P2(gx, FLD)); x.moveTo(...P2(-FLD, gx)); x.lineTo(...P2(FLD, gx)); x.stroke(); }
   x.fillStyle = '#5a4a3a'; for (const o of map.rocks) { if (o.x2 !== undefined) continue; const [a, b] = P2(o.x, o.z); x.beginPath(); x.arc(a, b, Math.max(1.5 * dpr, o.r * sc), 0, 7); x.fill(); }
   x.lineCap = 'round'; for (const o of map.rocks) { if (o.x2 === undefined) continue; x.strokeStyle = o.low ? '#8a7a56' : '#6e5a46'; x.lineWidth = Math.max(1.2 * dpr, o.r * 2 * sc); x.beginPath(); x.moveTo(...P2(o.x, o.z)); x.lineTo(...P2(o.x2, o.z2)); x.stroke(); }
   x.fillStyle = POWER[me].css; for (const u of st.units) if (u.side === 'p' && u.alive && u !== P) { const [a, b] = P2(u.x, u.z); x.beginPath(); x.arc(a, b, 2.6 * dpr, 0, 7); x.fill(); }
@@ -427,6 +457,7 @@ function drawMap() {
     x.beginPath(); x.arc(a, b, rr, 0, 7); x.fillStyle = p.own === 'p' ? POWER[me].css : p.own === 'e' ? POWER[foe].css : '#8a8070'; x.globalAlpha = p.own === 'p' ? .9 : .55; x.fill(); x.globalAlpha = 1;
     if (p.id === spawnAt) { x.strokeStyle = '#fff'; x.lineWidth = 3 * dpr; x.beginPath(); x.arc(a, b, rr + 4 * dpr, 0, 7); x.stroke(); }
     x.fillStyle = '#0b0705'; x.font = `900 ${12 * dpr}px ui-monospace,monospace`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(p.id, a, b); }
+  if (BF) for (const o of BFC.activeObjectives(st)) { const [a, b] = P2(o.x, o.z), s = 8 * dpr; x.fillStyle = '#ffc85a'; x.beginPath(); x.moveTo(a, b - s); x.lineTo(a + s, b); x.lineTo(a, b + s); x.lineTo(a - s, b); x.closePath(); x.fill(); }   // open objectives
   mapCv.dataset.sc = sc / dpr; mapCv.dataset.f = F;
 }
 mapCv.addEventListener('pointerdown', e => {
@@ -449,7 +480,7 @@ function drawSides() {
 }
 async function loadMeta() {
   if (roverLab) return;
-  try { const { warFetch } = await import('../space/gof-net.mjs'); const w = await warFetch(); if (w?.incursion === false && INC) incursionOff(); if (w?.me) { renown = w.me.renown | 0; applyBR(); if (!alive && K.unlocked(prefs.cls, renown)) { P.cls = prefs.cls; carIx = K.CLASS_IDS.indexOf(P.cls); } } } catch {}
+  try { const { warFetch } = await import('../space/gof-net.mjs'); const w = await warFetch(); if (w?.battlefront === false && BF && !deployedOnce) { const u = new URL(location.href); for (const k of ['bf', 'phase', 'stage', 'link', 'camp']) u.searchParams.delete(k); location.replace(u.href); return; } if (w?.incursion === false && INC) incursionOff(); if (w?.me) { renown = w.me.renown | 0; applyBR(); if (!alive && K.unlocked(prefs.cls, renown)) { P.cls = prefs.cls; carIx = K.CLASS_IDS.indexOf(P.cls); } } } catch {}
   try { const r = await fetch(`/api/space/conquest/rooms?sector=${sector}`, { cache: 'no-store' }); const j = await r.json(); if (j?.ok) roomCounts = j.rooms; } catch {}
   if (!$('cqSpawn').hidden) { drawClasses(); drawSides(); }
 }
@@ -465,7 +496,8 @@ function doDeploy() { if (!K.unlocked(P.cls, renown)) P.cls = 'trooper'; equipLo
 // practice battles get a server token at the first deploy (records renown; nothing else); offline = unrecorded practice
 async function askPractice() {
   if (warBattle || practiceAsked || Q.get('practice') === '0') return; practiceAsked = true;
-  try { const { op } = await import('../space/gof-net.mjs'); const r = await op({ op: 'war-battle-start', practice: true, sector, me, foe }); if (r?.ok && r.battle?.token) token = r.battle.token; } catch {}
+  if (BF && token) return;   // a later phase of the same campaign keeps the first phase's practice token
+  try { const { op } = await import('../space/gof-net.mjs'); const r = await op({ op: 'war-battle-start', practice: true, sector, me, foe }); if (r?.ok && r.battle?.token) { token = r.battle.token; campSave(); } } catch {}
 }
 setInterval(() => { if (!$('cqSpawn').hidden) { const d = $('cqDeploy'), wait = Math.max(0, respawnAt - performance.now()); if (wait > 0) d.textContent = `Deploy in ${Math.ceil(wait / 1000)}…`; else if (spawnAt) { d.textContent = `Deploy as ${K.CLASSES[P.cls].name}`; d.disabled = st.tickets.p <= 0; } } }, 250);
 $('cqMenu').onclick = () => { if (roverLab) { location.href = '../'; return; } if (confirm('Leave the battle? It counts as a loss.')) finish({ win: 'e', why: 'left' }); };
@@ -567,7 +599,7 @@ addEventListener('keydown', e => { if (e.target.closest?.('input,textarea,select
   if (!alive && !$('cqSpawn').hidden) { if (e.code === 'ArrowRight') stepCar(1); else if (e.code === 'ArrowLeft') stepCar(-1); }
   if (!alive && e.code === 'Enter' && !$('cqDeploy').disabled) $('cqDeploy').click(); });
 addEventListener('keyup', e => input.keys.delete(e.code));
-const rover = roverLab ? createRoverPilot({ THREE, scene: S, hud: $('cqHud'), map, field: K.FIELD, ground: gy,
+const rover = roverLab ? createRoverPilot({ THREE, scene: S, hud: $('cqHud'), map, field: FLD, ground: gy,
   mobile: touch, clearInput: releaseInput, onFacing: yaw => { camYaw = yaw; } }) : null;
 if (rover) {
   if (TEST) window.__stonefireRoverTest = rover.snapshot;
@@ -638,6 +670,8 @@ function playerStep(dt) {
       const res = G.rayHit(aimO, shotD, rocket ? [] : foes, gy, rocket ? 60 : weapon.range * 1.15, { assist: touch ? .12 : .04, solid: solidAt });
       aimEnd.set(res.point.x, res.point.y, res.point.z);
       if (rocket) { P.rocket = false; if (net.guest) { net.rocketRemote(aimEnd.x, aimEnd.z); boom(aimEnd.x, aimEnd.z); } else K.splash(st, P, aimEnd.x, aimEnd.z); }
+      else if (BF && !res.u && res.point) { const t = BFC.activeObjectives(st).find(o => o.kind === 'destroy' && Math.hypot(res.point.x - o.x, res.point.z - o.z) < o.r + .6);
+        if (t) { const dmg = weapon.dmg * (pellets > 1 ? 1.8 / pellets : 1); if (net.guest) net.queueObj(t.id, dmg); else BFC.hitObjective(st, t.x, null, t.z, dmg, 'p'); marked = Math.max(marked, 1); } }
       else if (res.u) { const v = res.u, d = Math.hypot(v.x - P.x, v.z - P.z), before = v.hp, shB = v.sh || 0;
         const dmg = K.playerDamage(st, P, v, d, res.head, gp, focus) / pellets * (pellets > 1 ? 1.8 : 1);
         if (net.guest) net.queueHit(v.id, dmg); else { K.hurt(st, v, dmg, P); v.sup = Math.min(K.SUP_MAX, (v.sup || 0) + .15 * (gp.supK || 1)); }
@@ -908,7 +942,21 @@ function scopeHud(ads, sight, k, fp) {
 const net = (() => {
   const on = Q.get('coop') !== '0' && token !== 'x';
   let ws = null, id = null, open = false, peers = new Map(), hostId = null, sendT = 0, snapT = 0, lastSnap = 0, hitT = 0; const hitQ = new Map(), nadeT = new Map();
-  const zone = `gc:${sector}:${me}`;
+  const zone = BF ? `gc:${sector}:${me}:bf${INV ? 'i' : 'g'}` : `gc:${sector}:${me}`;   // Battlefront phases get their own rooms (server BATTLEFRONT_ZONES)
+  const objQ = new Map(); let strikeQ = null, snapGap = .25, snapsSent = 0; const rows = new Map();   // snapshot clock is wall time (slow frames must not starve guests)
+  // the server takes websocket frames of at most 512 bytes (server.js maxPayload), so a big snapshot (Battlefront fields up to
+  // 40 soldiers) goes out as unit chunks {k:'u'} followed by the head {k:'s'} (posts, tickets, the rest of the units, bf state);
+  // guests merge the chunks by unit id. Snapshot rate drops with the chunk count (≤ 4 frames/s under the relay's 6/s).
+  const FRAME = 470, fits = o => JSON.stringify({ t: 'gc', d: o }).length <= FRAME;
+  function splitSnap(s) {
+    const u = s.u.slice(), head = { ...s, u: [], nd: (s.nd || []).slice(0, 3), dr: (s.dr || []).slice(0, 3) };
+    while (!fits({ k: 's', s: head }) && (head.dr.length || head.nd.length)) { if (head.dr.length) head.dr.pop(); else head.nd.pop(); }
+    while (u.length) { head.u.push(u[0]); if (!fits({ k: 's', s: head })) { head.u.pop(); break; } u.shift(); }
+    const out = []; let c = [];
+    for (const a of u) { c.push(a); if (!fits({ k: 'u', u: c })) { c.pop(); out.push({ k: 'u', u: c }); c = [a]; } }
+    if (c.length) out.push({ k: 'u', u: c });
+    out.push({ k: 's', s: head }); return out;
+  }
   function url() { const u = new URL(location.origin); u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:'; u.pathname = '/'; u.searchParams.set('mode', 'space');
     try { const g = localStorage.getItem('bc_npc_guest'); if (g) u.searchParams.set('guest', g); const t = localStorage.getItem('bcToken'); if (t) u.searchParams.set('token', t); } catch {} return u.toString(); }
   function connect() {
@@ -923,7 +971,12 @@ const net = (() => {
   const isHost = () => !open || id === null || [...peers.keys()].every(k => k > id);
   function onGc(from, d) {
     if (!d || typeof d !== 'object') return;
-    if (d.k === 's' && !isHost() && from < id) { K.applySnapshot(st, d.s); lastSnap = performance.now(); paintPosts(); }
+    if (d.k === 'u' && !isHost() && from < id && Array.isArray(d.u)) { const t = performance.now(); for (const a of d.u.slice(0, 24)) if (Array.isArray(a)) rows.set(a[0], [a, t]); }
+    else if (d.k === 's' && !isHost() && from < id && d.s && Array.isArray(d.s.u)) { const t = performance.now(); for (const a of d.s.u) if (Array.isArray(a)) rows.set(a[0], [a, t]);
+      for (const [k, v] of rows) if (t - v[1] > 2500) rows.delete(k);
+      K.applySnapshot(st, { ...d.s, u: [...rows.values()].map(v => v[0]) }); if (BF) BFC.applyFrontSnapshot(st, d.s.bf); lastSnap = t; paintPosts(); }
+    else if (d.k === 'o' && isHost() && BF && Array.isArray(d.o)) { if (!peers.get(from)) return; for (const [tid, dmg] of d.o.slice(0, 6)) { const t = st.bf.targets.get(String(tid)); if (t && !t.dead) BFC.hitObjective(st, t.x, null, t.z, Math.max(0, Math.min(120, +dmg || 0)), 'p'); } }
+    else if (d.k === 'b' && isHost() && BF) { const g = peers.get(from); if (g && Math.hypot(+d.x - g.x, +d.z - g.z) <= 150) BFC.callStrike(st, +d.x, +d.z, 'player'); }
     else if (d.k === 'h' && isHost() && Array.isArray(d.h)) { const shooter = peers.get(from); if (!shooter) return; const by = { name: shooter.n || 'Ally', kills: 0, ai: false };
       for (const [uid, dmg] of d.h.slice(0, 12)) { const v = st.units.find(u => u.id === uid && u.ai); if (v && Math.hypot(v.x - shooter.x, v.z - shooter.z) <= 125) K.hurt(st, v, Math.max(0, Math.min(90, +dmg || 0)), by); } }
     else if ((d.k === 'a' || d.k === 'r') && isHost()) { const g = st.units.find(u => u.ghost && u.id === 1000 + from); if (!g) return;
@@ -934,12 +987,14 @@ const net = (() => {
       g.nades = 1; H.throwNade(st, g, +d.yaw || 0, Math.max(-.2, Math.min(.9, +d.p || 0)), 15, 1.5); }
   }
   return {
-    get guest() { return open && !isHost(); }, get host() { return isHost(); }, get peers() { return peers; }, get id() { return id; }, connect,
+    get guest() { return open && !isHost(); }, get snapsSent() { return snapsSent; }, get host() { return isHost(); }, get peers() { return peers; }, get id() { return id; }, connect,
     coopText: () => !on ? '' : open ? (peers.size ? `Co-op: ${peers.size} ${POWER[me].short.toLowerCase()} pilot${peers.size > 1 ? 's' : ''} in this battle${isHost() ? ' · you run the AI' : ''}` : 'Co-op room open · same-faction pilots who start this battle join you') : 'Co-op: connecting…',
     // guest shots at AI are resolved locally by the gunplay ray (same rules); the host applies the damage
     // guest hits are batched (≤ 4 frames/s, under the relay's 6/s cap): [[unit id, damage], …]
     queueHit(id, dmg) { dmg = Math.round(Math.max(0, Math.min(90, dmg))); if (dmg) hitQ.set(id, (hitQ.get(id) || 0) + dmg); },
     rocketRemote(x, z) { send({ k: 'r', x: +x.toFixed(1), z: +z.toFixed(1) }); },
+    queueObj(tid, dmg) { objQ.set(tid, (objQ.get(tid) || 0) + Math.round(Math.max(0, Math.min(120, dmg)))); },
+    strikeRemote(x, z) { strikeQ = { k: 'b', x: +x.toFixed(1), z: +z.toFixed(1) }; },
     abRemote(ab) { send({ k: 'a', ab }); },
     nadeRemote(yaw, p) { send({ k: 'n', yaw: +yaw.toFixed(3), p: +p.toFixed(3) }); },
     peerUnits: () => [...peers.values()].map(o => ({ id: 1000 + o.id, side: 'p', cls: 'trooper', x: o.x, z: o.z, yaw: o.yaw || 0, moving: !!o.a, alive: true })),
@@ -947,8 +1002,8 @@ const net = (() => {
       if (!on) return; connect(); if (id !== null) st.selfGhost = 1000 + id;
       for (const o of peers.values()) { const k = 1 - Math.exp(-dt * 8); o.x += (o.tx - o.x) * k; o.z += (o.tz - o.z) * k; o.yaw = o.tyaw; }
       if ((sendT += dt) >= .2 && open) { sendT = 0; ws.send(JSON.stringify({ t: 'st', zone, x: alive ? P.x : 0, y: alive ? P.hp : 0, z: alive ? P.z : 0, yaw: P.yaw, pitch: 0, a: P.moving ? 1 : 0, n: P.name })); }
-      if (isHost() && peers.size && (snapT += dt) >= .25) { snapT = 0; send({ k: 's', s: K.snapshot(st) }); }
-      if (!isHost() && hitQ.size && (hitT += dt) >= .25) { hitT = 0; send({ k: 'h', h: [...hitQ].slice(0, 12) }); hitQ.clear(); }
+      if (isHost() && peers.size && performance.now() - snapT >= snapGap * 1000) { snapT = performance.now(); snapsSent++; const s = K.snapshot(st); if (BF) s.bf = BFC.frontSnapshot(st); const parts = splitSnap(s); snapGap = .25 * parts.length; for (const m of parts) send(m); }
+      if (!isHost() && (hitQ.size || objQ.size || strikeQ) && (hitT += dt) >= .25) { hitT = 0; if (hitQ.size) send({ k: 'h', h: [...hitQ].slice(0, 12) }); else if (objQ.size) { send({ k: 'o', o: [...objQ].slice(0, 6) }); objQ.clear(); } else { send(strikeQ); strikeQ = null; } hitQ.clear(); }
       // host: human allies count for captures and AI targeting as ghost units on side p
       if (isHost()) { st.units = st.units.filter(u => !u.ghost); for (const o of peers.values()) if (o.hp > 0) { const g = { id: 1000 + o.id, side: 'p', cls: 'trooper', ai: false, ghost: true, x: o.x, z: o.z, yaw: o.yaw, hp: 100, alive: true, moving: !!o.a, name: o.n || 'Ally', kills: 0, deaths: 0, caps: 0, cd: 0, mag: 30, reload: 0, abT: 0, buff: null, buffT: 0 }; st.units.push(g); }
         K.setHumans(st, 1 + peers.size); }   // real players take AI slots on our side
@@ -979,7 +1034,8 @@ function frame(now) {
   if (cloak && (!P.alive || cloakAtPost())) revealCloak();
   cloakHud?.paint();
   if (!net.guest) { CMD?.update(dt); K.step(st, dt); net.ghostHits(); }
-  else { st.t += dt; if (P.reload > 0) { P.reload -= dt; if (P.reload <= 0) { P.reload = 0; P.mag = K.weaponOf(P).mag; } } else if (P.cd > 0) P.cd -= dt; }
+  else { st.t += dt; if (P.reload > 0) { P.reload -= dt; if (P.reload <= 0) { P.reload = 0; P.mag = K.weaponOf(P).mag; } } else if (P.cd > 0) P.cd -= dt; if (BF) BFC.tickGuestStrikes(st); }
+  if (BF) { BFART.update(now / 1000, st); bfFx(); }
   if (gearLab) K.tickSandboxThrow(st, P);
   HALO?.draw(dt);
   if (st.booms?.length) { for (const b of st.booms) if (!b.drawn) { b.drawn = true; boom(b.x, b.z); } }
@@ -988,27 +1044,29 @@ function frame(now) {
   for (let i = 0; i < TR; i++) if (trLife[i] > 0) { trLife[i] -= dt; if (trLife[i] <= 0) trPos.fill(0, i * 6, i * 6 + 6); }
   trGeo.attributes.position.needsUpdate = trGeo.attributes.color.needsUpdate = true;
   if (frames % 6 === 0) paintPosts();
-  drawUnits(now / 1000); if (!CIN?.step(dt)) cameraStep(dt);
+  drawUnits(now / 1000); if (!CIN?.step(dt) && !phaseCam(dt)) cameraStep(dt);
   drawViewWeapon(dt, now / 1000);
   drawShieldLooks(now / 1000);
   if (camOv) { C.position.fromArray(camOv.p); C.lookAt(...camOv.t); }   // test hook only (?conquesttest=1 view())
   R.render(S, C);
   if (frames % 4 === 0) renderHud();
+  BFHUD?.drawPins();
   if (frames % 30 === 0) { stats.draws.push(R.info.render.calls); stats.fps.push(Math.round(1 / Math.max(dt, 1e-3))); if (stats.draws.length > 40) { stats.draws.shift(); stats.fps.shift(); } }
   if (st.over && !ended) finish(st.over);
 }
 // ---------- end of battle: report once (server validates the token, battle length and caps), show the result
 async function finish(over) {
+  if (BF && over.why === 'phase' && !ended) return phaseBreak(over);
   if (ended) return; ended = true; st.over = st.over || over; alive = false; hud.hidden = true; $('cqSpawn').hidden = true; releaseInput();
   const won = over.win === 'p'; $('cqEnd').hidden = false;
   if (won && CIN && deployedOnce) { showVictor = P.alive; CIN.victory(P.alive ? P : st.posts[1], () => { showVictor = false; }); }   // the end card waits under the scene (CSS)
   $('cqEndTitle').textContent = won ? 'Victory' : 'Defeat';
-  $('cqEndSub').textContent = `${siteName()} · ${over.why === 'tickets' ? (won ? 'the enemy ran out of reinforcements' : 'your reinforcements ran out') : over.why === 'posts' ? (won ? 'every post is yours' : 'all posts lost') : over.why === 'left' ? 'you left the field' : 'time ran out'} · tickets ${st.tickets.p} / ${st.tickets.e} · ${P.kills} kills`;
+  $('cqEndSub').textContent = `${siteName()} · ${over.why === 'tickets' ? (won ? 'the enemy ran out of reinforcements' : 'your reinforcements ran out') : over.why === 'posts' ? (won ? 'every post is yours' : 'all posts lost') : over.why === 'left' ? 'you left the field' : over.why === 'objectives' ? 'every objective complete: the assault is won' : 'time ran out'} · tickets ${st.tickets.p} / ${BF ? BFC.ticketText(st.tickets.e) : st.tickets.e} · ${P.kills} kills`;
   // medals (BF2-style end screen awards; cosmetic, computed here)
   if (!gearLab && deployedOnce) { const xp = L.xpFor({ kills: P.kills, caps: P.caps, won }); prefs.xp[P.cls] = (prefs.xp[P.cls] | 0) + xp; savePrefs(prefs); $('cqEndSub').textContent += ` · +${xp} ${K.CLASSES[P.cls].name} weapon XP`; }   // weapon XP for the class you ended on (device-local, in-game only)
   const md = K.medals(st, P), mbox = $('cqMedals'); mbox.replaceChildren(...md.map(m => { const e = document.createElement('span'); e.textContent = m; return e; }));
   const w = $('cqEndWar');
-  if (!token) { w.textContent = INC ? 'Practice incursion (not recorded). Incursions launched from a contested sector in space move the war map.' : 'Practice battle (not recorded). Ground assaults from a contested sector in space move the war map.'; enableOrbitReturn(sector); return; }
+  if (!token) { w.textContent = BF ? 'Practice assault (not recorded). Assaults launched from a contested sector in space move the war map.' : INC ? 'Practice incursion (not recorded). Incursions launched from a contested sector in space move the war map.' : 'Practice battle (not recorded). Ground assaults from a contested sector in space move the war map.'; enableOrbitReturn(sector); return; }
   w.textContent = 'Reporting to fleet command…';
   try {
     const { op, why } = await import('../space/gof-net.mjs');
@@ -1021,7 +1079,32 @@ async function finish(over) {
   } catch { w.textContent = 'Fleet command unreachable: result not recorded.'; }
   finally { enableOrbitReturn(sector); }
 }
-$('cqAgain').onclick = () => { const u = new URL(location.href); u.searchParams.delete('token'); u.searchParams.delete('defend'); u.searchParams.delete('bonus'); location.replace(u.href); };
+// ---------- Battlefront phase break: the layer above/below changes (generator down → the flagship invasion; reactor down →
+// back to the planet with the enemy's reinforcements cut). A title card over a slow orbit of what just fell, then the next map.
+let phaseCs = null, phaseAt = null, bfFxSeen = 0;
+function phaseCam(dt) {
+  if (!phaseCs) return false;
+  if (!phaseCs.step(dt)) return false;
+  const a = phaseAt.a0 + phaseCs.k * 1.4, p = INV ? csOrbit(phaseAt, a, 17 - phaseCs.k * 3, 4.5 + phaseCs.k * 2) : csOrbit(phaseAt, a, 26 - phaseCs.k * 6, 12 + phaseCs.k * 8);   // under the deck ceiling inside the flagship
+  C.position.set(p.x, p.y, p.z); C.lookAt(phaseAt.x, phaseAt.y + 3, phaseAt.z); return true;
+}
+function phaseBreak(over) {
+  ended = true; alive = false; hud.hidden = true; $('cqSpawn').hidden = true; releaseInput();
+  campSave();
+  const href = BFC.nextPhaseUrl(location.href, over, st.bf.link, campId), toShip = over.next === 'invasion';
+  const wreck = [...st.bf.targets.values()].filter(t => t.dead).pop() || P;
+  phaseAt = { x: wreck.x, y: gy(wreck.x, wreck.z), z: wreck.z, a0: camYaw + Math.PI };
+  const go = () => { phaseCs = null; location.assign(href); };
+  phaseCs = playCutscene({ id: 'bf-' + over.next, full: 6, short: 3, title: toShip ? 'SHIELDS DOWN' : 'REACTOR CRITICAL', sub: toShip ? `The ${shipName()} is open · boarding party launching` : `The ${shipName()} is breaking up · back to the surface: their reinforcements are cut`, titleAt: .15, bodyClass: 'cq-cut', force: true, onEnd: go });
+  if (!phaseCs) { if (!net.peers.size || net.guest) go(); else { const n0 = net.snapsSent, t0 = performance.now(), wait = () => net.snapsSent >= n0 + 2 || performance.now() - t0 > 5000 ? go() : setTimeout(wait, 200); wait(); } }   // co-op host: two snapshots carry the break to the guests first
+  if (TEST) window.__bfNext = href;
+}
+// destroyed objectives + strikes: explosions from the weapon-FX flash pool (0 draws)
+function bfFx() {
+  const L = st.bf.fx; for (let i = 0; i < L.length; i++) { const f = L[i]; if (f.seenAt) continue; f.seenAt = performance.now();
+    BV.set(f.x, gy(f.x, f.z) + 1.2, f.z); FXW.explode(BV, f.k === 'strike' ? 9 : Math.max(6, (f.r || 3) * 2)); if (f.k === 'wreck') { BV.y += 3; FXW.explode(BV, 7); } bfFxSeen++; }
+}
+$('cqAgain').onclick = () => { const u = new URL(location.href); if (BF) for (const k of ['phase', 'stage', 'link', 'camp']) u.searchParams.delete(k); u.searchParams.delete('token'); u.searchParams.delete('defend'); u.searchParams.delete('bonus'); location.replace(u.href); };
 
 // ---------- warm programs, then show the spawn screen
 (async () => {
@@ -1045,7 +1128,11 @@ $('cqAgain').onclick = () => { const u = new URL(location.href); u.searchParams.
   }
   spawnAt = K.spawnPosts(st, 'p')[0]?.id || null; openSpawn(); requestAnimationFrame(frame); loadMeta();
 })();
-if (TEST) window.__conquest = { st, P, net, stats, dress: () => DRESSART ? { ...DRESSART.stats(), fog: [S.fog.near, S.fog.far] } : null, view: (p, t) => { camOv = p ? { p, t } : null; }, gy,
+if (TEST) window.__conquest = { st, P, net, stats,
+  // Battlefront test hooks (?conquesttest=1): state, finish the current stage, call a strike, HUD text
+  bf: () => BF ? { phase: BFK, stage: st.bf.stage, stages: st.bf.stages.length, link: BFC.linkStr(st.bf.link), cut: st.bf.cut, air: st.bf.air, tickets: { ...st.tickets }, objectives: BFC.activeObjectives(st), strikes: st.bf.strikes.length, fx: bfFxSeen, cap: st.cap, onDuty: { p: st.units.filter(u => u.side === 'p' && !u.bench).length, e: st.units.filter(u => u.side === 'e' && !u.bench).length }, alive: { p: st.units.filter(u => u.side === 'p' && u.alive).length, e: st.units.filter(u => u.side === 'e' && u.alive).length }, strategy: CMD?.stats?.(), roles: [...new Set(st.units.filter(u => u.ai && !u.bench && u.bfRole).map(u => u.side + ':' + u.bfRole))], hud: BFHUD?.stats(), art: BFART?.stats(), zone: BF ? `gc:${sector}:${me}:bf${INV ? 'i' : 'g'}` : null, next: window.__bfNext || null, over: st.over } : null,
+  bfClear: () => { if (!BF) return false; for (const o of BFC.activeObjectives(st)) { if (o.kind === 'capture') { const p = st.posts.find(q => q.id === o.post); p.own = 'p'; p.prog = 1; for (const u of st.units) if (u.side === 'e' && u.alive && Math.hypot(u.x - p.x, u.z - p.z) < K.RING * 1.6) K.hurt(st, u, 999, P); } else BFC.hitObjective(st, o.x, null, o.z, 1e6, 'p'); } return true; },
+  bfStrike: (x, z) => BF ? BFC.callStrike(st, x ?? P.x, z ?? P.z - 20, 'player') : false, dress: () => DRESSART ? { ...DRESSART.stats(), fog: [S.fog.near, S.fog.far] } : null, view: (p, t) => { camOv = p ? { p, t } : null; }, gy,
     perf: n => new Promise(res => { R.info.autoReset = false; R.info.reset(); const f0 = frames; const chk = () => { if (frames - f0 >= n) { const k = frames - f0, o = { calls: +(R.info.render.calls / k).toFixed(1), tris: Math.round(R.info.render.triangles / k), programs: R.info.programs.length, frames: k }; R.info.autoReset = true; res(o); } else setTimeout(chk, 50); }; chk(); }), incursion: () => ({ on: INC, name: incName, terrain, br: brScale, swaps: swapsLeft, squad: P.squad, lead: !!P.lead, party: I.party(st, P).map(u => ({ name: u.name, alive: u.alive, cls: u.cls })), crit: critMsg, msg: incMsg }), K, aimZoom: () => ({ zoom, auto: prefs.autoFire, yaw: camYaw, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerSoldier ? playerSoldier.root.visible : playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, soldiers: () => ({ on: SOLDIERS, kit: !!KIT, player: playerSoldier ? { visible: playerSoldier.root.visible, cls: playerSoldier.cls, tris: KIT.tris[playerSoldier.cls] } : null, near: NEAR?.stats() || null, msaa: R.getContextAttributes()?.antialias, grow: crowdGrow.value.toArray(), crouched: [...crK].filter(([, k]) => k > .5).map(([id]) => id), fallen: fallen.map(f => ({ id: f.id, age: +(lastDraw - f.t0).toFixed(2) })), crowdPoses: !!infantry.get('infantry')?.poses }), cine: () => CIN && { active: CIN.active, kind: CIN.kind, ship: !!CIN.ship, shipVisible: !!CIN.ship?.visible, fov: C.fov, cam: C.position.toArray().map(v => +v.toFixed(1)), shipAt: CIN.ship ? CIN.ship.position.toArray().map(v => +v.toFixed(1)) : null, shipSize: CIN.ship ? new THREE.Box3().setFromObject(CIN.ship).getSize(new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) : null }, skipCine: () => CIN?.skip(), halo: () => HALO && { ...HALO.state(), melee: HALO.melee, nade: HALO.nade, pick: HALO.pick }, vatBroken: () => vatBroken, modelSockets: () => Object.fromEntries(gunSockets), crowdDetail: () => [...infantry.values()].map(a => ({ count: a.mesh.count, still: a.mesh.material.customProgramCacheKey() !== 'vat-soldier' })), weaponPose: () => {
   const matrix = weaponMatrix(P, P.yaw, lastDraw, new THREE.Matrix4()).toArray();
   return { holding: playerHolding, ...visuals.get(P), ...action, matrix, first: !!viewWeapon?.visible };

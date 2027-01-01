@@ -7,6 +7,7 @@ import { createWreckTractor } from './wreck-tractor.mjs';
 import { flightAudio } from './flight-audio.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as W from './space-combat-core.mjs';
+import { guardStorage } from '../js/safe-save-core.mjs';   // validated saves + backup slot (Jan 1, 2027)
 import { CREW_ROSTER, awardWingXp, pilotProgress } from './pilot-crew.mjs';
 import { loadRaceModels, resolveModel } from './race-models.mjs';
 import { flightCourse } from './free-flight.mjs';
@@ -108,8 +109,8 @@ body.bc-sw-fight #bcOrbital .of-controls,body.bc-sw-fight #bcSpaceHud .top,body.
 
 export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   const { R, S, C } = city, audio = flightAudio(city);
-  let save = W.createSave((() => { try { return JSON.parse(localStorage.getItem(W.SAVE_KEY) || 'null'); } catch { return null; } })());
-  const store = () => { try { localStorage.setItem(W.SAVE_KEY, JSON.stringify(save)); } catch {} };
+  let save = W.createSave((() => { try { return JSON.parse(guardStorage(localStorage).getItem(W.SAVE_KEY) || 'null'); } catch { return null; } })());
+  const store = () => { try { guardStorage(localStorage).setItem(W.SAVE_KEY, JSON.stringify(save)); } catch {} };
   const now = () => Date.now();
   const credits = () => frontier.market.credits;
   const setCredits = n => frontier.setMarket({ ...frontier.market, credits: Math.max(0, Math.round(n)) });

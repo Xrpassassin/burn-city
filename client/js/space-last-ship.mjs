@@ -1,11 +1,13 @@
 import { FLEET_HULLS } from './space-fleet-core.mjs';
 import { createMarketState, fitItem } from '../space/pilot-market.mjs';
+import { guardStorage } from './safe-save-core.mjs';   // validated saves + backup slot (Jan 1, 2027)
 
 export const FRONTIER_SAVE = 'burn-city.orbital-frontier.v1';
 const idOrNull = id => typeof id === 'string' && FLEET_HULLS.includes(id) ? id : null;
 const owned = (market, id) => !!id && (id === 'cb1' || market?.inventory?.[id] === 1);
 
 export function readFrontierSave(storage) {
+  storage = guardStorage(storage);
   try {
     const v = JSON.parse(storage.getItem(FRONTIER_SAVE) || '{}');
     return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
@@ -24,6 +26,7 @@ export function airportHull(save) {
 }
 
 export function markFlown(storage, id) {
+  storage = guardStorage(storage);
   const save = readFrontierSave(storage);
   const hull = idOrNull(id);
   if (!owned(save.market, hull) || save.lastFlownShip === hull) return false;
@@ -72,6 +75,7 @@ export function gofShipPlan(market, seen, gofShip, on = SHIP_SAVE_ON) {
 }
 
 export function noteGofShip(storage, id, on = SHIP_SAVE_ON) {
+  storage = guardStorage(storage);
   const hull = idOrNull(id); if (!on || !hull) return false;
   const save = readFrontierSave(storage); if (save.gofShip === hull) return false;
   try { storage.setItem(FRONTIER_SAVE, JSON.stringify({ ...save, gofShip: hull })); return true; } catch { return false; }

@@ -1,3 +1,4 @@
+import { guardStorage } from './safe-save-core.mjs';   // validated saves + backup slot (Jan 1, 2027)
 // Burn City — Destiny-inspired "Ember Ghost" 3D Companion & Transmat Portal Cinematics.
 // Features:
 //  1. Articulated 3D floating Ember Ghost shell that follows your shoulder in Explore mode,
@@ -948,7 +949,7 @@ function initCityGhost(city) {
   const beacon = buildWaypointBeacon(city.S, beamTex);
   const portal = buildTransmatPortal(city.S, glowTex, beamTex);
 
-  const ghostMemory = createGhostMemory({ storage: window.localStorage });
+  const ghostMemory = createGhostMemory({ storage: guardStorage(window.localStorage) });
   let lastVisitSync = 0;
   const state = {
     open: false,

@@ -1,3 +1,4 @@
+import { guardStorage } from './safe-save-core.mjs';   // validated saves + backup slot (Jan 1, 2027)
 // Burn City NPC Psychology Core (Phase 1 — pure, Three.js-free, deterministic-first).
 // Implements 4 bounded systems from Game Psychology for AI NPCs:
 //   1. Personal Memory of Player Actions + Returned Favors (informational/cosmetic only)
@@ -716,7 +717,7 @@ let sharedStore = null;
 export function getSharedPsychStore() {
   if (!sharedStore) {
     const storage = typeof globalThis.window !== 'undefined' ? globalThis.window.localStorage : null;
-    sharedStore = createPsychologyStore({ storage });
+    sharedStore = createPsychologyStore({ storage: guardStorage(storage) });
   }
   return sharedStore;
 }

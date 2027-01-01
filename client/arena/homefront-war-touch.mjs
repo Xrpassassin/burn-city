@@ -92,6 +92,10 @@ export function createWarTouchControls(app) {
     <button type="button" class="hf-tbtn ctx" id="hf-t-breach" aria-label="BREACH" hidden>BREACH</button>
   `;
   root.hidden = true;
+  // Field-Tac: mark pads that carry a custom inline-SVG icon mask (see homefront.html).
+  for (const id of ['hf-t-menu','hf-t-tac','hf-t-light','hf-t-drone','hf-t-nade','hf-t-tool','hf-t-siege','hf-t-breach-tac','hf-t-build','hf-t-autofire','hf-t-jump','hf-t-crouch','hf-t-reload','hf-t-ads','hf-t-fire','hf-t-use','hf-t-breach','hf-t-scope-steady']) {
+    root.querySelector('#' + id)?.classList.add('hf-ico');
+  }
   document.body.appendChild(root);
 
   const joyEl = root.querySelector('#hf-joy');

@@ -142,6 +142,30 @@ function paintSurvivorNameplate(sprite, text, colorHex) {
   sprite.material.map.needsUpdate = true;
 }
 
+// Field-Tac hairline ruler compass: ticks every 5°, labeled every 45°, scrolled by heading.
+const COMPASS_PX_PER_DEG = 3.2;
+function _updateCompassRuler(deg) {
+  if (typeof document === 'undefined') return;
+  const track = document.getElementById('compass-track');
+  if (!track) return;
+  if (!track.childElementCount) {
+    const labels = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    let html = '';
+    for (let d = -360; d <= 720; d += 5) {
+      const n = ((d % 360) + 360) % 360;
+      const cls = n % 45 === 0 ? 'maj' : n % 15 === 0 ? 'mid' : '';
+      const lab = n % 45 === 0 ? `<b>${labels[n / 45]}</b>` : '';
+      const card = n % 90 === 0 ? ' card' : ' ord';
+      html += `<span class="hf-ct ${cls}${lab ? card : ''}" style="left:${((d + 360) * COMPASS_PX_PER_DEG).toFixed(1)}px">${lab}</span>`;
+    }
+    track.innerHTML = html;
+  }
+  const half = (track.parentElement?.clientWidth || 0) / 2;
+  const x = half - (deg + 360) * COMPASS_PX_PER_DEG;
+  const key = x.toFixed(1);
+  if (track.dataset.x !== key) { track.dataset.x = key; track.style.transform = `translateX(${key}px)`; }
+}
+
 export class HomefrontWarApp {
   static _loadAutoFirePref() {
     const touch = !!(typeof window !== 'undefined' && window.matchMedia && (window.matchMedia('(pointer: coarse)').matches || ((window.matchMedia('(hover: none)').matches) && (navigator.maxTouchPoints || 0) > 0)));
@@ -1887,7 +1911,7 @@ export class HomefrontWarApp {
     if (!a.domPlate) {
       const el = document.createElement('div');
       el.className = 'hf-surv-plate';
-      el.style.cssText = 'position:absolute;left:0;top:0;transform:translate(-50%,-100%);white-space:nowrap;font:700 12px system-ui,-apple-system,Segoe UI,sans-serif;letter-spacing:.02em;color:#f4f7fa;background:rgba(8,11,14,.74);border:1.5px solid #8fb4ff;border-radius:9px;padding:2px 7px;text-shadow:0 1px 2px #000;box-shadow:0 1px 4px rgba(0,0,0,.6);';
+      el.style.cssText = 'position:absolute;left:0;top:0;transform:translate(-50%,-100%);white-space:nowrap;font:600 12px "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;letter-spacing:.1em;color:#eae4d3;background:rgba(12,15,14,.78);border:0 solid #8fb4ff;border-left:2px solid #8fb4ff;border-radius:0;padding:1px 7px 1px 6px;text-shadow:0 1px 2px #000;box-shadow:0 1px 3px rgba(0,0,0,.55);';
       this._plateLayer.appendChild(el);
       a.domPlate = el;
     }
@@ -1896,7 +1920,7 @@ export class HomefrontWarApp {
     const text = survivorShortName(a.name) + ' · ' + roleLabel + ' · ' + (a.activity || 'On Duty');
     if (el.textContent !== text) el.textContent = text;
     const col = '#' + (SURVIVOR_ROLE_COLORS[a.role] || 0x3b78d6).toString(16).padStart(6, '0');
-    if (el.style.borderColor !== col) el.style.borderColor = col;
+    if (el.style.borderLeftColor !== col) el.style.borderLeftColor = col;
     const dist = Math.hypot(this.pos.x - a.x, this.pos.z - a.z);
     const v = (this._plateVec ||= new THREE.Vector3());
     v.set(a.x, a.group.position.y + 2.15, a.z).project(this.camera);
@@ -3179,7 +3203,13 @@ export class HomefrontWarApp {
       const deg = ((-this.yaw * 180 / Math.PI) % 360 + 360) % 360;
       const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
       const idx = Math.round(deg / 45) % 8;
-      compassEl.textContent = `${dirs[(idx + 7) % 8]} · · ${dirs[idx]} (${String(Math.round(deg)).padStart(3, '0')}°) · · ${dirs[(idx + 1) % 8]}`;
+      const degInt = Math.round(deg) % 360;
+      const cmpTxt = `${dirs[idx]}|${degInt}`;
+      if (compassEl.dataset.cmp !== cmpTxt) {
+        compassEl.dataset.cmp = cmpTxt;
+        compassEl.innerHTML = `${dirs[idx]} <span class="hf-cmp-deg">${String(degInt).padStart(3, '0')}°</span>`;
+      }
+      _updateCompassRuler(deg);
     }
 
     const markerRoot = $('objective-markers');
@@ -3241,7 +3271,17 @@ export class HomefrontWarApp {
             ? 'MEDICAL BANDAGE'
             : cfg.weaponName;
     }
-    if ($('hud-ammo')) $('hud-ammo').textContent = this.reloading ? 'RELOADING' : `${this.ammo} / ${this.reserve}`;
+    const ammoHud = $('hud-ammo');
+    if (ammoHud) {
+      const ammoKey = this.reloading ? 'r' : `${this.ammo}/${this.reserve}`;
+      if (ammoHud.dataset.ammoKey !== ammoKey) {
+        ammoHud.dataset.ammoKey = ammoKey;
+        if (this.reloading) ammoHud.textContent = 'RELOADING';
+        else ammoHud.innerHTML = `<span class="hf-ammo-mag">${this.ammo}</span><span class="hf-ammo-res">/ ${this.reserve}</span>`;
+        ammoHud.classList.toggle('reload', !!this.reloading);
+        ammoHud.classList.toggle('low', !this.reloading && this.ammo <= 3);
+      }
+    }
     if ($('hud-grenades')) $('hud-grenades').textContent = `GRENADES ${this.grenades}`;
     if ($('hud-materials')) $('hud-materials').textContent = `${this.war?.stockpiles?.frontMaterials ?? 0} MATERIALS · ${this.war?.artillery?.shells ?? 0} SHELLS`;
     $('bleed-vignette')?.classList.toggle('active', !!this.bleeding);

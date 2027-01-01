@@ -725,3 +725,251 @@ console.log('HOMEFRONT: ZOMBIE WAR SERVER & PERSISTENCE TESTS PASSED');
   assert.ok(touch.includes("btn('hf-t-autofire', 'AUTO ON')"), 'auto-fire toggle exists in touch controls');
   console.log('Homefront mobile auto-fire tests passed.');
 }
+
+// ── Playtest fixes (t746u): restricted breaching and passive workshop building ──
+{
+  class BuildSock extends EventEmitter {
+    readyState = 1;
+    messages = [];
+    send(raw) { this.messages.push(JSON.parse(raw)); }
+    msg(m) { this.emit('message', JSON.stringify(m)); }
+    act(a) {
+      this.msg({ t: 'act', a });
+      return this.messages.filter(m => m.t === 'act_res').pop().res;
+    }
+    get id() { return this.messages.find(m => m.t === 'init')?.id; }
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-breach-passive-'));
+  const w = createHomefrontWar({ dataDir: dir });
+  const joinAs = owner => {
+    const ws = new BuildSock();
+    const url = new URL('http://local.test/?mode=homefront-war');
+    url.searchParams.set('owner', owner);
+    w.attachWs(ws, url);
+    return ws;
+  };
+  const A = joinAs('breach-alice');
+  const B = joinAs('breach-bob');
+  const state = w.getState();
+  const plotOf = owner => w.publicState(owner).plots.find(p => p.ownerKey === owner);
+  let aPlot = plotOf('breach-alice');
+  if (aPlot && aPlot.x < -98) {
+    // Move Alice to a PvP-enabled plot so PvP protection is not masked by the safe zone.
+    const destination = w.publicState('breach-alice').plots.find(p => !p.ownerKey && p.x > -98);
+    assert.equal(w.releasePlotForOwner('breach-alice').ok, true);
+    assert.equal(w.claimPlotForOwner('breach-alice', destination.id).ok, true);
+    aPlot = plotOf('breach-alice');
+  }
+  const bPlot = plotOf('breach-bob');
+  assert.ok(aPlot && bPlot && aPlot.id !== bPlot.id);
+  assert.ok(aPlot.x > -98, 'PvP test plot is outside the safe zone');
+
+  let fortN = 0;
+  const addFort = (type, owner, x, z, plotId = null) => {
+    const f = { id: 'test-breach-' + (++fortN), type, tier: 2, x, z, rotY: 0, hp: 400, maxHp: 400, owner, ownerKey: owner, plotId };
+    state.fortifications.push(f);
+    return f;
+  };
+  const stand = (ws, x, z, target = null, extra = {}) => {
+    const yaw = target ? Math.atan2(-(target.x - x), -(target.z - z)) : 0;
+    ws.msg({ t: 'mv', x, y: 1.7, z, yaw, mode: '', ...extra });
+  };
+  const ownGate = addFort('gate', 'breach-alice', aPlot.x + 1, aPlot.z + 5, aPlot.id);
+  stand(A, ownGate.x, ownGate.z - 3, ownGate);
+  let res = A.act({ type: 'plant_breach', fortId: ownGate.id, owner: 'breach-alice' });
+  assert.equal(res.ok, false);
+  assert.equal(res.error, 'cannot_breach_own');
+  res = A.act({ type: 'plant_breach', fortId: ownGate.id, owner: 'breach-bob' });
+  assert.equal(res.error, 'cannot_breach_own', 'websocket identity prevents spoofing another owner');
+
+  const garrison = addFort('gate', 'garrison', aPlot.x + 2, aPlot.z + 5);
+  assert.equal(A.act({ type: 'plant_breach', fortId: garrison.id, owner: 'breach-alice' }).ok, false);
+  const insideOwn = addFort('scrapwall', 'breach-bob', aPlot.x - 2, aPlot.z + 5, aPlot.id);
+  assert.equal(A.act({ type: 'plant_breach', fortId: insideOwn.id, owner: 'breach-alice' }).error, 'cannot_breach_own_plot');
+
+  const enemyX = bPlot.x, enemyZ = bPlot.z;
+  for (const type of ['turret', 'stashbox', 'workbench', 'campfire', 'floor', 'floodlight', 'garden', 'ammo', 'terrain']) {
+    const prop = addFort(type, 'breach-bob', enemyX, enemyZ, bPlot.id);
+    stand(A, enemyX, enemyZ + 3, prop);
+    res = A.act({ type: 'plant_breach', fortId: prop.id, owner: 'breach-alice' });
+    assert.equal(res.ok, false, type + ' must not be breachable');
+    assert.equal(res.error, 'not_breachable');
+  }
+
+  const enemyWall = addFort('scrapwall', 'breach-bob', enemyX, enemyZ, bPlot.id);
+  stand(A, enemyX, enemyZ + 7, enemyWall);
+  assert.equal(A.act({ type: 'plant_breach', fortId: enemyWall.id, owner: 'breach-alice' }).error, 'out_of_range');
+  stand(A, enemyX, enemyZ + 3, enemyWall);
+  A.msg({ t: 'mv', x: enemyX, z: enemyZ + 3, yaw: Math.PI });
+  assert.equal(A.act({ type: 'plant_breach', fortId: enemyWall.id, owner: 'breach-alice' }).error, 'not_facing');
+  stand(A, enemyX, enemyZ + 3, enemyWall);
+  res = A.act({ type: 'plant_breach', fortId: enemyWall.id, owner: 'breach-alice' });
+  assert.equal(res.ok, true, 'another player wall can be breached: ' + (res.error || ''));
+
+  const rivalGate = state.fortifications.find(f => f.ownerKey === 'rival-syndicate' && f.type === 'gate');
+  assert.ok(rivalGate);
+  stand(A, rivalGate.x, rivalGate.z + 3, rivalGate);
+  res = A.act({ type: 'plant_breach', fortId: rivalGate.id, owner: 'breach-alice' });
+  assert.equal(res.ok, true, 'AI rival gate can be breached: ' + (res.error || ''));
+  state.breachCharges.length = 0;
+
+  // Passive building
+  const aid = A.id;
+  const outside = { x: aPlot.x, z: aPlot.z + aPlot.radius + 3 };
+  stand(A, outside.x, outside.z);
+  A.msg({ t: 'workshop_mode', active: true });
+  assert.equal(w.getPlayer(aid).buildingPassive, false, 'cannot gain passive protection outside own plot');
+  stand(A, bPlot.x, bPlot.z);
+  A.msg({ t: 'workshop_mode', active: true });
+  assert.equal(w.getPlayer(aid).buildingPassive, false, 'cannot gain passive protection in another player plot');
+
+  const home = () => stand(A, aPlot.x, aPlot.z + 2);
+  home();
+  let now = Date.now() + 60000;
+  w.tick(now); // expire spawn grace
+  stand(B, 0, 0);
+
+  const liveZombies = w._zombies;
+  liveZombies.clear();
+  B.act({ type: 'trigger_siege', owner: 'breach-bob' });
+  assert.ok(liveZombies.size > 0, 'siege spawns zombies');
+  const zombiesToTest = [...liveZombies.values()].slice(0, 2);
+  assert.equal(zombiesToTest.length, 2);
+  liveZombies.clear();
+  const [melee, spitter] = zombiesToTest;
+  melee.type = 'shambler';
+  spitter.type = 'spitter';
+  for (const z of zombiesToTest) {
+    z.hp = z.maxHp = 100000;
+    liveZombies.set(z.id, z);
+  }
+  const placeZombies = () => {
+    melee.x = aPlot.x + 1; melee.z = aPlot.z + 2;
+    spitter.x = aPlot.x - 6; spitter.z = aPlot.z + 2;
+    for (const z of zombiesToTest) { delete z.alertUntil; delete z.alertX; delete z.alertZ; }
+  };
+  // Disable defenses so the controlled infected survive the test.
+  for (const f of state.fortifications) if (f.type === 'turret') f.ammo = 0;
+  for (const st of Object.values(state.settlements)) st.survivors = [];
+
+  placeZombies();
+  now += 500; w.tick(now);
+  assert.equal(melee.targetId, aid, 'zombie targets Alice before she builds');
+  assert.equal(spitter.targetId, aid, 'spitter targets Alice before she builds');
+  placeZombies();
+  A.act({ type: 'noise_alert', x: aPlot.x, z: aPlot.z + 2, radius: 45 });
+  assert.ok(melee.alertUntil > 0);
+
+  A.msg({ t: 'workshop_mode', active: true, seq: 1 });
+  assert.equal(w.getPlayer(aid).buildingPassive, true, 'inside own plot enables passive building');
+  assert.equal(melee.targetId, null, 'existing melee aggro drops immediately');
+  assert.equal(spitter.targetId, null, 'existing spitter aggro drops immediately');
+  assert.ok(!melee.alertUntil, 'noise alert toward the builder is cleared');
+  const beforeDist = Math.hypot(melee.x - aPlot.x, melee.z - aPlot.z);
+  now += 500; w.tick(now);
+  for (const z of liveZombies.values()) {
+    assert.notEqual(z.targetId, aid, 'zombies do not target a passive builder');
+    assert.notEqual(z.attackingId, aid, 'zombies do not attack a passive builder');
+  }
+  assert.ok(Math.hypot(melee.x - aPlot.x, melee.z - aPlot.z) >= beforeDist, 'zombie wanders away from the builder');
+
+  const hpBefore = w.getPlayer(aid).hp;
+  assert.equal(w.applyCombatDamage(aid, 20), false, 'server rejects combat damage while building');
+  stand(A, aPlot.x, aPlot.z + 2, null, { hp: 10, downed: true });
+  assert.equal(w.getPlayer(aid).hp, hpBefore, 'client-reported melee/spitter damage cannot reduce health');
+  assert.equal(w.getPlayer(aid).downed, false);
+
+  for (const kind of ['weapon', 'grenade', 'explosion']) {
+    res = B.act({ type: 'pvp_hit', targetId: aid, dmg: 30, owner: 'breach-bob', kind });
+    assert.equal(res.ok, false, kind + ' damage is blocked');
+    assert.equal(res.error, 'target_building_passive');
+  }
+  assert.equal(w.getPlayer(aid).hp, hpBefore);
+  assert.ok(B.messages.some(m => m.t === 'workshop_state' && m.id === aid && m.active), 'other players receive building state');
+  assert.equal(B.messages.filter(m => m.t === 'snap').pop().p.find(p => p[0] === aid)[8], 1);
+
+  // If another player is nearby, zombies retarget that player.
+  stand(B, aPlot.x + 6, aPlot.z + 2);
+  placeZombies();
+  now += 500; w.tick(now);
+  assert.equal(melee.targetId, B.id, 'zombie retargets a nearby non-passive player');
+  stand(B, 0, 0);
+
+  A.msg({ t: 'workshop_mode', active: false });
+  assert.equal(w.getPlayer(aid).buildingPassive, false, 'exiting build mode clears passive protection');
+  placeZombies();
+  now += 500; w.tick(now);
+  assert.equal(melee.targetId, aid, 'zombies can target the player after build mode ends');
+
+  A.msg({ t: 'workshop_mode', active: true });
+  assert.equal(w.getPlayer(aid).buildingPassive, true);
+  stand(A, outside.x, outside.z);
+  assert.equal(w.getPlayer(aid).buildingPassive, false, 'leaving the plot immediately clears passive protection');
+
+  home();
+  A.msg({ t: 'workshop_mode', active: true });
+  A.msg({ t: 'mv', x: aPlot.x, z: aPlot.z + 2, yaw: 0, mode: 'vehicle' });
+  assert.equal(w.getPlayer(aid).buildingPassive, false, 'entering a vehicle clears passive protection');
+  A.msg({ t: 'workshop_mode', active: true });
+  assert.equal(w.getPlayer(aid).buildingPassive, false, 'cannot enable passive protection while in a vehicle');
+
+  home();
+  A.msg({ t: 'workshop_mode', active: true });
+  A.msg({ t: 'mv', x: aPlot.x, z: aPlot.z + 2, yaw: 0, mode: 'drone' });
+  assert.equal(w.getPlayer(aid).buildingPassive, false, 'recon drone clears passive protection');
+
+  home();
+  A.msg({ t: 'workshop_mode', active: true });
+  const bobHp = w.getPlayer(B.id).hp;
+  stand(B, aPlot.x + 6, aPlot.z + 2);
+  res = A.act({ type: 'pvp_hit', targetId: B.id, dmg: 20, owner: 'breach-bob' });
+  assert.equal(res.ok, false, 'passive builder cannot deal PvP damage');
+  assert.equal(res.error, 'building_passive');
+  assert.equal(w.getPlayer(B.id).hp, bobHp);
+  assert.equal(w.getPlayer(aid).buildingPassive, false, 'attempting to attack clears passive protection');
+
+  res = B.act({ type: 'pvp_hit', targetId: aid, dmg: 10, owner: 'breach-bob' });
+  assert.equal(res.ok, true, 'PvP damage resumes after leaving passive mode');
+  assert.equal(w.getPlayer(aid).hp, hpBefore - 10);
+
+  // Client and server share identical breach eligibility rules.
+  const rules = await import('../client/arena/homefront-breach-rules.mjs');
+  const shared = fs.readFileSync(new URL('../client/arena/homefront-breach-rules.mjs', import.meta.url), 'utf8').replace(/^export /gm, '');
+  assert.ok(fs.readFileSync(new URL('../server/homefront-war.js', import.meta.url), 'utf8').includes(shared.trim()), 'server uses the same breach rules');
+  {
+    const vm = await import('node:vm');
+    const src = fs.readFileSync(new URL('../client/arena/homefront-war-main.mjs', import.meta.url), 'utf8');
+    const start = src.indexOf('  _breachOwnPlot() {');
+    const end = src.indexOf('  _operatingMode() {');
+    assert.ok(start >= 0 && end > start);
+    const App = vm.runInNewContext('class BreachApp {\n' + src.slice(start, end) + '\n}; BreachApp', { ...rules });
+    const client = new App();
+    Object.assign(client, {
+      deployed: true, ownerKey: 'breach-alice', pos: { x: enemyX, z: enemyZ + 3 }, yaw: 0,
+      war: { plots: [aPlot, bPlot], settlement: { activePlotId: aPlot.id }, fortifications: [enemyWall] },
+      tycoon: { active: false },
+    });
+    assert.equal(client._findNearestRivalFort()?.id, enemyWall.id);
+    client.yaw = Math.PI;
+    assert.equal(client._findNearestRivalFort(), null, 'hidden when facing away');
+    client.yaw = 0;
+    client.pos.z = enemyZ + 5;
+    assert.equal(client._findNearestRivalFort(), null, 'hidden beyond close range');
+    client.pos.z = enemyZ + 3;
+    for (const flag of ['droneActive', 'campOpen', 'inTruck', 'activeVehicleId', 'onArtillery']) {
+      client[flag] = true;
+      assert.equal(client._findNearestRivalFort(), null, 'hidden during ' + flag);
+      client[flag] = false;
+    }
+    client.tycoon.active = true;
+    assert.equal(client._findNearestRivalFort(), null, 'hidden in workshop mode');
+    client.tycoon.active = false;
+    Object.assign(client, { pos: { x: ownGate.x, z: ownGate.z - 3 }, yaw: Math.PI });
+    client.war.fortifications = [ownGate, garrison, insideOwn];
+    assert.equal(client._findNearestRivalFort(), null, 'hidden next to own plot gate');
+  }
+
+  w.stop();
+  fs.rmSync(dir, { recursive: true, force: true });
+  console.log('Homefront restricted breach + passive workshop tests passed.');
+}

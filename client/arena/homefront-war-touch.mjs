@@ -66,7 +66,7 @@ export function createWarTouchControls(app) {
         ${btn('hf-t-nade', 'NADE')}
         ${btn('hf-t-tool', 'TOOL')}
         ${btn('hf-t-siege', 'SIEGE')}
-        ${btn('hf-t-breach-tac', 'BREACH')}
+        <button type="button" class="hf-tbtn" id="hf-t-breach-tac" aria-label="BREACH" hidden>BREACH</button>
         ${btn('hf-t-build', 'BUILD')}
         ${btn('hf-t-autofire', 'AUTO ON')}
       </div>
@@ -89,7 +89,7 @@ export function createWarTouchControls(app) {
       ${btn('hf-t-scope-steady', 'STEADY', 'hold')}
     </div>
     ${btn('hf-t-use', 'USE', 'ctx')}
-    ${btn('hf-t-breach', 'BREACH', 'ctx')}
+    <button type="button" class="hf-tbtn ctx" id="hf-t-breach" aria-label="BREACH" hidden>BREACH</button>
   `;
   root.hidden = true;
   document.body.appendChild(root);
@@ -242,6 +242,13 @@ export function createWarTouchControls(app) {
     }
   }, () => { state.ads = false; app.adsDown = false; state.steady = false; });
   hold(root.querySelector('#hf-t-fire'), () => {
+    if (app.tycoon?.active) {
+      app.attemptWeaponFire?.();
+      state.fire = false;
+      app.mouseDown = false;
+      root.querySelector('#hf-t-fire')?.classList.remove('on');
+      return;
+    }
     state.fire = true;
     app.mouseDown = true;
     app.primaryFire();
@@ -312,6 +319,7 @@ export function createWarTouchControls(app) {
     tacBtn?.setAttribute('aria-expanded', String(state.tacOpen));
   };
   tap(tacBtn, () => setTac(!state.tacOpen));
+  app._closeTac = () => setTac(false);
   if (drawer) {
     // Any action inside the drawer closes it again.
     // Capture phase: the tap() handlers stop click propagation on the buttons.
@@ -417,10 +425,19 @@ export function createWarTouchControls(app) {
       use.textContent = inVeh ? 'EXIT' : 'USE';
       use.classList.toggle('show', promptOn || inVeh);
     }
-    const breach = root.querySelector('#hf-t-breach');
-    if (breach) {
-      const near = !inVeh && !app.droneActive && !!app._findNearestRivalFort?.(6.5);
-      breach.classList.toggle('show', near);
+    const canBreach = !!(show && !inVeh && !app.droneActive && !app.campOpen && !app.tycoon?.active && app._findNearestRivalFort?.(4.8));
+    for (const id of ['#hf-t-breach', '#hf-t-breach-tac']) {
+      const breach = root.querySelector(id);
+      if (!breach) continue;
+      breach.hidden = !canBreach;
+      breach.classList.toggle('show', canBreach);
+      breach.setAttribute('aria-hidden', String(!canBreach));
+    }
+    const tacBuild = root.querySelector('#hf-t-build');
+    if (tacBuild) {
+      const canBuild = !!(show && app.tycoon?.insideOwnPlot() && !inVeh && !app.droneActive && !app.campOpen);
+      tacBuild.hidden = !canBuild;
+      tacBuild.textContent = app.tycoon?.active ? 'EXIT BUILD' : 'BUILD';
     }
     root.classList.toggle('in-drone', !!app.droneActive);
     if (!show && state.tacOpen) setTac(false);

@@ -170,6 +170,38 @@ function worldToPlotLocal(plot, wx, wz, worldRotY = 0) {
   return { dx: +dx.toFixed(2), dz: +dz.toFixed(2), localYaw: +(worldRotY - (plot.yaw || 0)).toFixed(3) };
 }
 
+const BREACH_RANGE = 4.8;
+const BREACHABLE_TYPES = new Set([
+  'wall', 'barricade', 'bunker', 'gate', 'wood_wall', 'wooden_wall', 'scrap_wall',
+  'concrete_wall', 'metal_wall', 'woodwall', 'scrapwall', 'bunkerwall', 'concretewall',
+  'fortified_gate', 'sandbag',
+]);
+const FRIENDLY_OR_NEUTRAL = new Set(['garrison', 'human', 'contested', 'none', 'unclaimed']);
+
+function breachEligibility(f, myKey, ownPlot) {
+  if (!f || !myKey) return 'fort_not_found';
+  if (f.hp !== undefined && !(Number(f.hp) > 0)) return 'fort_not_found';
+  if (!BREACHABLE_TYPES.has(f.type)) return 'not_breachable';
+  if (f.ownerKey === myKey || f.owner === myKey) return 'cannot_breach_own';
+  const owner = f.ownerKey || f.owner;
+  if (!owner || FRIENDLY_OR_NEUTRAL.has(owner)) return 'not_enemy_structure';
+  if (ownPlot && Math.hypot(f.x - ownPlot.x, f.z - ownPlot.z) <= ownPlot.radius) return 'cannot_breach_own_plot';
+  return null;
+}
+
+function breachPositionError(f, x, z, yaw, tolerance = 0) {
+  if (![x, z, f?.x, f?.z].every(Number.isFinite)) return 'out_of_range';
+  const dx = f.x - x, dz = f.z - z;
+  const d = Math.hypot(dx, dz);
+  if (d > BREACH_RANGE + tolerance) return 'out_of_range';
+  if (d > 0.6) {
+    if (!Number.isFinite(yaw)) return 'not_facing';
+    const dot = (dx * -Math.sin(yaw) + dz * -Math.cos(yaw)) / d;
+    if (dot < 0.35) return 'not_facing';
+  }
+  return null;
+}
+
 const BREACH_FUSE_MS = 2500;
 const VAULT_SIPHON_COOLDOWN_MS = 60000;
 const WORLD_BOSS_COOLDOWN_MS = 240000;
@@ -1347,6 +1379,100 @@ function createHomefrontWar({ dataDir } = {}) {
     return boss;
   }
 
+  // ── Passive workshop building inside the player's own claimed plot ──
+  function claimedPlotOf(ownerKey) {
+    const st = state.settlements && state.settlements[ownerKey];
+    return st && st.activePlotId ? findPlot(st.activePlotId) : null;
+  }
+
+  function playerInsideOwnPlot(p) {
+    const pl = p && claimedPlotOf(p.ownerKey);
+    return !!pl && dist2(p.x, p.z, pl.x, pl.z) <= pl.radius * pl.radius;
+  }
+
+  function playerOperatingMode(p) {
+    if (p.modeSynced) return p.operating || '';
+    if (state.truck && state.truck.driverId === p.id) return 'vehicle';
+    if ((state.vehicles || []).some(v => v.driverId === p.id)) return 'vehicle';
+    if (state.artillery && state.artillery.gunnerId === p.id) return 'vehicle';
+    return p.operating || '';
+  }
+
+  function sendBuildingState(p, reason = '') {
+    broadcast({ t: 'workshop_state', id: p.id, active: !!p.buildingPassive, seq: p.workshopSeq || 0, reason });
+  }
+
+  function dropZombieAggro(p) {
+    const pl = claimedPlotOf(p.ownerKey);
+    for (const z of zombies.values()) {
+      const alertInPlot = pl && z.alertUntil && Number.isFinite(z.alertX) && Number.isFinite(z.alertZ)
+        && dist2(z.alertX, z.alertZ, pl.x, pl.z) <= pl.radius * pl.radius;
+      if (z.targetId === p.id || alertInPlot) {
+        if (z.targetId === p.id) z.targetId = null;
+        if (alertInPlot) {
+          z.alertUntil = 0;
+          delete z.alertX;
+          delete z.alertZ;
+        }
+        if (pl) z.wanderPlotId = pl.id;
+      }
+    }
+  }
+
+  function clearBuildingPassive(p, reason = 'exit') {
+    if (!p || !p.buildingPassive) return false;
+    p.buildingPassive = false;
+    p.buildingPlotId = null;
+    sendBuildingState(p, reason);
+    return true;
+  }
+
+  function refreshBuildingPassive(p) {
+    if (!p || !p.buildingPassive) return false;
+    const pl = claimedPlotOf(p.ownerKey);
+    if (!pl || pl.id !== p.buildingPlotId) { clearBuildingPassive(p, 'plot_changed'); return false; }
+    if (!playerInsideOwnPlot(p)) { clearBuildingPassive(p, 'left_plot'); return false; }
+    const mode = playerOperatingMode(p);
+    if (mode) { clearBuildingPassive(p, mode); return false; }
+    if (p.downed || p.hp <= 0) { clearBuildingPassive(p, 'downed'); return false; }
+    return true;
+  }
+
+  function setWorkshopMode(p, m) {
+    if (Number.isFinite(m.seq)) p.workshopSeq = m.seq;
+    if (m.active !== true) {
+      if (!clearBuildingPassive(p, String(m.reason || 'exit').slice(0, 24))) sendBuildingState(p, 'exit');
+      return;
+    }
+    let error = '';
+    if (!playerInsideOwnPlot(p)) error = 'outside_own_plot';
+    else if (playerOperatingMode(p)) error = playerOperatingMode(p);
+    else if (p.downed || p.hp <= 0) error = 'downed';
+    if (error) {
+      p.buildingPassive = false;
+      p.buildingPlotId = null;
+      sendBuildingState(p, error);
+      return;
+    }
+    p.buildingPassive = true;
+    p.buildingPlotId = claimedPlotOf(p.ownerKey).id;
+    dropZombieAggro(p);
+    sendBuildingState(p, 'enter');
+  }
+
+  function applyCombatDamage(p, amount) {
+    if (!p) return false;
+    if (refreshBuildingPassive(p)) return false;
+    p.hp = Math.max(0, (p.hp || 0) - Math.max(0, Number(amount) || 0));
+    if (p.hp <= 0) p.downed = true;
+    return true;
+  }
+
+  const PASSIVE_BLOCKED_ACTIONS = new Set([
+    'pvp_hit', 'zombie_hit', 'boss_hit', 'damage_nest', 'fire_artillery',
+    'plant_breach', 'siphon_vault', 'noise_alert',
+  ]);
+
   function detonateBreachCharge(charge, now = Date.now()) {
     if (!charge || charge.detonated) return null;
     charge.detonated = true;
@@ -1389,9 +1515,22 @@ function createHomefrontWar({ dataDir } = {}) {
     return ev;
   }
 
-  function applyAction(action, actor = 'soldier', now = Date.now()) {
+  function applyAction(action, actor = 'soldier', now = Date.now(), sender = null) {
     if (!action || typeof action !== 'object') return { ok: false, error: 'bad_action' };
     const type = String(action.type || '');
+
+    if (PASSIVE_BLOCKED_ACTIONS.has(type)) {
+      let acting = sender;
+      if (!acting) {
+        const owner = action.owner || actor;
+        acting = [...players.values()].find(p => refreshBuildingPassive(p)
+          && (p.ownerKey === owner || (!action.owner && p.name === actor))) || null;
+      }
+      if (acting && refreshBuildingPassive(acting)) {
+        clearBuildingPassive(acting, 'combat');
+        return { ok: false, error: 'building_passive' };
+      }
+    }
 
     if (type === 'build') {
       const ftype = String(action.fortType || '');
@@ -1918,6 +2057,7 @@ function createHomefrontWar({ dataDir } = {}) {
       const dmg = clamp(Number(action.dmg) || 25, 1, 200);
       const tp = players.get(targetId);
       if (!tp) return { ok: false, error: 'target_not_found' };
+      if (refreshBuildingPassive(tp)) return { ok: false, error: 'target_building_passive' };
       if (tp.x < -98) return { ok: false, error: 'safe_zone' };
       tp.hp = Math.max(0, (tp.hp || 100) - dmg);
       let killed = false;
@@ -1984,7 +2124,11 @@ function createHomefrontWar({ dataDir } = {}) {
       const r2 = rad * rad;
       let alerted = 0;
       for (const z of zombies.values()) {
-        if (dist2(z.x, z.z, nx, nz) <= r2) {
+        const passiveNoise = [...players.values()].some(p => refreshBuildingPassive(p) && (() => {
+          const pl = claimedPlotOf(p.ownerKey);
+          return pl && dist2(nx, nz, pl.x, pl.z) <= pl.radius * pl.radius;
+        })());
+        if (!passiveNoise && dist2(z.x, z.z, nx, nz) <= r2) {
           z.alertX = nx;
           z.alertZ = nz;
           z.alertUntil = now + 10000;
@@ -2053,21 +2197,44 @@ function createHomefrontWar({ dataDir } = {}) {
     }
 
     if (type === 'plant_breach') {
-      const attackerOwner = String(action.owner || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'default';
+      const attackerOwner = sender ? sender.ownerKey
+        : String(action.owner || 'default').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'default';
+      const player = sender || [...players.values()].find(p => p.ownerKey === attackerOwner) || null;
+      const ownPlot = claimedPlotOf(attackerOwner);
+      const checkBreach = f => {
+        const err = breachEligibility(f, attackerOwner, ownPlot);
+        if (err) return err;
+        const owner = f.ownerKey || f.owner;
+        if (owner !== 'rival-syndicate' && owner !== 'Iron Syndicate' && !(state.settlements && Object.prototype.hasOwnProperty.call(state.settlements, owner))) {
+          return 'not_enemy_structure';
+        }
+        return null;
+      };
       let fort = null;
       if (action.fortId) {
         fort = state.fortifications.find(f => f.id === String(action.fortId));
       } else {
-        const px = Number(action.x) || 0, pz = Number(action.z) || 0;
-        let bestD2 = 36;
+        const px = player ? player.x : Number(action.x), pz = player ? player.z : Number(action.z);
+        const yaw = player ? player.yaw : Number(action.yaw);
+        let bestD2 = Infinity;
         for (const f of state.fortifications) {
+          if (checkBreach(f) || breachPositionError(f, px, pz, yaw, 0.15)) continue;
           const d2 = dist2(px, pz, f.x, f.z);
           if (d2 < bestD2) { bestD2 = d2; fort = f; }
         }
       }
       if (!fort) return { ok: false, error: 'fort_not_found' };
-      const targetOwner = fort.ownerKey || fort.owner || 'default';
-      if (targetOwner === attackerOwner) return { ok: false, error: 'cannot_breach_own' };
+      const breachError = checkBreach(fort);
+      if (breachError) return { ok: false, error: breachError };
+      if (player) {
+        if (playerOperatingMode(player)) return { ok: false, error: 'breach_unavailable' };
+        const positionError = breachPositionError(fort, player.x, player.z, player.yaw, 0.15);
+        if (positionError) return { ok: false, error: positionError };
+      } else if (action.x !== undefined || action.z !== undefined) {
+        const positionError = breachPositionError(fort, Number(action.x), Number(action.z), Number(action.yaw), 0.15);
+        if (positionError) return { ok: false, error: positionError };
+      }
+      const targetOwner = fort.ownerKey || fort.owner;
       const charge = {
         id: 'bc-' + crypto.randomBytes(3).toString('hex'),
         fortId: fort.id,
@@ -2152,6 +2319,7 @@ function createHomefrontWar({ dataDir } = {}) {
 
   function tick(now = Date.now()) {
     checkWarRollover(now);
+    for (const p of players.values()) refreshBuildingPassive(p);
 
     if (state.stockpiles.depotMaterials < 600) {
       state.stockpiles.depotMaterials = Math.min(600, state.stockpiles.depotMaterials + 1);
@@ -2306,7 +2474,7 @@ function createHomefrontWar({ dataDir } = {}) {
     // Active World Boss movement & ground-slam shockwave
     if (state.worldBoss && state.worldBoss.active) {
       const boss = state.worldBoss;
-      const alivePlayers = [...players.values()].filter(p => !p.downed);
+      const alivePlayers = [...players.values()].filter(p => !p.downed && !p.buildingPassive);
       let btx = 12, btz = 4, bestD2 = Infinity;
       for (const p of alivePlayers) {
         const d2 = dist2(boss.x, boss.z, p.x, p.z);
@@ -2332,18 +2500,49 @@ function createHomefrontWar({ dataDir } = {}) {
     const baseDetect = anyNight ? 108 : 82;
     for (const z of zombies.values()) {
       let tx = -55, tz = -22, bestD2 = Infinity;
+      z.targetId = null;
       for (const p of pList) {
+        if (p.buildingPassive) continue;
         const detectR = p.crouching ? (anyNight ? 36 : 26) : baseDetect;
         const d2 = dist2(z.x, z.z, p.x, p.z);
-        if (d2 < bestD2 && d2 < detectR * detectR) { bestD2 = d2; tx = p.x; tz = p.z; }
+        if (d2 < bestD2 && d2 < detectR * detectR) { bestD2 = d2; tx = p.x; tz = p.z; z.targetId = p.id; }
+      }
+      for (const p of players.values()) {
+        if (!p.buildingPassive) continue;
+        const pl = claimedPlotOf(p.ownerKey);
+        if (pl && z.alertUntil && Number.isFinite(z.alertX) && Number.isFinite(z.alertZ)
+          && dist2(z.alertX, z.alertZ, pl.x, pl.z) <= pl.radius * pl.radius) {
+          z.alertUntil = 0;
+          delete z.alertX;
+          delete z.alertZ;
+          z.wanderPlotId = pl.id;
+        }
       }
       if (bestD2 === Infinity && z.alertUntil && z.alertUntil > now) {
         tx = z.alertX; tz = z.alertZ; bestD2 = 0;
       }
       if (bestD2 === Infinity) {
-        const targetSec = state.sectors.find(s => s.owner === 'contested') || state.sectors[1];
-        tx = targetSec.x; tz = targetSec.z;
+        const wanderPl = z.wanderPlotId ? findPlot(z.wanderPlotId) : null;
+        const stillProtected = wanderPl && [...players.values()].some(p => p.buildingPassive && p.buildingPlotId === wanderPl.id);
+        if (wanderPl && stillProtected) {
+          // Lost the passive builder: wander away from and around that settlement.
+          const angle = Math.atan2(z.z - wanderPl.z, z.x - wanderPl.x);
+          const radius = Math.max(Math.hypot(z.x - wanderPl.x, z.z - wanderPl.z) + 6, wanderPl.radius + 14);
+          tx = clamp(wanderPl.x + Math.cos(angle + 0.3) * Math.min(radius, 100), -155, 165);
+          tz = clamp(wanderPl.z + Math.sin(angle + 0.3) * Math.min(radius, 100), -110, 110);
+        } else {
+          delete z.wanderPlotId;
+          const targetSec = state.sectors.find(s => s.owner === 'contested') || state.sectors[1];
+          tx = targetSec.x; tz = targetSec.z;
+        }
       }
+      if (z.targetId) delete z.wanderPlotId;
+      // Normal melee damage is applied by each client; protected builders ignore every zombie attack,
+      // including spitter ranged attacks. Track an attack only against a targetable player.
+      const attacked = z.targetId ? players.get(z.targetId) : null;
+      z.attackingId = attacked && !attacked.buildingPassive
+        && dist2(z.x, z.z, attacked.x, attacked.z) <= (z.type === 'spitter' ? 18 * 18 : 2.1 * 2.1)
+        ? attacked.id : null;
       const dx = tx - z.x, dz = tz - z.z;
       const d = Math.hypot(dx, dz) || 1;
       let blockedByGate = false;
@@ -2434,7 +2633,7 @@ function createHomefrontWar({ dataDir } = {}) {
         s: state.sectors.map(s => [s.id, Math.round(s.capture), s.owner[0]]),
         tr: [+state.truck.x.toFixed(1), +state.truck.z.toFixed(1), +state.truck.rotY.toFixed(2), state.truck.driverId, state.truck.crates],
         z: [...zombies.values()].map(z => [z.id, z.type[0], +z.x.toFixed(1), +z.z.toFixed(1), +z.yaw.toFixed(2), z.hp, z.spottedUntil > now ? 1 : 0]),
-        p: [...players.values()].map(p => [p.id, p.cls[0], +p.x.toFixed(1), +p.y.toFixed(1), +p.z.toFixed(1), +p.yaw.toFixed(2), p.downed ? 1 : 0, p.carrying ? p.carrying[0] : '']),
+        p: [...players.values()].map(p => [p.id, p.cls[0], +p.x.toFixed(1), +p.y.toFixed(1), +p.z.toFixed(1), +p.yaw.toFixed(2), p.downed ? 1 : 0, p.carrying ? p.carrying[0] : '', p.buildingPassive ? 1 : 0]),
         sv: activeSettlements().map(o => [o.owner, publicSurvivors(o)]),
         th: [...new Set([...players.values()].map(p => p.ownerKey))].map(k => {
           const t = threatFor(getSettlement(k), now);
@@ -2465,6 +2664,7 @@ function createHomefrontWar({ dataDir } = {}) {
       id, ws, name, ownerKey, cls: 'rifleman',
       x: -115, y: 1.7, z: 0, yaw: Math.PI / 2, pitch: 0,
       hp: 100, downed: false, carrying: null, lastSeen: Date.now(),
+      buildingPassive: false,
     };
     players.set(id, p);
     if (ownerKey !== 'rival-syndicate') {
@@ -2477,51 +2677,83 @@ function createHomefrontWar({ dataDir } = {}) {
       }
     }
     try { ws.send(JSON.stringify({ t: 'init', id, war: publicState(ownerKey) })); } catch {}
+    for (const other of players.values()) {
+      if (other !== p && other.buildingPassive) {
+        try { ws.send(JSON.stringify({ t: 'workshop_state', id: other.id, active: true, seq: other.workshopSeq || 0, reason: 'sync' })); } catch {}
+      }
+    }
 
     ws.on('message', raw => {
       if (raw.length > 512) return;
       let m;
       try { m = JSON.parse(String(raw)); } catch { return; }
+      if (!m || typeof m !== 'object') return;
       p.lastSeen = Date.now();
       if (m.t === 'mv') {
-        p.x = clamp(Number(m.x) || p.x, -165, 165);
+        p.x = clamp(m.x === 0 ? 0 : (Number(m.x) || p.x), -165, 165);
         p.y = clamp(Number(m.y) || p.y, -4, 95);
-        p.z = clamp(Number(m.z) || p.z, -115, 115);
+        p.z = clamp(m.z === 0 ? 0 : (Number(m.z) || p.z), -115, 115);
         p.yaw = Number(m.yaw) || 0;
         p.pitch = Number(m.pitch) || 0;
         if (m.cls && ['rifleman', 'engineer', 'scout', 'medic'].includes(m.cls)) p.cls = m.cls;
-        if (typeof m.downed === 'boolean') p.downed = m.downed;
+        if (m.mode === 'vehicle' || m.mode === 'drone' || m.mode === '') {
+          p.modeSynced = true;
+          p.operating = m.mode;
+        }
+        refreshBuildingPassive(p);
+        const protectedBuilder = !!p.buildingPassive;
+        if (typeof m.downed === 'boolean' && !(protectedBuilder && m.downed)) p.downed = m.downed;
         if (typeof m.crouch === 'boolean') p.crouching = m.crouch;
-        if (Number.isFinite(m.hp)) p.hp = clamp(m.hp, 0, 100);
+        if (Number.isFinite(m.hp)) {
+          const nextHp = clamp(m.hp, 0, 100);
+          // Passive builders cannot lose health through client-reported combat damage.
+          if (!protectedBuilder || nextHp >= Math.floor(p.hp)) p.hp = protectedBuilder ? Math.max(p.hp, nextHp) : nextHp;
+        }
         if (typeof m.bleeding === 'boolean') p.bleeding = m.bleeding;
         if (Number.isFinite(m.night)) p.nightFactor = clamp(m.night, 0, 1);
         if (m.carrying === null || m.carrying === 'supply' || m.carrying === 'shell') p.carrying = m.carrying;
+      } else if (m.t === 'workshop_mode') {
+        if (m.mode === 'vehicle' || m.mode === 'drone' || m.mode === '') {
+          p.modeSynced = true;
+          p.operating = m.mode;
+        }
+        setWorkshopMode(p, m);
       } else if (m.t === 'shot') {
+        if (refreshBuildingPassive(p)) {
+          clearBuildingPassive(p, 'combat');
+          return;
+        }
         broadcast({ t: 'shot', id, fx: m.fx, fy: m.fy, fz: m.fz, tx: m.tx, ty: m.ty, tz: m.tz }, id);
       } else if (m.t === 'truck_mv') {
         if (!state.truck.driverId || state.truck.driverId === id) {
           state.truck.driverId = id;
+          p.operating = 'vehicle';
+          clearBuildingPassive(p, 'vehicle');
           state.truck.x = clamp(Number(m.x) || state.truck.x, -160, 160);
           state.truck.z = clamp(Number(m.z) || state.truck.z, -110, 110);
           state.truck.rotY = Number(m.rotY) || 0;
           state.truck.speed = clamp(Number(m.sp) || 0, -12, 22);
         }
       } else if (m.t === 'truck_exit') {
+        if (p.operating === 'vehicle') p.operating = '';
         if (state.truck.driverId === id) { state.truck.driverId = null; state.truck.speed = 0; scheduleSave(); }
       } else if (m.t === 'veh_mv') {
         const v = (state.vehicles || []).find(x => x.id === m.id);
         if (v && (!v.driverId || v.driverId === id)) {
           v.driverId = id;
+          p.operating = 'vehicle';
+          clearBuildingPassive(p, 'vehicle');
           v.x = clamp(Number(m.x) || v.x, -162, 162);
           v.y = clamp(Number(m.y) || 0, -5, 95);
           v.z = clamp(Number(m.z) || v.z, -112, 112);
           v.rotY = Number(m.rotY) || 0;
         }
       } else if (m.t === 'veh_exit') {
+        if (p.operating === 'vehicle') p.operating = '';
         const v = (state.vehicles || []).find(x => x.id === m.id);
         if (v && v.driverId === id) { v.driverId = null; scheduleSave(); }
       } else if (m.t === 'act') {
-        const res = applyAction(m.a, p.name);
+        const res = applyAction(m.a, p.name, Date.now(), p);
         try { ws.send(JSON.stringify({ t: 'act_res', reqId: m.reqId, res })); } catch {}
       }
     });
@@ -2557,6 +2789,15 @@ function createHomefrontWar({ dataDir } = {}) {
 
   return {
     start, stop, flush, tick, attachWs, handleHttp, applyAction, publicState, claimPlotForOwner, releasePlotForOwner,
+    applyCombatDamage: (playerId, amount) => applyCombatDamage(players.get(playerId), amount),
+    getPlayer: playerId => {
+      const p = players.get(playerId);
+      if (!p) return null;
+      const { ws, ...info } = p;
+      return info;
+    },
+    getZombies: () => [...zombies.values()].map(z => ({ ...z })),
+    _zombies: zombies,
     getState: () => state, beginSpawnGrace, threatFor: (ownerKey, now) => threatFor(getSettlement(ownerKey), now),
     FORT_COSTS, FORT_HP, FORT_TIER_MULT, FORT_UPGRADE_COSTS, VEHICLE_COSTS, ATTACHMENTS, SURVIVOR_ROLES, DESTRUCTIBLE_ROOFS, WAR_DURATION_MS,
     TYCOON_PADS, WORKSHOP_ITEMS,

@@ -174,7 +174,7 @@ export function formatDistance(meters) {
   return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${m} m`;
 }
 
-export function ghostContextLine({ mode = 'explore', nearest, waypoint, waypointDist, district = '' } = {}) {
+export function ghostContextLine({ mode = 'explore', nearest, waypoint, waypointDist, district = '', memory = null, now = Date.now() } = {}) {
   if (waypoint && Number.isFinite(waypointDist)) {
     if (waypointDist <= WAYPOINT_ARRIVAL_RADIUS) {
       return `Arrived at ${waypoint.name}. ${waypoint.tip || 'Telemetry looks clear.'}`;
@@ -191,8 +191,14 @@ export function ghostContextLine({ mode = 'explore', nearest, waypoint, waypoint
   if (mode === 'orbit') {
     return 'Orbital overview active. Drop into Explore to walk the streets with me, or transmat straight into Drone flight.';
   }
+  const recent = memory?.recentNotable?.(now);
+  if (mode === 'explore' && recent && recent.kind === 'takedown') {
+    return `Easy — the citizens near ${recent.place} still remember that scuffle. Ready to set a waypoint or transmat out.`;
+  }
   if (district) {
-    return `Eyes up, Firekeeper. You're in the ${district} District. Ready to set a waypoint or open a transmat portal to Drone.`;
+    const habit = memory?.getHabit?.();
+    const habitNote = habit === 'flyer' ? ' Ready for another aerial run whenever you are.' : habit === 'explorer' ? ' You know these streets well.' : ' Ready to set a waypoint or open a transmat portal to Drone.';
+    return `Eyes up, Firekeeper. You're in the ${district} District.${habitNote}`;
   }
   if (nearest?.landmark) {
     if (nearest.inside) {
@@ -205,7 +211,29 @@ export function ghostContextLine({ mode = 'explore', nearest, waypoint, waypoint
 
 export function ghostOfflineReply(question, context = {}) {
   const q = String(question || '').trim().toLowerCase();
-  const { nearest, mode = 'explore', landmarks = STATIC_LANDMARKS } = context;
+  const { nearest, mode = 'explore', landmarks = STATIC_LANDMARKS, memory = null, now = Date.now() } = context;
+  if (/\b(drop it|stop (mentioning|bringing up|pushing)|leave undercroft|no undercroft|not interested in (the )?undercroft|forget (the )?undercroft)\b/.test(q)) {
+    memory?.dismissCuriosity?.();
+    return { text: "Copy that — dropping the Undercroft thread for good. I'll stick strictly to where you want to go." };
+  }
+  if (/\b(what do you remember|my memory|my stats|my habits|where have i been)\b/.test(q)) {
+    const snap = memory?.getSnapshot?.();
+    if (!snap) return { text: 'Local telemetry is clear — walk the city or launch a drone and I will remember your favorite haunts.' };
+    const visitedIds = Object.keys(snap.visits || {});
+    const flights = snap.transmats?.toDrone || 0;
+    const habit = memory.getHabit();
+    const habitText = habit === 'flyer' ? 'You are definitely an aerial scout.' : habit === 'explorer' ? 'You likeboots-on-the-ground exploring.'.replace('likeboots', 'like boots') : 'We are just getting warmed up.';
+    return { text: `Telemetry log: ${visitedIds.length} landmark${visitedIds.length === 1 ? '' : 's'} logged, ${flights} drone transmat${flights === 1 ? '' : 's'}. ${habitText}` };
+  }
+  if (/\b(guide me|where should i go|suggest|recommend|next stop|what next)\b/.test(q)) {
+    const pick = memory?.suggestNextLandmark?.(landmarks, nearest?.landmark?.id || '', now);
+    if (pick?.landmark) {
+      const text = pick.curious
+        ? `I keep picking up a faint signal beneath ${pick.landmark.name} — might be worth a look if you're curious (just say "drop it" if you'd rather skip it).`
+        : `How about ${pick.landmark.name}? ${pick.landmark.tip}`;
+      return { text, suggestWaypoint: pick.landmark.id };
+    }
+  }
   if (!q) return ghostContextLine(context);
 
   if (/\b(chicken|chickens|flock|roost|kyc3)\b/.test(q)){
@@ -312,4 +340,232 @@ export function shouldHideGhost({
   if (transmatActive) return false;
   if (isTour || undercroftActive || burnTowerOpen || estatesInterior || estatesFlight) return true;
   return mode !== 'explore';
+}
+
+
+export const GHOST_MEMORY_KEY = 'bc_ghost_mem_v1';
+const GHOST_VISIT_DEBOUNCE_MS = 60_000;
+const GHOST_NUDGE_COOLDOWN_MS = 300_000;
+const GHOST_WALLET_RE = /\br[1-9A-HJ-NP-Za-km-z]{24,34}\b/g;
+
+function cleanGhostNote(raw, maxLen = 110) {
+  return String(raw || '')
+    .replace(GHOST_WALLET_RE, '[redacted]')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function emptyGhostMem() {
+  return {
+    v: 1,
+    visits: {},
+    transmats: { toDrone: 0, toExplore: 0 },
+    notable: [],
+    curiosity: { target: 'undercroft', nudges: 0, dismissed: false, lastNudgeAt: 0 },
+  };
+}
+
+export function createGhostMemory({ storage = null, key = GHOST_MEMORY_KEY } = {}) {
+  let state = emptyGhostMem();
+
+  function load() {
+    state = emptyGhostMem();
+    if (!storage) return state;
+    try {
+      const raw = storage.getItem(key);
+      if (!raw) return state;
+      const p = JSON.parse(raw);
+      if (!p || p.v !== 1) return state;
+      if (p.visits && typeof p.visits === 'object') {
+        for (const [id, v] of Object.entries(p.visits)) {
+          if (!id || id === '__proto__' || id === 'constructor' || id === 'prototype') continue;
+          if (v && typeof v === 'object') {
+            state.visits[id] = {
+              count: Math.max(0, Math.floor(Number(v.count) || 0)),
+              lastAt: Number.isFinite(v.lastAt) ? v.lastAt : 0,
+            };
+          }
+        }
+      }
+      if (p.transmats && typeof p.transmats === 'object') {
+        state.transmats.toDrone = Math.max(0, Math.floor(Number(p.transmats.toDrone) || 0));
+        state.transmats.toExplore = Math.max(0, Math.floor(Number(p.transmats.toExplore) || 0));
+      }
+      if (Array.isArray(p.notable)) {
+        state.notable = p.notable
+          .filter((n) => n && typeof n === 'object' && typeof n.summary === 'string')
+          .slice(-6)
+          .map((n) => ({
+            kind: String(n.kind || 'event').slice(0, 24),
+            place: cleanGhostNote(n.place || 'the plaza', 40),
+            summary: cleanGhostNote(n.summary, 110),
+            at: Number.isFinite(n.at) ? n.at : 0,
+          }));
+      }
+      if (p.curiosity && typeof p.curiosity === 'object') {
+        state.curiosity = {
+          target: 'undercroft',
+          nudges: Math.max(0, Math.floor(Number(p.curiosity.nudges) || 0)),
+          dismissed: !!p.curiosity.dismissed,
+          lastNudgeAt: Number.isFinite(p.curiosity.lastNudgeAt) ? p.curiosity.lastNudgeAt : 0,
+        };
+      }
+    } catch {
+      state = emptyGhostMem();
+    }
+    return state;
+  }
+
+  function save() {
+    if (!storage) return false;
+    try {
+      storage.setItem(key, JSON.stringify(state));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function recordVisit(landmarkId, now = Date.now(), { force = false } = {}) {
+    const id = String(landmarkId || '').trim();
+    if (!id || id === '__proto__' || id === 'constructor' || id === 'prototype') return false;
+    const prev = state.visits[id];
+    if (!force && prev && now - (prev.lastAt || 0) < GHOST_VISIT_DEBOUNCE_MS) return false;
+    state.visits[id] = { count: (prev?.count || 0) + 1, lastAt: now };
+    save();
+    return true;
+  }
+
+  function recordTransmat(direction = 'ascend', now = Date.now()) {
+    if (direction === 'ascend' || direction === 'fly') state.transmats.toDrone++;
+    else state.transmats.toExplore++;
+    void now;
+    save();
+    return { ...state.transmats };
+  }
+
+  function recordNotable({ kind = 'event', place = 'the plaza', summary = '', at = Date.now() } = {}) {
+    const clean = cleanGhostNote(summary, 110);
+    if (!clean) return false;
+    state.notable.push({
+      kind: String(kind || 'event').slice(0, 24),
+      place: cleanGhostNote(place, 40) || 'the plaza',
+      summary: clean,
+      at: Number.isFinite(at) ? at : Date.now(),
+    });
+    if (state.notable.length > 6) state.notable.splice(0, state.notable.length - 6);
+    save();
+    return true;
+  }
+
+  function getHabit() {
+    const totalVisits = Object.values(state.visits).reduce((n, v) => n + (v.count || 0), 0);
+    const flights = state.transmats.toDrone || 0;
+    if (flights >= 3 && flights >= totalVisits) return 'flyer';
+    if (totalVisits >= 3) return 'explorer';
+    return 'newcomer';
+  }
+
+  function dismissCuriosity() {
+    state.curiosity.dismissed = true;
+    save();
+    return true;
+  }
+
+  function shouldNudgeUndercroft(now = Date.now()) {
+    const c = state.curiosity;
+    if (c.dismissed || c.nudges >= 3) return false;
+    if (c.lastNudgeAt && now - c.lastNudgeAt < GHOST_NUDGE_COOLDOWN_MS) return false;
+    return true;
+  }
+
+  function suggestNextLandmark(landmarks = STATIC_LANDMARKS, currentId = '', now = Date.now()) {
+    const navigable = landmarks.filter(
+      (l) => l && l.id !== currentId && l.navigable !== false && Number.isFinite(l.x) && Number.isFinite(l.z)
+    );
+    if (!navigable.length) return null;
+    const undercroft = navigable.find((l) => l.id === 'undercroft');
+    if (undercroft && shouldNudgeUndercroft(now)) {
+      state.curiosity.nudges++;
+      state.curiosity.lastNudgeAt = now;
+      save();
+      return { landmark: undercroft, curious: true };
+    }
+    const sorted = [...navigable].sort((a, b) => (state.visits[a.id]?.count || 0) - (state.visits[b.id]?.count || 0));
+    return { landmark: sorted[0], curious: false };
+  }
+
+  function recentNotable(now = Date.now(), maxAgeMs = 30 * 60_000) {
+    for (let i = state.notable.length - 1; i >= 0; i--) {
+      if (now - (state.notable[i].at || 0) <= maxAgeMs) return state.notable[i];
+    }
+    return null;
+  }
+
+  function getSnapshot() {
+    return JSON.parse(JSON.stringify(state));
+  }
+
+  load();
+
+  return {
+    get state() { return state; },
+    load,
+    save,
+    recordVisit,
+    recordTransmat,
+    recordNotable,
+    getHabit,
+    dismissCuriosity,
+    shouldNudgeUndercroft,
+    suggestNextLandmark,
+    recentNotable,
+    getSnapshot,
+  };
+}
+
+// Local visual follower only: actual player displacement drives a gentle
+// trailing hover. No input, collider, server state, or movement mutation.
+export function createGhostFollower(){
+  const pos={x:0,y:0,z:0},previous={x:0,y:0,z:0};
+  let ready=false,heading=0,speed=0;
+  const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+  const result={pos,heading:0,speed:0};
+  return Object.freeze({
+    reset(){ready=false;speed=0;},
+    step({player,yaw=0,dt=.016,time=0,open=false,reducedMotion=false}={}){
+      if(!player||![player.x,player.y,player.z,yaw,dt,time].every(Number.isFinite)){ready=false;return null;}
+      const step=clamp(dt,.001,.06),dx=player.x-previous.x,dz=player.z-previous.z,dy=player.y-previous.y;
+      const displacement=Math.hypot(dx,dz),jump=!ready||displacement>7.5||Math.abs(dy)>5;
+      const measured=jump?0:clamp(displacement/step,0,14);
+      if(jump){heading=yaw;speed=0;}
+      else{
+        speed+=(measured-speed)*(-Math.expm1(-7*step));
+        const targetYaw=displacement>.002&&measured>.35?Math.atan2(-dx,-dz):yaw;
+        const delta=Math.atan2(Math.sin(targetYaw-heading),Math.cos(targetYaw-heading));
+        heading+=delta*(-Math.expm1(-(measured>.35?8:3)*step));
+      }
+      // Preserve the conversational pose. At rest be beside, while walking
+      // trail farther behind. Gentle hover can be suppressed independently.
+      const angle=open?yaw:heading,fx=-Math.sin(angle),fz=-Math.cos(angle);
+      const bobX=reducedMotion?0:Math.sin(time*1.35)*.08,bobY=reducedMotion?0:Math.sin(time*2.1)*.11;
+      const side=(open ? .85 : 1.18)+bobX,forward=open?1.35:-(.55+Math.min(.85,speed*.10));
+      const tx=player.x-fz*side+fx*forward,tz=player.z+fx*side+fz*forward,ty=player.y+(open?1.85:1.95)+bobY;
+      if(jump){pos.x=tx;pos.y=ty;pos.z=tz;ready=true;}
+      else{
+        const gap=Math.hypot(tx-pos.x,tz-pos.z),rate=open?10:4.8+Math.min(4.2,Math.max(0,(gap-.7)*2.1));
+        const a=-Math.expm1(-rate*step);
+        pos.x+=(tx-pos.x)*a;pos.y+=(ty-pos.y)*a;pos.z+=(tz-pos.z)*a;
+        // Keep a body-sized visual gap on fast turns and a bounded leash.
+        const ox=pos.x-player.x,oz=pos.z-player.z,d=Math.hypot(ox,oz);
+        if(d<.82){const r=Math.hypot(tx-player.x,tz-player.z)||1;pos.x=player.x+(tx-player.x)*.82/r;pos.z=player.z+(tz-player.z)*.82/r;}
+        else if(d>4.5){pos.x=player.x+ox*4.5/d;pos.z=player.z+oz*4.5/d;}
+      }
+      previous.x=player.x;previous.y=player.y;previous.z=player.z;
+      result.heading=angle;result.speed=speed;
+      return result;
+    },
+  });
 }

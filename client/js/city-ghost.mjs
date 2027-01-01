@@ -21,6 +21,8 @@ import {
   ghostOfflineReply,
   computeTransmatPose,
   shouldHideGhost,
+  createGhostMemory,
+  createGhostFollower,
 } from './city-ghost-core.mjs';
 
 const Q = new URLSearchParams(location.search);
@@ -946,6 +948,8 @@ function initCityGhost(city) {
   const beacon = buildWaypointBeacon(city.S, beamTex);
   const portal = buildTransmatPortal(city.S, glowTex, beamTex);
 
+  const ghostMemory = createGhostMemory({ storage: window.localStorage });
+  let lastVisitSync = 0;
   const state = {
     open: false,
     waypoint: null,
@@ -957,15 +961,12 @@ function initCityGhost(city) {
     pausedProgress: null,
   };
 
-  // Spring-damped Ghost position & velocity
+  // Local companion visual position; movement never touches player state.
   const ghostPos = new THREE.Vector3(0, 3, 52);
-  const ghostVel = new THREE.Vector3();
-  const targetPos = new THREE.Vector3();
+  const follower=createGhostFollower();
   const lookTarget = new THREE.Vector3();
   const _fwd = new THREE.Vector3();
-  const _right = new THREE.Vector3();
-  const _up = new THREE.Vector3(0, 1, 0);
-  let ghostPosInitialized = false;
+
 
   const refreshLandmarks = () => {
     const gate=window.__homefrontDirectory?.available?city.pick.find(o=>o.userData?.kind==='experience'&&o.userData.experienceId==='zombies'&&o.userData.returnTo==='airport')?.userData:null;
@@ -1025,7 +1026,7 @@ function initCityGhost(city) {
     const action=ghostConciergeIntent(question);
     if(action){clearWaypoint(true);state.pendingAction=action.id;ui.setConfirm(action);say(action.text,'summon');return;}
     const nearest = findNearestLandmark(getPlayerPos(), state.landmarks);
-    const ans = ghostOfflineReply(question, {mode:city.getMode?.()||'orbit',nearest,waypoint:state.waypoint,landmarks:state.landmarks});
+    const ans = ghostOfflineReply(question, {mode:city.getMode?.()||'orbit',nearest,waypoint:state.waypoint,landmarks:state.landmarks,memory:ghostMemory,now:Date.now()});
     if(typeof ans==='string')say(ans,'summon');
     else{if(ans.suggestWaypoint)setWaypoint(ans.suggestWaypoint,true);say(ans.text,'summon');}
   };
@@ -1063,10 +1064,11 @@ function initCityGhost(city) {
     if (state.transmat) cancelTransmat();
 
     if(controlsBlocked())return false;
-    if(prefersReducedMotion()){applyRealSetMode(toMode);return true;}
+    if(prefersReducedMotion()){ghostMemory.recordTransmat(toMode === 'fly' ? 'ascend' : 'descend', Date.now());applyRealSetMode(toMode);return true;}
     const originalCam={position:city.C.position.clone(),quaternion:city.C.quaternion.clone()};
     const originalAvatar={position:city.avatar.position.clone(),quaternion:city.avatar.quaternion.clone(),scale:city.avatar.scale.clone(),visible:city.avatar.visible};
     const direction = toMode === 'fly' ? 'ascend' : 'descend';
+    ghostMemory.recordTransmat(direction, Date.now());
     const baseFov = city.C.fov;
 
     if (direction === 'ascend') {
@@ -1175,7 +1177,7 @@ function initCityGhost(city) {
       ui.setMode(mode);
       ui.setZone(city.P?.district ? `${city.P.district} District` : nearest.zoneName);
       if (state.waypoint) ui.setWaypoint(state.waypoint, wpDist);
-      say(ghostContextLine({ mode, nearest, waypoint: state.waypoint, waypointDist: wpDist, district: city.P?.district || '' }), 'summon');
+      say(ghostContextLine({ mode, nearest, waypoint: state.waypoint, waypointDist: wpDist, district: city.P?.district || '', memory: ghostMemory, now: Date.now() }), 'summon');
     } else {
       playGhostChirp(city, 'dismiss');
     }
@@ -1272,7 +1274,7 @@ function initCityGhost(city) {
       portal.update(t, progress, tm.direction, pose.portalScale, pose.beamIntensity);
 
       // Position Ghost hovering above & projecting into the portal
-      ghostRig.root.visible = true;
+      follower.reset();ghostRig.root.visible = true;
       ghostPos.set(
         tm.portalPos.x + Math.cos(t * 2.2) * 1.15,
         tm.portalPos.y + 3.05 + Math.sin(t * 4.5) * 0.16,
@@ -1314,42 +1316,13 @@ function initCityGhost(city) {
     ghostRig.root.visible = !hide && !otherExperience && !blocked;
     if (otherExperience && state.open) { state.open = false; ui.setOpen(false); }
 
-    if (!hide&&!blocked) {
+    if(hide||blocked||otherExperience)follower.reset();
+    if (!hide&&!blocked&&!otherExperience) {
       const yaw = city.avatar.rotation.y || 0;
-      _fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
-      _right.crossVectors(_fwd, _up).normalize();
-
-      // Gentle figure-8 hover bob
-      const bobX = Math.sin(motionTime * 1.35) * 0.08;
-      const bobY = Math.sin(motionTime * 2.1) * 0.11;
-
-      if (state.open) {
-        // Glide slightly forward into frame when summoned
-        targetPos.copy(city.P.pos)
-          .addScaledVector(_right, 0.85 + bobX)
-          .addScaledVector(_fwd, 1.35)
-          .add(new THREE.Vector3(0, 1.85 + bobY, 0));
-      } else {
-        // Hover faithfully over right shoulder
-        targetPos.copy(city.P.pos)
-          .addScaledVector(_right, 0.96 + bobX)
-          .addScaledVector(_fwd, 0.25)
-          .add(new THREE.Vector3(0, 1.98 + bobY, 0));
-      }
-
-      if (!ghostPosInitialized || ghostPos.distanceTo(targetPos) > 25) {
-        ghostPos.copy(targetPos);
-        ghostVel.set(0, 0, 0);
-        ghostPosInitialized = true;
-      } else {
-        const clampedDt = Math.min(Math.max(dt, 0.001), 0.06);
-        const stiffness = state.open ? 42 : 28;
-        const damping = 9.5;
-        ghostVel.x += ((targetPos.x - ghostPos.x) * stiffness - ghostVel.x * damping) * clampedDt;
-        ghostVel.y += ((targetPos.y - ghostPos.y) * stiffness - ghostVel.y * damping) * clampedDt;
-        ghostVel.z += ((targetPos.z - ghostPos.z) * stiffness - ghostVel.z * damping) * clampedDt;
-        ghostPos.addScaledVector(ghostVel, clampedDt);
-      }
+      const follow=follower.step({player:city.P.pos,yaw,dt,time:motionTime,open:state.open,reducedMotion:prefersReducedMotion()});
+      if(!follow){ghostRig.root.visible=false;return;}
+      ghostPos.set(follow.pos.x,follow.pos.y,follow.pos.z);
+      _fwd.set(-Math.sin(follow.heading),0,-Math.cos(follow.heading));
 
       ghostRig.root.position.copy(ghostPos);
 
@@ -1380,9 +1353,15 @@ function initCityGhost(city) {
         ui.setWaypoint(state.waypoint, dist);
         if (dist <= WAYPOINT_ARRIVAL_RADIUS) {
           const arrived = state.waypoint;
+          ghostMemory.recordVisit(arrived.id, Date.now(), { force: true });
           clearWaypoint(true);
           say(`Arrived at ${arrived.name}. ${arrived.tip}`, 'arrive');
         }
+      }
+      if (now - lastVisitSync > 1500) {
+        lastVisitSync = now;
+        const nearNow = findNearestLandmark(getPlayerPos(), state.landmarks);
+        if (nearNow?.inside && nearNow.landmark?.id) ghostMemory.recordVisit(nearNow.landmark.id, Date.now());
       }
       if (state.open) {
         const nearest = findNearestLandmark(getPlayerPos(), state.landmarks);
@@ -1495,6 +1474,8 @@ function initCityGhost(city) {
     cancelTransmat,
     transmatTo(nextMode) { window.__setBurnModeCinematic?.(nextMode); },
     pauseTransmatAt(p) { state.pausedProgress = p; },
+    getMemory: () => ghostMemory.getSnapshot(),
+    noteNotableAction: (ev) => ghostMemory.recordNotable(ev),
     getState: () => ({
       open: state.open,
       ghostVisible: ghostRig.root.visible,

@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import * as K from './npc-takedown-core.mjs';
 import { makeInfamousCombat } from './infamous-combat.mjs';
 import { activeNpcChatAgent } from './npc-chat.mjs';
+import { getSharedPsychStore, recordPlayerAction } from './npc-psychology-core.mjs';
 import { cityNpcNavigation } from './npc-life.mjs';
 
 const Q = new URLSearchParams(location.search);
@@ -111,6 +112,15 @@ export function makeNpcTakedown({ world = () => window.__city, send = o => windo
       rec.run = window.__cityEvents?.ambulanceRun?.(d.x, d.z) || null; if (rec.run) stats.ambulances++;
     }
     if (d.by != null && d.by === self()) notify(rec.quick ? 'Knocked them out · they’ll be back on their feet' : 'Knocked out · ambulance on the way to take them to hospital', 'nko:down');
+    if (d.by != null && d.by === self()) {
+      const place = w?.P?.district || a.place || a.lifeTarget?.id || 'plaza';
+      const npcName = a.mind?.profile?.name || '';
+      try {
+        recordPlayerAction(getSharedPsychStore(), { npcId: id, npcName, kind: 'takedown', label: 'knocked me out', costLabel: rec.quick ? 'floored me' : 'sent me to the clinic', place, now: Date.now() });
+        (window.__npcPsychIncidents = window.__npcPsychIncidents || []).push({ id: 'ko:' + id + ':' + Math.floor(Date.now() / 15000), type: 'crime', label: 'a scuffle near ' + place, x: d.x, z: d.z, place, at: Date.now() });
+        window.__cityGhost?.noteNotableAction?.({ kind: 'takedown', place, summary: 'a scuffle near ' + place, at: Date.now() });
+      } catch { /* optional psychology hook */ }
+    }
   }
   function release(rec) {
     const a = rec.a;

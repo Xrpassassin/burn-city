@@ -815,10 +815,15 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
   function initUi(){
     if (!ui) { ui = scorecard(start,() => lineup(true), feed, () => !!loaded, (finish,outfit)=>{if(!running){selectedFinish=finish;selectedOutfit=outfit;lineup();}}, preview, sound, companion, xp=>{trainingXP=xp;lineup();}, openRace,(owned,xp)=>{ownedBird=owned;trainingXP=xp;lineup();},()=>openYard(false)); trainingXP=ui.training?.xp(); lineup(); }
   }
-  function openFlock(){
+  function openFlock(intent){
+    if(!preview)return false;
     open();
     const flock=ui.dialog.querySelector('[data-roost-flock]');
-    if(flock&&!flock.hidden){flock.open=true;flock.querySelector('summary')?.focus();flock.scrollIntoView({block:'nearest'});}
+    if(!flock||flock.hidden)return false;
+    flock.open=true;
+    ui.owned?.browse?.(intent);
+    flock.querySelector('summary')?.focus({preventScroll:true});flock.scrollIntoView({block:intent==='buy'||intent==='upgrade'?'start':'nearest'});
+    return true;
   }
   function open() {
     initUi();
@@ -827,5 +832,5 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
     loadBirds();
   }
   lineup();
-  return { ring, open, openRace, openYard, update, updateCompanion, interactCompanion };
+  return { ring, open, openFlock, openRace, openYard, update, updateCompanion, interactCompanion };
 }

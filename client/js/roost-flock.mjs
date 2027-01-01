@@ -372,5 +372,5 @@ export function mountRoostFlock({host,onSelect,getXp=()=>({})}){
   input.addEventListener('change',()=>{if(!current||buyMode)return;draft={...draft,[input.dataset.lookSlider]:Number(input.value)};paintShop();});
  }
  host.addEventListener('toggle',syncStageRun);
- return {refresh,snapshot:()=>auth===session()?current:null};
+ return {refresh,browse(intent){if(intent==='buy')selectTab(BUY_TAB);else if(intent==='upgrade'){buyMode=false;paintShop();}},snapshot:()=>auth===session()?current:null};
 }

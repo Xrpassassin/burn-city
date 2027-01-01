@@ -435,5 +435,7 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
     if (distance < (low ? 85 : 120)) moveDeckCrew(crewBatches, elapsed, music);
   }
   return { root, site, berth, pirates, characters, interact, update,
-    roostArrival: { x: roost.x, z: roost.z, face: toWorld(ringX, Y, ringZ) }, openChickenRun:chickenArena.openRace, openExhibition:chickenArena.open, openTrainingYard:chickenArena.openYard, blocksBoat: (x, z) => partyBargeBlocksBoat(berth, x, z) };
+    roostArrival: { x: roost.x, z: roost.z, face: toWorld(ringX, Y, ringZ) },
+    openFlockAt(pos,intent){if(!pos||!['buy','upgrade'].includes(intent)||window.__city?.getMode()!=='explore'||Math.abs(pos.y-Y)>1.25||Math.hypot(pos.x-roost.x,pos.z-roost.z)>=2.9)return false;return chickenArena.openFlock(intent);},
+    openChickenRun:chickenArena.openRace, openExhibition:chickenArena.open, openTrainingYard:chickenArena.openYard, blocksBoat: (x, z) => partyBargeBlocksBoat(berth, x, z) };
 }

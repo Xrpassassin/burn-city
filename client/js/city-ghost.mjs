@@ -8,6 +8,7 @@
 //     with counter-rotating runic-hex ground portal, vertical light pillar, rising/descending motes,
 //     avatar dissolve/materialize, smooth camera sweep, and procedural Web Audio chimes/swells.
 import * as THREE from 'three';
+import {ghostConciergeAction,ghostConciergeIntent} from './city-ghost-concierge.mjs';
 import {
   TRANSMAT_DURATION_MS,
   TRANSMAT_DROP_DURATION_MS,
@@ -21,6 +22,7 @@ import {
   computeTransmatPose,
   shouldHideGhost,
   createGhostMemory,
+  createGhostFollower,
 } from './city-ghost-core.mjs';
 
 const Q = new URLSearchParams(location.search);
@@ -678,7 +680,7 @@ function computeDropSpot(city, camPos) {
 }
 
 // ---------- Diegetic HUD UI ----------
-function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, onAsk }) {
+function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, onAsk, onConfirm }) {
   const css = document.createElement('style');
   css.id = 'bcGhostStyle';
   css.textContent = `
@@ -732,6 +734,8 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
     #ghostComms .gh-wp.on{display:flex}
     #ghostComms .gh-wp button{border:none;background:rgba(255,255,255,.12);color:#fff;border-radius:6px;padding:4px 8px;font:700 11px/1 system-ui;cursor:pointer}
 
+    #ghostComms .gh-confirm{width:100%;min-height:44px;margin:0 0 9px;white-space:normal;line-height:1.25}
+    #ghostComms .gh-confirm[hidden]{display:none}
     #ghostComms .gh-acts{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:9px}
     #ghostComms .gh-act{
       flex:1 1 auto;min-height:40px;padding:0 12px;border-radius:10px;
@@ -842,6 +846,7 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
       <span id="ghWpText">Beacon: —</span>
       <button type="button" id="ghWpClear">Clear</button>
     </div>
+    <button type="button" class="gh-act pri gh-confirm" id="ghConfirm" hidden></button>
     <div class="gh-acts">
       <button type="button" class="gh-act pri" id="ghTransmat">✦ Launch Drone</button>
       <button type="button" class="gh-act" id="ghGuideToggle">◎ Guide Me</button>
@@ -863,6 +868,8 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
   const elTransmat = panel.querySelector('#ghTransmat');
   const elGuideToggle = panel.querySelector('#ghGuideToggle');
   const elDests = panel.querySelector('#ghDests');
+  const elConfirm = panel.querySelector('#ghConfirm');
+  elConfirm.addEventListener('click',e=>{e.stopPropagation();if(e.isTrusted)onConfirm();});
   const elAskForm = panel.querySelector('#ghAskForm');
   const elAskInput = panel.querySelector('#ghAskInput');
   const elClose = panel.querySelector('#ghClose');
@@ -897,6 +904,7 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
     },
     setAvailable(available){if(btn.hidden===!available)return;btn.hidden=!available;btn.style.display=available?'':'none';if(!available){panel.inert=true;panel.setAttribute('aria-hidden','true');panel.classList.remove('open');}},
     setLine(text) { if(elLine.textContent!==text)elLine.textContent = text; },
+    setConfirm(action){elConfirm.hidden=!action;elConfirm.textContent=action?.label||'';},
     setZone(text) { elZone.textContent = text; },
     setMode(mode) {
       elTransmat.textContent = mode === 'fly' ? '✦ Return to Ground' : '✦ Launch Drone';
@@ -945,6 +953,7 @@ function initCityGhost(city) {
   const state = {
     open: false,
     waypoint: null,
+    pendingAction:null,
     speakingUntil: 0,
     lastZone: '',
     landmarks: resolveGhostLandmarks({ nodes: city.N, estate: window.__estate, undercroft: window.__undercroft }),
@@ -952,15 +961,12 @@ function initCityGhost(city) {
     pausedProgress: null,
   };
 
-  // Spring-damped Ghost position & velocity
+  // Local companion visual position; movement never touches player state.
   const ghostPos = new THREE.Vector3(0, 3, 52);
-  const ghostVel = new THREE.Vector3();
-  const targetPos = new THREE.Vector3();
+  const follower=createGhostFollower();
   const lookTarget = new THREE.Vector3();
   const _fwd = new THREE.Vector3();
-  const _right = new THREE.Vector3();
-  const _up = new THREE.Vector3(0, 1, 0);
-  let ghostPosInitialized = false;
+
 
   const refreshLandmarks = () => {
     const gate=window.__homefrontDirectory?.available?city.pick.find(o=>o.userData?.kind==='experience'&&o.userData.experienceId==='zombies'&&o.userData.returnTo==='airport')?.userData:null;
@@ -988,6 +994,7 @@ function initCityGhost(city) {
 
   const setWaypoint = (id,silent=false) => {
     if(controlsBlocked())return false;
+    if(!silent){state.pendingAction=null;ui.setConfirm(null);}
     refreshLandmarks();
     const lm = state.landmarks.find((l) => l.id === id);
     if(!lm)return false;
@@ -1014,11 +1021,25 @@ function initCityGhost(city) {
   const controlsBlocked=()=>!!(sceneTakeover()||window.__exploreLock?.()||window.__npcChatOpen||document.querySelector('dialog[open]')||document.body.classList.contains('uiHudOpen'));
   const askGhost = (question) => {
     if(controlsBlocked())return;
+    state.pendingAction=null;ui.setConfirm(null);
     refreshLandmarks();
+    const action=ghostConciergeIntent(question);
+    if(action){clearWaypoint(true);state.pendingAction=action.id;ui.setConfirm(action);say(action.text,'summon');return;}
     const nearest = findNearestLandmark(getPlayerPos(), state.landmarks);
     const ans = ghostOfflineReply(question, {mode:city.getMode?.()||'orbit',nearest,waypoint:state.waypoint,landmarks:state.landmarks,memory:ghostMemory,now:Date.now()});
     if(typeof ans==='string')say(ans,'summon');
     else{if(ans.suggestWaypoint)setWaypoint(ans.suggestWaypoint,true);say(ans.text,'summon');}
+  };
+
+  const confirmConcierge=async()=>{
+    if(!state.open||controlsBlocked()||state.transmat)return;
+    const action=ghostConciergeAction(state.pendingAction);
+    state.pendingAction=null;ui.setConfirm(null);
+    if(!action)return;
+    clearWaypoint(true);setOpen(false);
+    try{const ok=await window.__ghostCityConcierge?.open(action.id,()=>!controlsBlocked()&&!state.transmat);
+      if(!ok&&!controlsBlocked()){setOpen(true);say('That destination is unavailable right now. Try again when the city is ready.');}
+    }catch{if(!controlsBlocked()){setOpen(true);say('I could not open that destination. Nothing was purchased.');}}
   };
 
   const cancelTransmat = () => {
@@ -1126,6 +1147,7 @@ function initCityGhost(city) {
 
   const triggerTransmatAction = () => {
     if(controlsBlocked())return;
+    state.pendingAction=null;ui.setConfirm(null);
     if(state.transmat){cancelTransmat();say('Transmat canceled. Standing by.');return;}
     const mode = city.getMode?.() || 'orbit';
     const next = mode === 'fly' ? 'explore' : 'fly';
@@ -1143,6 +1165,7 @@ function initCityGhost(city) {
     if(next&&controlsBlocked())return;
     if (next === state.open) return;
     state.open = next;
+    if(!next){state.pendingAction=null;ui.setConfirm(null);}
     ui.setOpen(next);
     if (next) {
       refreshLandmarks();
@@ -1166,6 +1189,7 @@ function initCityGhost(city) {
     onPickWaypoint: (id) => setWaypoint(id),
     onClearWaypoint: () => clearWaypoint(false),
     onAsk: (text) => askGhost(text),
+    onConfirm:confirmConcierge,
   });
   refreshLandmarks();
 
@@ -1199,7 +1223,7 @@ function initCityGhost(city) {
     const motionTime=prefersReducedMotion()?0:t;
 
     const blocked=controlsBlocked();
-    if(blocked&&state.open){state.open=false;ui.setOpen(false);}
+    if(blocked&&state.open){state.open=false;state.pendingAction=null;ui.setConfirm(null);ui.setOpen(false);}
     if(blocked&&state.transmat)cancelTransmat();
     if(sceneTakeover()&&state.waypoint)clearWaypoint(true);
     ui.setAvailable(!blocked);
@@ -1250,7 +1274,7 @@ function initCityGhost(city) {
       portal.update(t, progress, tm.direction, pose.portalScale, pose.beamIntensity);
 
       // Position Ghost hovering above & projecting into the portal
-      ghostRig.root.visible = true;
+      follower.reset();ghostRig.root.visible = true;
       ghostPos.set(
         tm.portalPos.x + Math.cos(t * 2.2) * 1.15,
         tm.portalPos.y + 3.05 + Math.sin(t * 4.5) * 0.16,
@@ -1292,42 +1316,13 @@ function initCityGhost(city) {
     ghostRig.root.visible = !hide && !otherExperience && !blocked;
     if (otherExperience && state.open) { state.open = false; ui.setOpen(false); }
 
-    if (!hide&&!blocked) {
+    if(hide||blocked||otherExperience)follower.reset();
+    if (!hide&&!blocked&&!otherExperience) {
       const yaw = city.avatar.rotation.y || 0;
-      _fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
-      _right.crossVectors(_fwd, _up).normalize();
-
-      // Gentle figure-8 hover bob
-      const bobX = Math.sin(motionTime * 1.35) * 0.08;
-      const bobY = Math.sin(motionTime * 2.1) * 0.11;
-
-      if (state.open) {
-        // Glide slightly forward into frame when summoned
-        targetPos.copy(city.P.pos)
-          .addScaledVector(_right, 0.85 + bobX)
-          .addScaledVector(_fwd, 1.35)
-          .add(new THREE.Vector3(0, 1.85 + bobY, 0));
-      } else {
-        // Hover faithfully over right shoulder
-        targetPos.copy(city.P.pos)
-          .addScaledVector(_right, 0.96 + bobX)
-          .addScaledVector(_fwd, 0.25)
-          .add(new THREE.Vector3(0, 1.98 + bobY, 0));
-      }
-
-      if (!ghostPosInitialized || ghostPos.distanceTo(targetPos) > 25) {
-        ghostPos.copy(targetPos);
-        ghostVel.set(0, 0, 0);
-        ghostPosInitialized = true;
-      } else {
-        const clampedDt = Math.min(Math.max(dt, 0.001), 0.06);
-        const stiffness = state.open ? 42 : 28;
-        const damping = 9.5;
-        ghostVel.x += ((targetPos.x - ghostPos.x) * stiffness - ghostVel.x * damping) * clampedDt;
-        ghostVel.y += ((targetPos.y - ghostPos.y) * stiffness - ghostVel.y * damping) * clampedDt;
-        ghostVel.z += ((targetPos.z - ghostPos.z) * stiffness - ghostVel.z * damping) * clampedDt;
-        ghostPos.addScaledVector(ghostVel, clampedDt);
-      }
+      const follow=follower.step({player:city.P.pos,yaw,dt,time:motionTime,open:state.open,reducedMotion:prefersReducedMotion()});
+      if(!follow){ghostRig.root.visible=false;return;}
+      ghostPos.set(follow.pos.x,follow.pos.y,follow.pos.z);
+      _fwd.set(-Math.sin(follow.heading),0,-Math.cos(follow.heading));
 
       ghostRig.root.position.copy(ghostPos);
 

@@ -236,6 +236,9 @@ export function ghostOfflineReply(question, context = {}) {
   }
   if (!q) return ghostContextLine(context);
 
+  if (/\b(chicken|chickens|flock|roost|kyc3)\b/.test(q)){
+    return {text:'The Roost has the chicken shop and your owned flock. Ask me to buy a chicken or upgrade my chicken to open the right screen. Review the actual BLACK or KYC3 price there; free practice is also available.'};
+  }
   const route=id=>landmarks.some(l=>l.id===id&&l.navigable!==false&&Number.isFinite(l.x)&&Number.isFinite(l.z))?{suggestWaypoint:id}:{};
   if (/\b(amm|liquidity|pool|locked|market cap|ledger|xrpl|token supply)\b/.test(q)&&!/\b(where|take me|navigate|waypoint|beacon)\b/.test(q)){
     return {text:'Tower sizes reflect XRPL market data; glowing rails represent AMM liquidity. Gold accents identify verified locked liquidity. Inspect a tower or rail for current figures.'};
@@ -521,4 +524,48 @@ export function createGhostMemory({ storage = null, key = GHOST_MEMORY_KEY } = {
     recentNotable,
     getSnapshot,
   };
+}
+
+// Local visual follower only: actual player displacement drives a gentle
+// trailing hover. No input, collider, server state, or movement mutation.
+export function createGhostFollower(){
+  const pos={x:0,y:0,z:0},previous={x:0,y:0,z:0};
+  let ready=false,heading=0,speed=0;
+  const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+  const result={pos,heading:0,speed:0};
+  return Object.freeze({
+    reset(){ready=false;speed=0;},
+    step({player,yaw=0,dt=.016,time=0,open=false,reducedMotion=false}={}){
+      if(!player||![player.x,player.y,player.z,yaw,dt,time].every(Number.isFinite)){ready=false;return null;}
+      const step=clamp(dt,.001,.06),dx=player.x-previous.x,dz=player.z-previous.z,dy=player.y-previous.y;
+      const displacement=Math.hypot(dx,dz),jump=!ready||displacement>7.5||Math.abs(dy)>5;
+      const measured=jump?0:clamp(displacement/step,0,14);
+      if(jump){heading=yaw;speed=0;}
+      else{
+        speed+=(measured-speed)*(-Math.expm1(-7*step));
+        const targetYaw=displacement>.002&&measured>.35?Math.atan2(-dx,-dz):yaw;
+        const delta=Math.atan2(Math.sin(targetYaw-heading),Math.cos(targetYaw-heading));
+        heading+=delta*(-Math.expm1(-(measured>.35?8:3)*step));
+      }
+      // Preserve the conversational pose. At rest be beside, while walking
+      // trail farther behind. Gentle hover can be suppressed independently.
+      const angle=open?yaw:heading,fx=-Math.sin(angle),fz=-Math.cos(angle);
+      const bobX=reducedMotion?0:Math.sin(time*1.35)*.08,bobY=reducedMotion?0:Math.sin(time*2.1)*.11;
+      const side=(open ? .85 : 1.18)+bobX,forward=open?1.35:-(.55+Math.min(.85,speed*.10));
+      const tx=player.x-fz*side+fx*forward,tz=player.z+fx*side+fz*forward,ty=player.y+(open?1.85:1.95)+bobY;
+      if(jump){pos.x=tx;pos.y=ty;pos.z=tz;ready=true;}
+      else{
+        const gap=Math.hypot(tx-pos.x,tz-pos.z),rate=open?10:4.8+Math.min(4.2,Math.max(0,(gap-.7)*2.1));
+        const a=-Math.expm1(-rate*step);
+        pos.x+=(tx-pos.x)*a;pos.y+=(ty-pos.y)*a;pos.z+=(tz-pos.z)*a;
+        // Keep a body-sized visual gap on fast turns and a bounded leash.
+        const ox=pos.x-player.x,oz=pos.z-player.z,d=Math.hypot(ox,oz);
+        if(d<.82){const r=Math.hypot(tx-player.x,tz-player.z)||1;pos.x=player.x+(tx-player.x)*.82/r;pos.z=player.z+(tz-player.z)*.82/r;}
+        else if(d>4.5){pos.x=player.x+ox*4.5/d;pos.z=player.z+oz*4.5/d;}
+      }
+      previous.x=player.x;previous.y=player.y;previous.z=player.z;
+      result.heading=angle;result.speed=speed;
+      return result;
+    },
+  });
 }

@@ -2,13 +2,14 @@
 // The zone lives in the City scene far above BURN City (SPACE_ORIGIN) on its own camera layer, so the City is
 // simply not drawn while you are up here and no new lights or scenes exist: the ISS / CB1 keep the City's light
 // set (their programs never recompile) and every space program is warmed with compileAsync before the switch.
-// Draws: sky 1, stars 1, sun 2, Earth 2, Moon 1, Meme Planet 1, belt 1 (instanced), speed lines 1.
+// Draws: sky 1, stars 1, sun 1 (2 with ?p2sun=0), Earth 2, Moon 1, Meme Planet 1, belt 1 (instanced), speed lines 1.
 // HUD: speed + nearest destination in the flight bar, one marker per destination (edge arrow when off-screen)
 // and one compact proximity prompt placed with the notify lane's slot picker (never mid-screen).
 import { keyNames, matchesSpaceKey, SPACE_SETTINGS_EVENT } from './space-control-settings.mjs';
 import { createSpacePromptPicker, promptId } from './space-prompt-picker.mjs';
 import * as THREE from 'three';
 import { buildMemesGlobe } from './memes-planet-globe.mjs';
+import { P2, sunTexture, labelSide, hudKeepouts, polish2Css, SKY_PAINTED_SUN } from '../space/polish2.mjs';
 import { PROMPT_AVOID, GROWS, GROW, placePromptSlot, flightRadioKey } from './space-prompt-place.mjs';
 import { BURN_CITY_BEACON, BODIES, EARTH, SPACE_ORIGIN, SUN_DIR, bodyCenter, destinations, edgeMarker, formatRange, streakAmount, chaseFov } from './space-roam-core.mjs';
 import { orbitPalette } from './chain-city.mjs';
@@ -134,6 +135,7 @@ void main(){float z=mod(aSeed.z+uT,240.)-200.;vec3 p=vec3(aSeed.x,aSeed.y,z+aSee
 }
 
 function css() {
+  polish2Css();
   const s = document.createElement('style');
   s.textContent = `body.bc-space #labels,body.bc-space .lbl,body.bc-space #minimap,body.bc-space #mm,body.bc-space .npcTag,body.bc-space .npcBub,body.bc-space .pbub,body.bc-space #rChip,body.bc-space #evbanner,body.bc-space #tourCap,body.bc-space #info,body.bc-space #tip,body.bc-space .bc-city-only{display:none!important}
 #bcSpRoam{position:fixed;inset:0;pointer-events:none;z-index:44;font:600 12px system-ui;color:#e7fbff}
@@ -181,7 +183,7 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
       const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
       const g = await new GLTFLoader().loadAsync(new URL(skybox.lo ? 'sky-deep-lo.glb' : 'sky-deep.glb', SKY_DIR).href);
       let m = null; g.scene.traverse(o => { if (o.isMesh && !m) m = o; }); if (!m?.material?.map) throw new Error('no sky mesh');
-      const geo = m.geometry.clone(); geo.scale(SKY_R, SKY_R, SKY_R); geo.computeBoundingSphere();
+      const geo = m.geometry.clone(); if (P2.sun) geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V(SKY_PAINTED_SUN.x, SKY_PAINTED_SUN.y, SKY_PAINTED_SUN.z).normalize(), SUN)); geo.scale(SKY_R, SKY_R, SKY_R); geo.computeBoundingSphere();
       const map = m.material.map; map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 1;
       try { c.R?.initTexture?.(map); } catch {}
       const old = skyMesh.material.map, oldGeo = skyMesh.geometry; skyMesh.geometry = geo; skyMesh.material.map = map; skyMesh.material.needsUpdate = false;
@@ -199,13 +201,21 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
     const stars = add(new THREE.Points(g, new THREE.PointsMaterial({ size: 1.8 * Math.min(2.5, c.R?.getPixelRatio?.() || 1), sizeAttenuation: false, vertexColors: true, fog: false, depthWrite: false })), sky);
     stars.renderOrder = -19; stars.frustumCulled = false;
   }
-  // sun: hot core + wide halo (planets occlude it: depth test on)
-  const sunCore = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture([[0, '#ffffff'], [.12, '#fff6dc'], [.3, 'rgba(255,214,140,.55)'], [1, 'rgba(255,170,80,0)']]),
-    blending: THREE.AdditiveBlending, depthWrite: false, fog: false })), sky);
-  const sunHalo = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture([[0, 'rgba(255,220,170,.5)'], [.25, 'rgba(255,170,90,.16)'], [1, 'rgba(255,120,60,0)']]),
-    blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: .8 })), sky);
-  sunCore.position.copy(SUN).multiplyScalar(SKY_R * .8); sunHalo.position.copy(sunCore.position);
-  sunCore.scale.setScalar(2600); sunHalo.scale.setScalar(13000); sunCore.renderOrder = sunHalo.renderOrder = -18;
+  // sun: hot core + wide halo (planets occlude it: depth test on). Polish pass 2 (?p2sun=0 = the two sprites): ONE sprite
+  // whose texture holds disc + corona + rays, so core and glow can't read as two objects; one draw instead of two.
+  let sunCore, sunHalo = null;
+  if (P2.sun) {
+    const tx = new THREE.CanvasTexture(sunTexture(low ? 256 : 512)); tx.colorSpace = THREE.SRGBColorSpace;
+    sunCore = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })), sky);
+    sunCore.position.copy(SUN).multiplyScalar(SKY_R * .8); sunCore.scale.setScalar(14000); sunCore.renderOrder = -18; sunCore.name = 'space_sun';
+  } else {
+    sunCore = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture([[0, '#ffffff'], [.12, '#fff6dc'], [.3, 'rgba(255,214,140,.55)'], [1, 'rgba(255,170,80,0)']]),
+      blending: THREE.AdditiveBlending, depthWrite: false, fog: false })), sky);
+    sunHalo = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture([[0, 'rgba(255,220,170,.5)'], [.25, 'rgba(255,170,90,.16)'], [1, 'rgba(255,120,60,0)']]),
+      blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: .8 })), sky);
+    sunCore.position.copy(SUN).multiplyScalar(SKY_R * .8); sunHalo.position.copy(sunCore.position);
+    sunCore.scale.setScalar(2600); sunHalo.scale.setScalar(13000); sunCore.renderOrder = sunHalo.renderOrder = -18;
+  }
 
   const at = b => V(b.x, b.y, b.z);
   // Earth (BURN City glows on top) + atmosphere shell
@@ -225,7 +235,7 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
   moon.position.copy(at(moonB)); moon.name = 'space_moon';
   // Meme Planet: the same globe the City shows (and the planet page lands on), larger, plus a soft glow
   const planetB = BODIES.find(b => b.id === 'memes-planet');
-  const globe = add(buildMemesGlobe(planetB.radius, low));
+  const globe = add(buildMemesGlobe(planetB.radius, low, P2.planet ? { detail: true, sun: SUN } : {}));
   globe.position.copy(at(planetB)); globe.quaternion.setFromUnitVectors(V(0, 1, 0), V(.3, .8, .52).normalize());
   const globeGlow = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture([[0, 'rgba(110,240,255,0)'], [.62, 'rgba(110,240,255,0)'], [.7, 'rgba(120,240,255,.35)'], [1, 'rgba(90,140,255,0)']]),
     blending: THREE.AdditiveBlending, depthWrite: false, fog: false })));
@@ -462,7 +472,8 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
       if (tmp.z < -1) { const p = proj.set(d.point.x + ORIGIN.x, d.point.y + ORIGIN.y, d.point.z + ORIGIN.z).project(C); e = edgeMarker(p.x, p.y, false); }
       else { const l = Math.hypot(tmp.x, tmp.y) || 1; e = edgeMarker(tmp.x / l * 10, tmp.y / l * 10 || -10, false); }
       const x = (e.x + 1) / 2 * vw, y = (1 - e.y) / 2 * vh;
-      const flip = e.on && x > vw - 150;   // keep the label on screen near the right edge
+      let flip = e.on && x > vw - 150;   // keep the label on screen near the right edge
+      if (P2.cq && e.on) { const side = labelSide(x, y, m.el.offsetWidth || 120, 18, vw, innerHeight, hudKeepouts()); flip = side === 'l' || (side === 'hide' && flip); m.el.classList.toggle('p2hide', side === 'hide'); }
       m.el.style.transform = `translate(${Math.round(flip ? x + 6 - m.el.offsetWidth : x - 6)}px,${Math.round(y - 6)}px)`;
       m.el.classList.toggle('flip', flip);
       m.el.classList.toggle('off', !e.on); m.el.classList.toggle('sel', d.id === selected);

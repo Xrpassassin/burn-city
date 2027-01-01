@@ -10,6 +10,7 @@ import { chooseShip } from '../js/space-last-ship.mjs';
 import { HULL_SPECS, HULL_IDS, CLASSES, CATEGORIES, CATEGORY_IDS, MODULES, CORE, CORE_SLOTS, BAR_MAX, BAR_LABEL, GOF_HANGAR_ON,
   cleanHangar, storedHangar, saveHangar, baysOf, spare, bonusFor, buyModule, sellModule, fitModule, bayFor, buyCore, card, coreTier, sellPrice } from './gof-hangar-core.mjs';
 import { createShipFx } from './gof-hangar-fx.mjs';
+import { P2 } from './polish2.mjs';
 import { loadShipModels, HULL_MODEL } from './space-ship-models.mjs';
 import { paintPortrait, shipLoTier } from './ship-portraits.mjs';
 import { SHIPYARD_ON, LINES, YARD_HULLS, yardEntry, upgradePath, specLine, tierLabel, buyHull } from './ship-yard-core.mjs';
@@ -304,7 +305,7 @@ function build() {
 
   // ---------- 3D preview: its own small renderer, only while open
   const preview = (() => {
-    let R = null, scene, cam, holder, fx, raf = 0, yaw = .6, drag = null, shown = '', models = null, cb1 = null, last = 0, lo = false;
+    let R = null, scene, cam, holder, fx, bay = null, raf = 0, yaw = .6, drag = null, shown = '', models = null, cb1 = null, last = 0, lo = false;
     function start() {
       if (R) return;
       lo = shipLoTier();   // the flight's own tier test (a touch laptop used to preview the phone mesh while flying the desktop one)
@@ -316,10 +317,48 @@ function build() {
       const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(3, 5, 4); scene.add(key);
       const rim = new THREE.DirectionalLight(0x6fd0ff, 1.4); rim.position.set(-4, 2, -5); scene.add(rim);
       holder = new THREE.Group(); scene.add(holder);
+      if (P2.hangar) bay = hangarBay(lo);   // polish pass 2 (?p2hangar=0): lit deck, contact shadow, studio reflections
       fx = createShipFx({ THREE, layer: 0, lowTier: lo }); holder.add(fx.group);
       loadShipModels({ lo }).then(x => { models = x.models; shown = ''; update(); }).catch(() => {});
       canvas.addEventListener('pointerdown', down); addEventListener('pointermove', move); addEventListener('pointerup', up);
       raf = requestAnimationFrame(tick);
+    }
+    // the bay: a dark metal deck disc with a glowing pad ring + radial grid, a soft contact shadow under the hull, ACES tone
+    // mapping and a RoomEnvironment reflection map (this preview's own renderer only: nothing reaches the City/space scene)
+    function hangarBay(lo) {
+      const objs = [], texs = [];
+      R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.05;
+      let pm = null;
+      try {   // studio env: dim bay dome + a few bright panels (key, cool strips, warm floor bounce), baked once by PMREM
+        pm = new THREE.PMREMGenerator(R); const es = new THREE.Scene();
+        es.add(new THREE.Mesh(new THREE.SphereGeometry(50, 24, 12), new THREE.MeshBasicMaterial({ color: 0x0b1620, side: THREE.BackSide })));
+        const pan = (c, k, w, hh, x, y, z) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, hh), new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k), side: THREE.DoubleSide })); m.position.set(x, y, z); m.lookAt(0, 0, 0); es.add(m); };
+        pan(0xffffff, 2.2, 16, 5, 0, 30, 10); pan(0x7fd8ff, 1.4, 3, 26, -34, 8, -6); pan(0x7fd8ff, 1.4, 3, 26, 34, 8, -6); pan(0xffb070, .8, 30, 4, 0, -18, 30); pan(0xcfe8ff, .9, 20, 3, 0, 14, -40);
+        scene.environment = pm.fromScene(es, .04).texture; es.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
+      } catch { pm?.dispose(); pm = null; }
+      const cv = document.createElement('canvas'), n = lo ? 256 : 512; cv.width = cv.height = n; const g = cv.getContext('2d'), h = n / 2;
+      const rg = g.createRadialGradient(h, h, 0, h, h, h); rg.addColorStop(0, '#1a3442'); rg.addColorStop(.62, '#0c1a23'); rg.addColorStop(.9, '#071017'); rg.addColorStop(1, 'rgba(5,11,17,0)');
+      g.fillStyle = rg; g.fillRect(0, 0, n, n);
+      g.strokeStyle = 'rgba(120,210,255,.14)'; g.lineWidth = n / 512;
+      for (let r = .16; r < .9; r += .12) { g.beginPath(); g.arc(h, h, r * h, 0, Math.PI * 2); g.stroke(); }
+      for (let a = 0; a < 24; a++) { const t = a / 24 * Math.PI * 2; g.beginPath(); g.moveTo(h + Math.cos(t) * h * .16, h + Math.sin(t) * h * .16); g.lineTo(h + Math.cos(t) * h * .86, h + Math.sin(t) * h * .86); g.stroke(); }
+      g.strokeStyle = 'rgba(255,170,80,.55)'; g.lineWidth = n / 170; g.setLineDash([n / 40, n / 60]); g.beginPath(); g.arc(h, h, h * .78, 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
+      const deckT = new THREE.CanvasTexture(cv); deckT.colorSpace = THREE.SRGBColorSpace; texs.push(deckT);
+      const deck = new THREE.Mesh(new THREE.CircleGeometry(1, lo ? 48 : 96), new THREE.MeshBasicMaterial({ map: deckT, transparent: true, depthWrite: false, toneMapped: false }));
+      deck.rotation.x = -Math.PI / 2; deck.renderOrder = -2; scene.add(deck); objs.push(deck);
+      const sc = document.createElement('canvas'); sc.width = sc.height = 128; const sg = sc.getContext('2d'), sr = sg.createRadialGradient(64, 64, 0, 64, 64, 64);
+      sr.addColorStop(0, 'rgba(0,0,0,.7)'); sr.addColorStop(.55, 'rgba(0,0,0,.3)'); sr.addColorStop(1, 'rgba(0,0,0,0)'); sg.fillStyle = sr; sg.fillRect(0, 0, 128, 128);
+      const shT = new THREE.CanvasTexture(sc); texs.push(shT);
+      const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: shT, transparent: true, depthWrite: false, toneMapped: false }));
+      shadow.rotation.x = -Math.PI / 2; shadow.renderOrder = -1; scene.add(shadow); objs.push(shadow);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(.97, 1, lo ? 64 : 128), new THREE.MeshBasicMaterial({ color: 0x5fd3ff, transparent: true, opacity: .5, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+      ring.rotation.x = -Math.PI / 2; scene.add(ring); objs.push(ring);
+      let t = 0;
+      return {
+        fit(L) { const y = -L * .2; deck.position.y = y - .02; deck.scale.setScalar(L * 1.25); shadow.position.y = y; shadow.scale.set(L * .62, L * 1.05, 1); ring.position.y = y + .01; ring.scale.setScalar(L * .98); },
+        frame(dt) { t += dt; ring.material.opacity = .32 + .18 * Math.sin(t * 1.6); shadow.rotation.z = holder.rotation.y; },
+        dispose() { for (const o of objs) { scene.remove(o); o.geometry.dispose(); o.material.dispose(); } for (const x of texs) x.dispose(); scene.environment?.dispose?.(); scene.environment = null; pm?.dispose(); },
+      };
     }
     function down(e) { drag = { x: e.clientX, yaw }; }
     function move(e) { if (drag) yaw = drag.yaw + (e.clientX - drag.x) * .012; }
@@ -328,7 +367,7 @@ function build() {
       cancelAnimationFrame(raf); raf = 0;
       canvas.removeEventListener('pointerdown', down); removeEventListener('pointermove', move); removeEventListener('pointerup', up);
       if (!R) return;
-      fx?.dispose(); holder?.clear();
+      fx?.dispose(); holder?.clear(); bay?.dispose(); bay = null;
       R.dispose(); R.forceContextLoss?.(); R = null; shown = ''; fx = null;
     }
     function hullObject(id) {
@@ -351,7 +390,7 @@ function build() {
       if (shown !== key) {
         const o = hullObject(hull);
         holder.children.filter(c => c !== fx.group).forEach(c => holder.remove(c));
-        if (o) { holder.add(o); shown = key; const L = Math.max(6, o.userData.len || 14); cam.position.set(0, L * .55, L * 2.05); cam.lookAt(0, -L * .04, 0); holder.userData.len = L; }
+        if (o) { holder.add(o); shown = key; const L = Math.max(6, o.userData.len || 14); cam.position.set(0, L * .55, L * 2.05); cam.lookAt(0, -L * .04, 0); holder.userData.len = L; bay?.fit(L); }
       }
       fx.set({ boost, shieldItem, shieldTier: pm?.cat === 'shieldcap' ? pm.tier : b.shieldTier, drones: pm?.cat === 'drone' ? pm.tier : b.drones, length: holder.userData.len || 14 });
     }
@@ -364,6 +403,7 @@ function build() {
       if (!drag) yaw += dt * .35;
       holder.rotation.set(-.12, yaw, 0);
       fx.frame(dt, .55);
+      bay?.frame(dt);
       R.render(scene, cam);
     }
     return { start, stop, update, get on() { return !!R; }, info: () => R ? { programs: R.info.programs?.length || 0, calls: R.info.render.calls, hull: shown, fx: fx?.stats() } : null };

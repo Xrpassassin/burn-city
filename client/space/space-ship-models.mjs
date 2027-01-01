@@ -5,6 +5,7 @@
 // TWO shared programs: 'ship-q' (base colour map: the Quaternius hulls) and 'ship-hero' (base + emissive [+ normal on desktop]:
 // the two CC-BY hero hulls). Kill switch: ?shipmodels=0 keeps the procedural meshes from #786.
 import * as THREE from 'three';
+import { P2, WEAR, WEAR_SCALE, WEAR_VS_DECL, WEAR_VS, WEAR_FS_DECL, WEAR_FS_MAP, WEAR_FS_ROUGH } from './polish2.mjs';
 
 export const SHIP_MODELS_ON = (() => { try { return new URLSearchParams(location.search).get('shipmodels') !== '0'; } catch { return true; } })();
 export const SHIP_DIR = new URL('../assets/space/ships/', import.meta.url);
@@ -27,11 +28,19 @@ export const shipFile = lo => lo ? 'ships-lo.glb' : 'ships.glb';
 const FILL = { value: .32 };
 function fill(m, key) {
   m.fog = false; m.metalness = Math.min(m.metalness, .35); m.roughness = Math.max(m.roughness, .45);
-  m.customProgramCacheKey = () => key;
+  // polish pass 2 (?p2wear=0): hull wear (grime, streaks, scuffs) from model-space position, uniforms only, one key per program
+  const wear = P2.wear;
+  m.customProgramCacheKey = () => wear ? key + '-w' : key;
   m.onBeforeCompile = sh => {
     sh.uniforms.uShipFill = FILL;
-    sh.fragmentShader = 'uniform float uShipFill;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>',
+    let fs = sh.fragmentShader.replace('#include <emissivemap_fragment>',
       '#include <emissivemap_fragment>\n float shipRim = pow(1.0 - clamp(abs(dot(normalize(vViewPosition), normal)), 0.0, 1.0), 2.0);\n totalEmissiveRadiance += diffuseColor.rgb * uShipFill + vec3(.55, .8, 1.0) * shipRim * uShipFill * .8;');
+    if (wear) {
+      sh.uniforms.uShipWear = WEAR; sh.uniforms.uShipWearScale = WEAR_SCALE;
+      sh.vertexShader = WEAR_VS_DECL + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>' + WEAR_VS);
+      fs = WEAR_FS_DECL + fs.replace('#include <map_fragment>', '#include <map_fragment>' + WEAR_FS_MAP).replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>' + WEAR_FS_ROUGH);
+    }
+    sh.fragmentShader = 'uniform float uShipFill;\n' + fs;
   };
   return m;
 }

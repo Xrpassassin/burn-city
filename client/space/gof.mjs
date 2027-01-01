@@ -4,6 +4,7 @@
 // Draws in a system: gates 2 (one instanced ring + one instanced disc), outpost 1, rocks 1 (instanced), nebula 1 (instanced
 // sprites as one Points), mining beam 1 while mining. Programs: MeshBasic + MeshStandard flat + Points, compiled on
 // first draw. Only the active system owns rendered content. No lights added.
+import { P2, labelSide, hudKeepouts, polish2Css } from './polish2.mjs';
 import * as THREE from 'three';
 import { readFrontierSave, gofShipPlan, noteGofShip, chooseShip } from '../js/space-last-ship.mjs';
 import { SYSTEMS, STATIONS, GATE_PROMPT, DOCK_PROMPT, EQUIP, rng, hash32 } from './gof-core.mjs';
@@ -217,6 +218,7 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight
   }
 
   // ---- HUD markers (gates, outposts, field, saga) in the roam marker style
+  polish2Css();
   const hud = document.createElement('div'); hud.id = 'bcGofMarks'; hud.className = 'gofMarks'; document.body.append(hud);
   const markEls = new Map();
   function markList(f) {
@@ -239,8 +241,15 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight
       if (!e) { e = document.createElement('div'); e.className = 'sr-m gofm'; e.innerHTML = '<i></i><span></span>'; e.style.setProperty('--c', m.c); hud.append(e); markEls.set(m.id, e); }
       P3.set(m.p.x + roam.root.position.x, m.p.y + roam.root.position.y, m.p.z + roam.root.position.z).project(C);
       const behind = P3.z > 1, em = edgeMarker(P3.x, P3.y, behind), x = (em.x + 1) / 2 * vw, y = (1 - em.y) / 2 * vh;
-      e.style.transform = `translate(${Math.round(x - 6)}px,${Math.round(y - 6)}px)`; e.classList.toggle('off', !em.on); if (!em.on) e.style.setProperty('--a', (-em.angle) + 'rad');
       e.lastElementChild.textContent = `${m.name} · ${formatRange(Math.max(0, d3(f, m.p)))}`;
+      // polish pass 2 (?p2cq=0): a label (e.g. "⚑ Conquest · …") never sits under the waypoint picker / HUD chrome: flip it
+      // left of its diamond, else hide only its text (the diamond stays). Width is re-read only when the text length changes.
+      e.classList.toggle('off', !em.on); if (!em.on) e.style.setProperty('--a', (-em.angle) + 'rad');
+      let side = 'r';   // width measured only while the text shows (an .off edge marker hides it) and only when its length changes
+      if (P2.cq && em.on) { const n = e.lastElementChild.textContent.length; if (e._n !== n) { e._n = n; e._w = e.offsetWidth; } side = labelSide(x, y, e._w || 120, 16, vw, vh, hudKeepouts()); }
+      else e._n = -1;
+      e.classList.toggle('p2l', side === 'l'); e.classList.toggle('p2hide', side === 'hide');
+      e.style.transform = `translate(${Math.round(side === 'l' ? x + 6 - (e._w || 0) : x - 6)}px,${Math.round(y - 6)}px)`;
     }
     for (const [id, e] of markEls) if (!seen.has(id)) { e.remove(); markEls.delete(id); }
   }

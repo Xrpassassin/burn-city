@@ -1,6 +1,7 @@
 // Galaxy on Fire terminal (Market / Ship / Missions / Factions) + KOTOR dialogue sheet. DOM only; every action is a server
 // op (gof-net.mjs). Burn City look: amber/ember on dark glass. Phone-first: one bottom sheet, 44 px targets, scrolls inside.
 import { gofView, onGof, op, why } from './gof-net.mjs';
+import { polish2Css } from './polish2.mjs';
 import { STATIONS, SYSTEMS, GOODS, FACTIONS, WEAPON_MODS } from './gof-core.mjs';
 import { CAST, MISSIONS } from './saga-core.mjs';
 import { RACES, HOSTILE_REP } from './races-core.mjs';
@@ -66,6 +67,7 @@ body.bc-gof-ui .bcMmoTag,body.bc-gof-ui #bcSpaceHud,body.bc-gof-ui #bcSw,body.bc
 @media (max-height:600px){.gofDlg::before,.gofDlg::after{height:3vh}.gofDlg .holo{width:84px;height:96px;top:calc(3vh + 4px)}.gofDlg .box{bottom:calc(3vh + 4px);max-height:78vh;font-size:13.5px;padding:8px 10px}.gofDlg ol{gap:4px}.gofDlg li button{font-size:13px;padding:5px 8px}.gofDlg .say{margin-bottom:6px}.gofDlg .meter{margin-top:6px}}
 `;
   document.head.append(s);
+  polish2Css();   // pass-2 terminal look + short-landscape sheet height (after the base sheet CSS so it wins ties)
 }
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };

@@ -1,3 +1,4 @@
+import { guardStorage } from '../js/safe-save-core.mjs';   // validated saves + backup slot (Jan 1, 2027)
 // Galaxy on Fire 2-style outfitting bay (rules only, no DOM / three). Built ON the Orbital Frontier economy: credits,
 // hulls and the four core systems (weapon, shield, booster, mining laser) are the frontier save's items
 // (pilot-market.mjs ITEMS, fitted with fitItem). This module adds per-hull specs (armor, handling, weapon hardpoints,
@@ -114,11 +115,13 @@ export function bonusFor(h, hull) {
 // pilot-market numbers stay exactly as before outside the browser and with ?gofhangar=0.
 let cacheRaw, cacheH = null;
 export function storedHangar(storage = globalThis.localStorage) {
+  storage = guardStorage(storage);
   if (!storage) return null;
   try { const raw = storage.getItem(HANGAR_KEY); if (raw !== cacheRaw) { cacheRaw = raw; cacheH = cleanHangar(raw ? JSON.parse(raw) : null); } } catch { cacheH = cacheH || defaultHangar(); }
   return cacheH;
 }
 export function saveHangar(h, storage = globalThis.localStorage) {
+  storage = guardStorage(storage);
   const c = cleanHangar(h); try { storage?.setItem(HANGAR_KEY, JSON.stringify(c)); } catch {} return c;
 }
 export function storedBonus(hull, storage) { if (!GOF_HANGAR_ON) return null; const h = storedHangar(storage); return h ? bonusFor(h, hull) : null; }

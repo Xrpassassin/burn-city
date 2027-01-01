@@ -1,4 +1,5 @@
 import { FRONTIER_SAVE, readFrontierSave, markFlown, preserveFlown, chooseShip, savedChoice } from '../js/space-last-ship.mjs';
+import { guardStorage } from '../js/safe-save-core.mjs';   // validated saves + backup slot (Jan 1, 2027)
 import * as THREE from 'three';
 import { ITEMS, STATIONS, createMarketState, getStationQuote, tradeAtStation, fitItem, getShipStats } from './pilot-market.mjs';
 import { CREW_ROSTER, CREW_SKILLS, CREW_ORDERS, createWing, hirePilot, setWingOrder, awardWingXp, unlockPilotSkill,
@@ -110,7 +111,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
   let task = null, drill = null, drillSeed = 0, notice = 'Select a destination or let the flight assist fly the approach.', elapsed = 0, updateIn = 0, lastMenuFocus = null;
   const remaining = Object.fromEntries(SITES.filter(s => s.kind === 'ore').map(s => [s.id, { units: s.units, back: 0 }]));
   const enemies = Object.fromEntries(SITES.filter(s => s.kind === 'hostile').map(s => [s.id, { hull: s.hull, back: 0 }]));
-  const store = () => { try { localStorage.setItem(FRONTIER_SAVE, JSON.stringify(preserveFlown(readFrontierSave(localStorage),market,wing))); } catch {} };
+  const store = () => { try { guardStorage(localStorage).setItem(FRONTIER_SAVE, JSON.stringify(preserveFlown(readFrontierSave(localStorage),market,wing))); } catch {} };
   let loggedHull = null;
   const setMarket = result => {
     if (!result.ok) { notice = result.reason || 'Station declined this transaction.'; return false; }

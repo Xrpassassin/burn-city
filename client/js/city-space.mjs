@@ -943,6 +943,7 @@ function init() {
         status('CINDER BATTERY · Intercepted', 'Emergency landing engaged');
         if (!fs.intercepted) {
           fs.intercepted = true;
+          cinder?.presentBurst?.(); // Existing cinematic cue; no change to game logic.
           engine.material.color.setHex(0xff913b);
           const banner = $('bcSpStatus');
           if (!reducedMotion.matches) {

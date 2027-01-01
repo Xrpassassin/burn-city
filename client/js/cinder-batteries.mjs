@@ -1,10 +1,9 @@
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { buildCinderBatteryArt,createCinderFoley,buildCinderSkyArt } from './cinder-battery-presentation.mjs';
 import { CINDER_CYCLE, cinderSample } from './cinder-batteries-core.mjs';
 
 import { createChallengeHud } from './cinder-batteries-challenge.mjs';
 import { createCinderAssist } from './cinder-batteries-assist.mjs';
 
-const DISH = new URL('../arena/assets/cosmo/kenney-satelliteDish.glb', import.meta.url);
 const POLL_MS = 24000;
 const SHAPES = [[-42, 190, -38], [27, 231, -65], [62, 164, -16]];
 const clamp = p => Math.max(0, Math.min(1, p));
@@ -46,49 +45,38 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
       }
     } catch { /* no active cue when the last one expires */ } finally { pending = false; }
   };
-  let station = null;
+  let station = null,burstAt=-Infinity,traceWasVisible=false,presentationCount=0;
+  const foley=createCinderFoley({clock});
   const mountStation = () => {
-    const body = new THREE.Group(), hinge = new THREE.Group();
+    const body = new THREE.Group(), hinge = new THREE.Group(), art=buildCinderBatteryArt(THREE);
     body.name = 'Cinder Battery · Airport';
     body.position.set(ground.x, ground.y, ground.z);
-    body.add(hinge);
-    parent.add(body);
-    const plate = new THREE.MeshStandardMaterial({ color: 0x536b7b, roughness: .72 });
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 5, .85, 8), plate);
-    base.position.y = .425; body.add(base);
-    const lamp = new THREE.Mesh(new THREE.BoxGeometry(2.1, .16, .15),
-      new THREE.MeshBasicMaterial({ color: 0x86eada }));
-    lamp.position.set(0, .57, 4.49); body.add(lamp);
-    hinge.position.y = 1.5;
-    hinge.rotation.x = .22;
-    const carrier = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 0), plate);
-    carrier.scale.set(2.6, .65, 2.6); hinge.add(carrier);
-    let model = false;
-    // Kenney Space Kit / CC0. The existing dish is a fictional debris emitter.
-    new GLTFLoader().load(DISH.href, ({ scene: dish }) => {
-      dish.scale.setScalar(6); hinge.add(dish); carrier.visible = false; model = true;
-    }, undefined, () => {});
-    return { body, hinge, get model() { return model; } };
+    body.add(art.fixed,hinge);hinge.add(art.moving);parent.add(body);
+    hinge.position.y=1.5;hinge.rotation.x=.22;
+    return {body,hinge,art,model:true};
   };
+  // A local cosmetic scene cue only. Never called by or fed into an
+  // authorization check, target resolver, hit calculation or reward.
+  const presentBurst=()=>{if(document.hidden)return false;burstAt=clock();presentationCount++;foley.trigger();return true;};
   const mount = () => {
     const root = new THREE.Group(); root.name = 'Cinder Batteries'; parent.add(root);
     const stone = new THREE.IcosahedronGeometry(1, 0);
-    const streakGeo = new THREE.CylinderGeometry(.22, .54, 1, 5);
-    const lit = new THREE.MeshBasicMaterial({ color: 0xffac59, toneMapped: false, fog: false });
     const ember = new THREE.MeshBasicMaterial({ color: 0xff7a43, toneMapped: false, fog: false });
     const pulse = new THREE.MeshBasicMaterial({ color: 0xffe4aa, transparent: true, depthWrite: false, toneMapped: false, fog: false });
     const flash = new THREE.Mesh(stone, pulse); root.add(flash);
-    const traces = [0, 1, 2].map(() => { const m = new THREE.Mesh(streakGeo, lit); root.add(m); return m; });
+    const sky=buildCinderSkyArt(THREE), traces=sky.traces; traces.forEach(m=>root.add(m));
     const chunks = [0, 1, 2].map(() => { const m = new THREE.Mesh(stone, ember); root.add(m); return m; });
+    root.add(sky.sparks);
     const aim = new THREE.Vector3(), anchor = new THREE.Vector3(), point = new THREE.Vector3(), axis = new THREE.Vector3(0, 1, 0);
-    return { root, flash, traces, chunks, aim, anchor, point, axis, pulse };
+    return { root, flash, traces, chunks, aim, anchor, point, axis, pulse, sky };
   };
   function frame(view, nearCity = false, nearAirport = true) {
-    const showStation = view === 'street' && nearAirport && !document.hidden;
-    if (showStation && !station) station = mountStation();
-    if (station) station.body.visible = showStation;
+    const tick=clock(),age=tick-burstAt,burst=age>=0&&age<520&&!document.hidden,
+      showStation = (view === 'street' && nearAirport || burst) && !document.hidden;
+    if (showStation && !station) station=mountStation();
+    if(station){station.body.visible=showStation;station.art.setBurst(burst?(1-age/520):0,matchMedia('(prefers-reduced-motion: reduce)').matches);}
+    foley.update();
     if (!eventsEnabled) return;
-    const tick = clock();
     if (view !== 'orbit') challenge.frame(false, tick);
     if (view && !document.hidden && !pending && tick >= next) void pull(tick);
     const t = tick + offset, present = view && !document.hidden && tick < lease;
@@ -104,11 +92,11 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
       if (announced !== wave) { announced = wave; notify?.(`Orbital debris inbound · ${sample.district} defense ${(sample.rate / 10000).toFixed(4)}%`); }
     }
     if (!sample) {
-      if (pack) pack.root.visible = false;
+      if (pack) {pack.root.visible = false;pack.sky.setBreakup(false,0);}traceWasVisible=false;
       if (showStation) station.hinge.rotation.set(.22, 0, 0);
       return;
     }
-    const a = pack || (pack = mount()), { root, flash, traces, chunks, aim, anchor, point, axis, pulse } = a;
+    const a = pack || (pack = mount()), { root, flash, traces, chunks, aim, anchor, point, axis, pulse,sky } = a;
     const far = view === 'orbit', absorbs = sample.district !== 'BURN';
     const origin = far ? orbit : (absorbs ? districtPos?.(sample.district) || ground : ground);
     root.visible = true; root.position.set(origin.x, origin.y, origin.z); root.scale.setScalar(far ? 2.6 : 1);
@@ -148,8 +136,12 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
       c.rotation.set(calm?0:p*(i+2),calm?0:p*3,0);
       anchor.set(0,4,0);
     }
+    const traceVisible=showStation&&!absorbs&&traces.some(m=>m.visible);
+    if(traceVisible&&!traceWasVisible)foley.trigger();traceWasVisible=traceVisible;
+    const visualFade=clamp((p-hit)/(1-hit));
+    sky.sparks.position.copy(point);sky.setBreakup(reached&&!absorbs,visualFade,calm);
     flash.visible=reached;
     if (reached) { const fade=clamp((p-hit)/(1-hit)); flash.position.copy(point); flash.scale.setScalar(calm?6:4+15*fade); pulse.opacity=(calm?.54:.8)*(1-fade); }
   }
-  return { frame, towerFrame: inZone => eventsEnabled && challenge.frame(inZone, clock()), acceptCityContact: () => eventsEnabled && challenge.contact(true, clock()), stats: () => ({ last, challenge: challenge.phase(), model: station?.model ?? false, landmark: station?.body.visible ?? false, allocated: !!pack, visible: pack?.root.visible ?? false }) };
+  return { frame,presentBurst, towerFrame: inZone => eventsEnabled && challenge.frame(inZone, clock()), acceptCityContact: () => eventsEnabled && challenge.contact(true, clock()), stats: () => ({ last, challenge: challenge.phase(), model: station?.model ?? false, landmark: station?.body.visible ?? false, allocated: !!pack, visible: pack?.root.visible ?? false, presentationCount, presentationVisible:station?.art.fx.visible??false,skyGlows:pack?.root.visible?pack.traces.filter(m=>m.visible).length:0,skySparkles:!!(pack?.root.visible&&pack.sky.sparks.visible) }) };
 }

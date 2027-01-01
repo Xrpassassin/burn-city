@@ -15,7 +15,7 @@ try {
     const p = await ctx.newPage();
     await p.goto(base+'/?mode=explore&q=low&noguide=1&noenv=1&synccompile=1&live=0&noaegis=1&spacetest=1&fleet=0&spacemmo=0&skybox=0',{waitUntil:'domcontentloaded'});
     const wait=(fn,arg)=>p.waitForFunction(fn,arg,{timeout:65000});
-    await wait(()=>window.__ready && window.__citySpace?.ready && window.__cityWanted);
+    await wait(()=>window.__ready && window.__citySpace?.ready && window.__cityWanted && window.__citySpace.cinder);
     assert.equal(await p.evaluate(()=>window.__cityScene),'xrpl');
     // Inject the Wanted reader contract; the renderer and public launch method are real.
     const launchPose = await p.evaluate(()=>window.__city.P.pos.toArray());
@@ -26,6 +26,7 @@ try {
     }));
     await wait(()=>window.__citySpace.isInfamousIntercept() && document.querySelector('#bcSpStatus')?.textContent.includes('Unauthorised launch'));
     await wait(()=>document.querySelector('#bcSpStatus')?.textContent.includes('Intercepted'));
+    assert.equal(await p.evaluate(()=>window.__citySpace.cinder().presentationCount),1,'existing game intercept invokes one cosmetic presentation');
     await wait(()=>document.querySelector('#bcSpStatus')?.textContent.includes('Emergency landing'));
     await wait(()=>window.__citySpace.state().stage==='parked');
     assert.equal(await p.evaluate(()=>window.__citySpace.isInfamousIntercept()),false);

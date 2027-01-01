@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'client/js/cinder-batteries*.mjs'
+      - 'client/js/cinder-battery-presentation*.mjs'
       - 'client/js/cinder-airport-intercept*.mjs'
       - 'client/js/city-space.mjs'
       - 'client/js/space-roam*.mjs'
@@ -23,6 +24,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - run: node --experimental-loader ./scripts/golf-three-loader.mjs --test client/js/cinder-battery-presentation.test.mjs
       - run: node --test client/js/cinder-airport-intercept.test.mjs client/js/cinder-batteries-*.test.mjs server/cinder-batteries.test.mjs server/space-capital.test.mjs client/space/space-combat-core.test.mjs
       - run: |
           npm install --no-save --ignore-scripts playwright@1.56.1

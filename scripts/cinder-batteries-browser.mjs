@@ -151,7 +151,7 @@ try {
       assert.ok(polls>=1 && polls<=5,'bounded reads');
       assert.equal(post,0);
       assert.deepEqual(faults,[]);
-      console.log(width+'×'+height+': loaded CC0 emitter, canonical beat'+(touch?', actual city-to-orbit transition matched street outcome':', district-specific absorption over the IMM tower')+', idle without opt-in');
+      console.log(width+'×'+height+': loaded original fictional game emitter, canonical beat'+(touch?', actual city-to-orbit transition matched street outcome':', district-specific absorption over the IMM tower')+', idle without opt-in');
     } finally { await ctx.close(); }
   }
 } finally { await browser.close(); }

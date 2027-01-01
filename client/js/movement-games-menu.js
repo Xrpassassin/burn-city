@@ -273,6 +273,38 @@ async function travel(k){
  if(!ok&&k!=='pirate-roost')go('explore');
  say(ok?MSG[k][0]():MSG[k][1]);
 }
+// Ghost uses the same named, source-owned travel points as this directory.
+// Guard again after asynchronous resolution; no coordinates from chat text.
+window.__ghostCityConcierge=Object.freeze({async open(id,allowed){
+ if(typeof allowed!=='function'||!allowed()||locked()||window.__estatesIslandLive?.active)return false;
+ if(id==='estates'){const a=document.getElementById('estatesPreviewLink');if(!a||new URL(a.href).origin!==location.origin||!new URL(a.href).pathname.endsWith('/estate-properties.html'))return false;a.click();return true;}
+ if(id==='games'){open();return true;}
+ if(id==='estates-visit'||id==='airport'){
+   const c=window.__city,e=window.__estate,a=window.__airport;
+   const p=id==='estates-visit'?e?.bridgeStart:a?.ready&&a.citizenPosts?.west;
+   const face=id==='estates-visit'?e?.islandEntrance:p?{x:p.x,z:p.z-8}:null;
+   if(!c||!p||![p.x,p.z].every(Number.isFinite)||!allowed())return false;
+   const y=c.groundAt?.(p.x,p.z,99);
+   if(!Number.isFinite(y)||y<0||y>1.5||c.colliders?.some(o=>o.r>0&&o.h>y+.35&&Math.hypot(o.x-p.x,o.z-p.z)<o.r+.7))return false;
+   if(id==='estates-visit'&&(!Number.isFinite(window.__deckAt?.(p.x,p.z,99))||window.__estatesIslandLive==null))return false;
+   if(id==='airport'&&e?.inLake?.(p.x,p.z))return false;
+   if(!window.__walkTo?.(p.x,p.z,face))return false;
+   say(id==='estates-visit'?'Estates bridge: walk to the gate to enter.':'Airport: choose a flight at its kiosk.');return true;
+ }
+ if(id==='golf'){const result=await window.__launchGolfPractice?.();return !!result?.ok;}
+ if(id==='homefront')return !!window.__homefrontDirectory?.open();
+ const chicken=id==='chicken-buy'||id==='chicken-upgrade',key=chicken?'pirate-roost':id;
+ if(!['fishing','boat','emberbar','undercroft','pirate-roost','chicken-run'].includes(key))return false;
+ const s=await spots[key]();
+ if(!allowed()||locked()||!s||![s.x,s.z].every(Number.isFinite)||!window.__walkTo?.(s.x,s.z,s.face))return false;
+ if(key==='undercroft')window.__undercroft?.face?.();
+ if(chicken){
+   const barge=window.__cityProps?.partyBarge;
+   if(allowed()&&barge?.openFlockAt?.(window.__city?.P?.pos,id==='chicken-buy'?'buy':'upgrade'))return true;
+   say('The Roost is here. Use the entrance and choose My flock to browse or upgrade.',true);return true;
+ }
+ say(MSG[key][0]());return true;
+}});
 const close=(focus=true)=>{panel.classList.remove('on');document.body.classList.remove('bcMenuOpen');opener.setAttribute('aria-expanded','false');if(focus)opener.focus()};
 const open=()=>{
  if(window.__estatesIslandLive?.active)return;

@@ -8,6 +8,7 @@
 //     with counter-rotating runic-hex ground portal, vertical light pillar, rising/descending motes,
 //     avatar dissolve/materialize, smooth camera sweep, and procedural Web Audio chimes/swells.
 import * as THREE from 'three';
+import {ghostConciergeAction,ghostConciergeIntent} from './city-ghost-concierge.mjs';
 import {
   TRANSMAT_DURATION_MS,
   TRANSMAT_DROP_DURATION_MS,
@@ -677,7 +678,7 @@ function computeDropSpot(city, camPos) {
 }
 
 // ---------- Diegetic HUD UI ----------
-function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, onAsk }) {
+function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, onAsk, onConfirm }) {
   const css = document.createElement('style');
   css.id = 'bcGhostStyle';
   css.textContent = `
@@ -731,6 +732,8 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
     #ghostComms .gh-wp.on{display:flex}
     #ghostComms .gh-wp button{border:none;background:rgba(255,255,255,.12);color:#fff;border-radius:6px;padding:4px 8px;font:700 11px/1 system-ui;cursor:pointer}
 
+    #ghostComms .gh-confirm{width:100%;min-height:44px;margin:0 0 9px;white-space:normal;line-height:1.25}
+    #ghostComms .gh-confirm[hidden]{display:none}
     #ghostComms .gh-acts{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:9px}
     #ghostComms .gh-act{
       flex:1 1 auto;min-height:40px;padding:0 12px;border-radius:10px;
@@ -841,6 +844,7 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
       <span id="ghWpText">Beacon: —</span>
       <button type="button" id="ghWpClear">Clear</button>
     </div>
+    <button type="button" class="gh-act pri gh-confirm" id="ghConfirm" hidden></button>
     <div class="gh-acts">
       <button type="button" class="gh-act pri" id="ghTransmat">✦ Launch Drone</button>
       <button type="button" class="gh-act" id="ghGuideToggle">◎ Guide Me</button>
@@ -862,6 +866,8 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
   const elTransmat = panel.querySelector('#ghTransmat');
   const elGuideToggle = panel.querySelector('#ghGuideToggle');
   const elDests = panel.querySelector('#ghDests');
+  const elConfirm = panel.querySelector('#ghConfirm');
+  elConfirm.addEventListener('click',e=>{e.stopPropagation();if(e.isTrusted)onConfirm();});
   const elAskForm = panel.querySelector('#ghAskForm');
   const elAskInput = panel.querySelector('#ghAskInput');
   const elClose = panel.querySelector('#ghClose');
@@ -896,6 +902,7 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
     },
     setAvailable(available){if(btn.hidden===!available)return;btn.hidden=!available;btn.style.display=available?'':'none';if(!available){panel.inert=true;panel.setAttribute('aria-hidden','true');panel.classList.remove('open');}},
     setLine(text) { if(elLine.textContent!==text)elLine.textContent = text; },
+    setConfirm(action){elConfirm.hidden=!action;elConfirm.textContent=action?.label||'';},
     setZone(text) { elZone.textContent = text; },
     setMode(mode) {
       elTransmat.textContent = mode === 'fly' ? '✦ Return to Ground' : '✦ Launch Drone';
@@ -942,6 +949,7 @@ function initCityGhost(city) {
   const state = {
     open: false,
     waypoint: null,
+    pendingAction:null,
     speakingUntil: 0,
     lastZone: '',
     landmarks: resolveGhostLandmarks({ nodes: city.N, estate: window.__estate, undercroft: window.__undercroft }),
@@ -985,6 +993,7 @@ function initCityGhost(city) {
 
   const setWaypoint = (id,silent=false) => {
     if(controlsBlocked())return false;
+    if(!silent){state.pendingAction=null;ui.setConfirm(null);}
     refreshLandmarks();
     const lm = state.landmarks.find((l) => l.id === id);
     if(!lm)return false;
@@ -1011,11 +1020,25 @@ function initCityGhost(city) {
   const controlsBlocked=()=>!!(sceneTakeover()||window.__exploreLock?.()||window.__npcChatOpen||document.querySelector('dialog[open]')||document.body.classList.contains('uiHudOpen'));
   const askGhost = (question) => {
     if(controlsBlocked())return;
+    state.pendingAction=null;ui.setConfirm(null);
     refreshLandmarks();
+    const action=ghostConciergeIntent(question);
+    if(action){clearWaypoint(true);state.pendingAction=action.id;ui.setConfirm(action);say(action.text,'summon');return;}
     const nearest = findNearestLandmark(getPlayerPos(), state.landmarks);
     const ans = ghostOfflineReply(question, {mode:city.getMode?.()||'orbit',nearest,waypoint:state.waypoint,landmarks:state.landmarks});
     if(typeof ans==='string')say(ans,'summon');
     else{if(ans.suggestWaypoint)setWaypoint(ans.suggestWaypoint,true);say(ans.text,'summon');}
+  };
+
+  const confirmConcierge=async()=>{
+    if(!state.open||controlsBlocked()||state.transmat)return;
+    const action=ghostConciergeAction(state.pendingAction);
+    state.pendingAction=null;ui.setConfirm(null);
+    if(!action)return;
+    clearWaypoint(true);setOpen(false);
+    try{const ok=await window.__ghostCityConcierge?.open(action.id,()=>!controlsBlocked()&&!state.transmat);
+      if(!ok&&!controlsBlocked()){setOpen(true);say('That destination is unavailable right now. Try again when the city is ready.');}
+    }catch{if(!controlsBlocked()){setOpen(true);say('I could not open that destination. Nothing was purchased.');}}
   };
 
   const cancelTransmat = () => {
@@ -1122,6 +1145,7 @@ function initCityGhost(city) {
 
   const triggerTransmatAction = () => {
     if(controlsBlocked())return;
+    state.pendingAction=null;ui.setConfirm(null);
     if(state.transmat){cancelTransmat();say('Transmat canceled. Standing by.');return;}
     const mode = city.getMode?.() || 'orbit';
     const next = mode === 'fly' ? 'explore' : 'fly';
@@ -1139,6 +1163,7 @@ function initCityGhost(city) {
     if(next&&controlsBlocked())return;
     if (next === state.open) return;
     state.open = next;
+    if(!next){state.pendingAction=null;ui.setConfirm(null);}
     ui.setOpen(next);
     if (next) {
       refreshLandmarks();
@@ -1162,6 +1187,7 @@ function initCityGhost(city) {
     onPickWaypoint: (id) => setWaypoint(id),
     onClearWaypoint: () => clearWaypoint(false),
     onAsk: (text) => askGhost(text),
+    onConfirm:confirmConcierge,
   });
   refreshLandmarks();
 
@@ -1195,7 +1221,7 @@ function initCityGhost(city) {
     const motionTime=prefersReducedMotion()?0:t;
 
     const blocked=controlsBlocked();
-    if(blocked&&state.open){state.open=false;ui.setOpen(false);}
+    if(blocked&&state.open){state.open=false;state.pendingAction=null;ui.setConfirm(null);ui.setOpen(false);}
     if(blocked&&state.transmat)cancelTransmat();
     if(sceneTakeover()&&state.waypoint)clearWaypoint(true);
     ui.setAvailable(!blocked);

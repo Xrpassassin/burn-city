@@ -208,6 +208,9 @@ export function ghostOfflineReply(question, context = {}) {
   const { nearest, mode = 'explore', landmarks = STATIC_LANDMARKS } = context;
   if (!q) return ghostContextLine(context);
 
+  if (/\b(chicken|chickens|flock|roost|kyc3)\b/.test(q)){
+    return {text:'The Roost has the chicken shop and your owned flock. Ask me to buy a chicken or upgrade my chicken to open the right screen. Review the actual BLACK or KYC3 price there; free practice is also available.'};
+  }
   const route=id=>landmarks.some(l=>l.id===id&&l.navigable!==false&&Number.isFinite(l.x)&&Number.isFinite(l.z))?{suggestWaypoint:id}:{};
   if (/\b(amm|liquidity|pool|locked|market cap|ledger|xrpl|token supply)\b/.test(q)&&!/\b(where|take me|navigate|waypoint|beacon)\b/.test(q)){
     return {text:'Tower sizes reflect XRPL market data; glowing rails represent AMM liquidity. Gold accents identify verified locked liquidity. Inspect a tower or rail for current figures.'};

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BURN City | Joey connection rehearsal</title>
+<style>
+  :root{color-scheme:dark}body{font:1rem system-ui;background:#17120f;color:#fff5eb;margin:1.25rem}
+  main{max-width:29rem;margin:4rem auto;padding:clamp(1rem,5vw,2rem);border:1px solid #9a6445;border-radius:1rem}
+  h1{font-size:clamp(1.4rem,6vw,2rem)}button{width:100%;min-height:48px;background:#ffb384;color:#281507;border:0;border-radius:.5rem;font:inherit;font-weight:700}
+  button:focus-visible{outline:3px solid white;outline-offset:4px}p{overflow-wrap:anywhere}
+</style>
+<main>
+  <h1>Test Joey Wallet</h1>
+  <p>Desktop extension only. This checks the connection and shows the public address. It does not sign you in, request a signature, or move funds.</p>
+  <button id="connect" type="button">Connect Joey Wallet</button>
+  <p id="result" role="status"></p>
+</main>
+<script type="module">
+  import {probeJoey} from './connection.mjs';
+  const button=document.querySelector('#connect'), result=document.querySelector('#result');
+  const copy={'missing':'Open this page on a desktop browser with the Joey extension installed.',
+    'cancelled':'Connection cancelled.','failed':'Joey did not connect. Reopen the extension and try again.',
+    'wrong-network':'Switch Joey to XRPL Mainnet, then try again.','no-account':'Joey did not return an XRPL account.'};
+  button.addEventListener('click',async()=>{
+    button.disabled=true;
+    result.textContent='Waiting for Joey…';
+    try {
+      const next=await probeJoey(window);
+      result.textContent=next.status==='connected' ? 'Joey returned '+next.address+'. Connection only; not signed in.' : copy[next.status];
+    } finally {button.disabled=false}
+  });
+</script>
+</html>

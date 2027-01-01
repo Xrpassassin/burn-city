@@ -62,6 +62,7 @@ try{
     lockDraws:window.__ammLock.draws(),
     tailFade:fades?{min:fadeMin,max:fadeMax}:null,
     ringFree:window.__ammLock.objs?.every(m=>m.geometry?.type!=='TorusGeometry')??false,
+    eligibility:window.__ammLock.view().pools.map(v=>({pair:v.pair,perm:v.perm,shown:v.shown,goldShare:v.goldShare,lockedXrp:v.lockedXrp,forever:v.forever})),
     bodyColor:window.__swirl.paths?.[0]?.b?.actCol?.getHexString?.(),
     canvas:document.querySelectorAll('canvas').length,
     loaderHidden:getComputedStyle(document.getElementById('loader')).visibility==='hidden',
@@ -77,6 +78,10 @@ try{
   assert(state.goldSegments>=state.spirals,'continuous gold tubes include rail + tower sections');
   assert(state.shareValues.some(x=>x>.8),'verified 90.5% / 100% lock fixtures create a substantial solid core');
   assert(state.shareValues.includes(0),'unverified and zero-lock pools have zero gold');
+  assert(state.eligibility.some(v=>v.perm===.1&&!v.shown&&v.goldShare===0),'verified sub-threshold % not gold, factual share retained');
+  assert(state.eligibility.some(v=>v.perm===.64&&v.lockedXrp<2500&&!v.shown&&v.goldShare===0),'verified dust pool not gold, factual share retained');
+  assert(state.eligibility.filter(v=>v.shown).every(v=>v.perm>=.15&&v.lockedXrp>=2500&&v.goldShare===v.perm),'all visible gold passes both thresholds');
+  assert(state.eligibility.filter(v=>v.forever).every(v=>v.perm>=.95&&v.shown),'strict verified certification remains distinct');
   assert.equal(state.lockDraws,2,'lock halos were removed without touching token singularities');
   assert(state.ringFree,'AMM lock renderer contains no torus halo geometry');
   assert(state.canvas>0,'real world WebGL canvas renders');
@@ -121,6 +126,24 @@ try{
   assert.equal(busy.actual,busy.expected);
   await page.waitForTimeout(400);
   await page.screenshot({path:output+'/'+process.env.AMM_BROWSER+'-'+v.name+'-crowded-tower.png',fullPage:false});
+  // Synthetic test only: a real-shaped small swap relay reaches the exact
+  // ordinary bridge before the larger-notification threshold, and no other
+  // pool. The page has all external sockets blocked above.
+  const pulse=await page.evaluate(async()=>{
+    const c=__city,b=c.bridges.find(x=>!x.minor&&x.verifiedGoldShare===0),other=c.bridges.find(x=>x!==b&&!x.minor),p=b.p;
+    const event={hash:'d'.repeat(64),amm:p.amm,xrp:.01,from:p.a,to:p.b,t:Date.now(),kind:'Payment'};
+    const send=r=>dispatchEvent(new CustomEvent('bc-amm-trades',{detail:{t:'ammx',x:[r]}}));
+    send({...event,hash:'e'.repeat(64),t:Date.now()-60000});
+    send({...event,hash:'f'.repeat(64),from:null});
+    const before=b.tradePulseAt;
+    send(event);const at=b.tradePulseAt,otherAt=other.tradePulseAt;
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    const advanced=c.U.t.value;send(event);const duplicate=b.tradePulseAt;
+    return {before:before??null,at,otherAt:otherAt??null,advanced,duplicate:duplicate??null};
+  });
+  assert.equal(pulse.before,null);assert.ok(Number.isFinite(pulse.at));assert.equal(pulse.otherAt,null);
+  assert.ok(pulse.advanced>pulse.at);assert.ok(pulse.duplicate===pulse.at||pulse.duplicate===null);
+
   // After all original geometry screenshots, exercise the actual nearby-AMM
   // relay → pushEvent → runEvent → visible native notification pipeline.
   // No XRPL transaction or wallet operation: synthetic values in this local page.

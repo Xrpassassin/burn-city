@@ -15,7 +15,7 @@ async function boot([name,w,h,mobile,q],enabled){
  await ctx.routeWebSocket('**/*',ws=>ws.close());
  await ctx.addInitScript(()=>{let seed=0x73e5a1;Math.random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296;};});
  const page=await ctx.newPage(),faults=[];page.on('pageerror',e=>faults.push(e.message));page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|THREE.WebGLProgram/i.test(m.text()))faults.push(m.text());});
- const params=new URLSearchParams({synccompile:'1',live:'0',noaegis:'1',noenv:'1',noguide:'1',shot:'1',debug:'1',locktest:'1',weather:'clear',tod:'1',q,...(mobile?{rt:'byte'}:{}),...(enabled?{railglow:'1'}:{})});
+ const params=new URLSearchParams({synccompile:'1',live:'0',noaegis:'1',noenv:'1',noguide:'1',shot:'1',debug:'1',locktest:'1',weather:'clear',tod:'1',q,...(mobile?{rt:'byte'}:{}),...(enabled?{}:{railglow:'0'})});
  await page.goto(base+'/?'+params,{waitUntil:'domcontentloaded',timeout:180000});
  await page.waitForFunction(()=>window.__ready&&window.__cityScene==='xrpl'&&window.__city?.bridges?.length>0&&window.__ammLock?.test&&window.__ammGold?.mesh&&window.__swirl?.n>0&&window.__info?.calls>0&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:180000});
  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));

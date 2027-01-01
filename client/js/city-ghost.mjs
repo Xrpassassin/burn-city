@@ -764,10 +764,20 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
     @media (max-width:700px){
       #ghostBtn .gh-kbd{display:none}
       #ghostBtn{padding:0 12px;font-size:12.5px}
-      body.touch.mExplore #ghostBtn,body.touch.mFly #ghostBtn{bottom:calc(env(safe-area-inset-bottom,0px) + 18px)}
-      body.touch.mFly #ghostBtn{bottom:calc(env(safe-area-inset-bottom,0px) + 68px)}
-      body.touch.mExplore #ghostComms{bottom:calc(env(safe-area-inset-bottom,0px) + 150px)}
-      body.touch.mFly #ghostComms{bottom:calc(env(safe-area-inset-bottom,0px) + 150px)}
+      #ghostBtn,body.mFly #ghostBtn,body.touch.mExplore #ghostBtn,body.touch.mFly #ghostBtn{
+        left:calc(env(safe-area-inset-left,0px) + 10px);right:auto;transform:none;
+        top:calc(env(safe-area-inset-top,0px) + 168px);bottom:auto;
+      }
+      #ghostComms,body.mFly #ghostComms,body.touch.mExplore #ghostComms{
+        box-sizing:border-box;width:calc(100vw - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));
+        bottom:calc(env(safe-area-inset-bottom,0px) + 184px);
+        max-height:calc(100dvh - 408px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));
+        overflow-y:auto;overscroll-behavior:contain;
+      }
+      body.touch.mFly #ghostComms,body.mFly.mFly #ghostComms{
+        bottom:calc(env(safe-area-inset-bottom,0px) + 230px);
+        max-height:calc(100dvh - 454px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));
+      }
       #ghostComms .gh-act{min-height:44px}
       #ghostComms .gh-dest{min-height:40px}
       #ghostComms .gh-close{min-width:44px;min-height:44px}
@@ -794,6 +804,8 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
 
   const panel = document.createElement('section');
   panel.id = 'ghostComms';
+  panel.setAttribute('data-gm-avoid','');
+  btn.setAttribute('data-gm-avoid','');
   panel.setAttribute('aria-label', 'Ember Ghost Comms');
   panel.innerHTML = `
     <div class="gh-hdr">

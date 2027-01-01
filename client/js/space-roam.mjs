@@ -13,6 +13,7 @@ import { PROMPT_AVOID, GROWS, GROW, placePromptSlot, flightRadioKey } from './sp
 import { BURN_CITY_BEACON, BODIES, EARTH, SPACE_ORIGIN, SUN_DIR, bodyCenter, destinations, edgeMarker, formatRange, streakAmount, chaseFov } from './space-roam-core.mjs';
 import { orbitPalette } from './chain-city.mjs';
 import { flightAudio } from '../space/flight-audio.mjs';
+import { SPACE_FX_ON, PLANET_FX, ATMO_SHELL, atmosphereFxMaterial, rockGeometry, rockFxMaterial } from '../space/space-fx.mjs';
 
 export const SPACE_LAYER = 5;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -63,16 +64,17 @@ float n3(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);
 float fbm(vec3 p,float oct){float a=.5,s=0.;for(int i=0;i<5;i++){if(float(i)>=oct)break;s+=a*n3(p);p*=2.03;a*=.5;}return s;}`;
 
 // One program for Earth and the Moon (kind/colours are uniforms, never baked into the shader text).
+const FX = SPACE_FX_ON;
 function planetMaterial(kind, oct, extra = {}) {
   return new THREE.ShaderMaterial({
     uniforms: { uSun: { value: SUN }, uKind: { value: kind }, uOct: { value: oct }, uFreq: { value: kind ? 4 : 22 }, uT: { value: 0 }, uCity: { value: V(0, 1, 0) },
       uOcean: {value:V(.008,.04,.13)}, uShore:{value:V(.02,.13,.3)},
       uTerrain:{value:V(.1,.22,.07)}, uHigh:{value:V(.4,.33,.2)},
       uCityLight:{value:V(1.,.6,.25)}, uBeacon:{value:V(1.,.45,.12)}, uBeaconSize:{value:.014}, ...extra },
-    vertexShader: `varying vec3 vN;varying vec3 vO;
-void main(){vO=normalize(position);vN=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    vertexShader: `varying vec3 vN;varying vec3 vO;${FX ? PLANET_FX.vpars : ''}
+void main(){vO=normalize(position);vN=normalize(mat3(modelMatrix)*normal);${FX ? PLANET_FX.vmain : ''}gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
     fragmentShader: `uniform vec3 uSun;uniform float uKind;uniform float uOct;uniform float uFreq;uniform float uT;uniform vec3 uCity,uOcean,uShore,uTerrain,uHigh,uCityLight,uBeacon;uniform float uBeaconSize;varying vec3 vN;varying vec3 vO;
-${NOISE}
+${NOISE}${FX ? PLANET_FX.fpars : ''}
 void main(){vec3 n=normalize(vN),o=vO;float lit=dot(n,uSun),day=smoothstep(-.15,.25,lit),sh=max(lit,0.);vec3 col;
  if(uKind<.5){
   float h=fbm(o*uFreq+vec3(4.2),uOct),land=smoothstep(.5,.535,h);
@@ -82,10 +84,10 @@ void main(){vec3 n=normalize(vN),o=vO;float lit=dot(n,uSun),day=smoothstep(-.15,
   float cl=smoothstep(.56,.78,fbm(o*uFreq*1.9+vec3(uT*.002,1.7,0.),uOct));col=mix(col,vec3(.96),cl*.65);
   col*=.03+1.15*sh;
   float city=smoothstep(.62,.74,n3(o*uFreq*30.))*land*(1.-cl);col+=uCityLight*city*(1.-day)*.8;
-  float burn=1.-smoothstep(0.,uBeaconSize,distance(o,uCity));col+=uBeacon*burn*(1.1-day*.6);
+  float burn=1.-smoothstep(0.,uBeaconSize,distance(o,uCity));col+=uBeacon*burn*(1.1-day*.6);${FX ? PLANET_FX.earth : ''}
  }else{
   float h=fbm(o*uFreq+vec3(9.1),uOct),cr=smoothstep(.55,.7,n3(o*uFreq*3.5))*.35;
-  col=mix(vec3(.26,.25,.24),vec3(.62,.6,.57),h)-cr*.25;col*=.02+1.05*sh;
+  col=mix(vec3(.26,.25,.24),vec3(.62,.6,.57),h)-cr*.25;col*=.02+1.05*sh;${FX ? PLANET_FX.moon : ''}
  }
  gl_FragColor=vec4(col,1.);
  #include <colorspace_fragment>
@@ -210,7 +212,9 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
   const earthMat = planetMaterial(0, low ? 4 : 5, {});
   const earth = add(new THREE.Mesh(new THREE.SphereGeometry(EARTH.radius, low ? 96 : 128, low ? 64 : 96), earthMat));
   earth.position.copy(at(EARTH)); earth.name = 'space_earth';
-  const atmo = add(new THREE.Mesh(new THREE.SphereGeometry(EARTH.radius * 1.012, 96, 64), atmosphereMaterial()));
+  // ?spacefx=0: the old thin fresnel shell; otherwise an analytic limb glow (space-fx.mjs) on a slightly taller shell
+  const atmo = add(FX ? new THREE.Mesh(new THREE.SphereGeometry(EARTH.radius * ATMO_SHELL, low ? 64 : 96, low ? 48 : 64), atmosphereFxMaterial(THREE, { sun: SUN, center: at(EARTH).add(ORIGIN), radius: EARTH.radius }))
+    : new THREE.Mesh(new THREE.SphereGeometry(EARTH.radius * 1.012, 96, 64), atmosphereMaterial()));
   atmo.position.copy(earth.position); atmo.renderOrder = 1;
   const cityBeacon = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture([[0, '#fff1d0'], [.2, 'rgba(255,140,40,.7)'], [1, 'rgba(255,90,20,0)']]),
     blending: THREE.AdditiveBlending, depthWrite: false, fog: false })));
@@ -230,7 +234,7 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
   const beltB = BODIES.find(b => b.id === 'belt');
   const belt = new THREE.Group(); belt.position.copy(at(beltB)); add(belt);
   const N = low ? 160 : c.TIER === 'high' ? 460 : 300;
-  const rocks = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), rockMaterial(), N);
+  const rocks = FX ? new THREE.InstancedMesh(rockGeometry(THREE, low), rockFxMaterial(THREE, { sun: SUN, low }), N) : new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), rockMaterial(), N);
   { const r = rng(3), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = V(), s = V();
     const gauss = () => (r() + r() + r() - 1.5) / 1.5;
     for (let i = 0; i < N; i++) {

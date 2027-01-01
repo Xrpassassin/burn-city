@@ -30,6 +30,7 @@ import { loadLandingBodies, departureFrom, departureBody } from './universe-flig
 import { STATION_BODY, DOCK as STATION_DOCK, dockPoint as stationDockPoint } from './burn-station-core.mjs';
 
 import { consumeOrbitReturn, orbitStorage } from '../space/orbit-return.mjs';
+import { SPACE_FX_ON, engineGlowScale } from '../space/space-fx.mjs';
 const Q = new URLSearchParams(location.search);
 const planetEnabled = Q.get('memes') !== '0';
 const PLANET_SKY = planetSkyPolicy(location.search);   // planets only from space; ?planetsky=1 = old City-sky globe (planet-sky-policy.mjs)
@@ -1141,7 +1142,7 @@ function init() {
       const nf = 1 - Math.max(0, Math.min(1, (day - .15) / .5)), nearPad = C.position.distanceTo(padTop) < 1600;
       padFx.visible = nearPad; FILL.value = .3 + .35 * nf;
       beamMat.opacity = .16 * nf; beamMesh.visible = nf > .03; poolMat.opacity = .15 + .3 * nf;
-      engine.material.opacity = fs ? 1 : .35 + .5 * nf; engine.scale.setScalar(roam?.active ? (fs?.stage === 'space' ? 5 + 7 * streakAmount(fs.space.speed) : 5) : fs && fs.stage !== 'docked' ? 16 : 7);
+      engine.material.opacity = fs ? (SPACE_FX_ON && fs.stage === 'space' ? .82 : 1) : .35 + .5 * nf; engine.scale.setScalar(roam?.active ? (fs?.stage === 'space' ? (SPACE_FX_ON ? engineGlowScale(streakAmount(fs.space.speed)) : 5 + 7 * streakAmount(fs.space.speed)) : 5) : fs && fs.stage !== 'docked' ? (SPACE_FX_ON ? 9 : 16) : 7);
       const interceptGlow = fs?.stage === 'airport-intercept' && fs.intercepted;
       if (interceptGlow) engine.scale.setScalar(21);
       beacon.material.opacity = (tNow % 1.2 < .15) ? 1 : .08;

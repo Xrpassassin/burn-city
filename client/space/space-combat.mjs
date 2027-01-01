@@ -29,6 +29,7 @@ import { foeLevel, con as conOf } from './combat-log-core.mjs';
 import { createCombatLogPanel } from './combat-log.mjs';
 import { createSpaceEggs } from './space-eggs.mjs';
 import { installHudStyle } from './space-hud-style.mjs';
+import { SPACE_FX_ON, flashMaterial, boltMaterial, boltGeometry, flashGeometry, embers } from './space-fx.mjs';
 const RACCOONS_ON = flagOn('raccoons'), ENCOUNTERS_ON = encountersOn();
 
 const MAX_ALLIES = 13, MAX_FOES = W.MAX_ENEMIES, MAX_FLASH = 40;   // 40 (was 24): AI muzzle flashes share the pool (Dec 10 2026)
@@ -122,8 +123,10 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   const inst = (g, m, n) => { const o = new THREE.InstancedMesh(g, m, n); o.count = 0; o.frustumCulled = false; o.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     o.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3); group.add(o); return o; };
   const allies = inst(geo, lit, MAX_ALLIES), foes = inst(geo, lit, MAX_FOES);
-  const boltGeo = new THREE.BoxGeometry(.9, .9, 22), bolts = inst(boltGeo, glow, W.MAX_BOLTS + 24);   // + beams (2 per beam, yours + 8 shared)
-  const flashes = inst(new THREE.IcosahedronGeometry(1, 1), glow, MAX_FLASH);
+  // ?spacefx=0: flat boxes + flat balls (the shared glow material); otherwise glowing tapered bolts + soft fireballs (space-fx.mjs), 2 programs warmed below
+  const fxLow = !!(city.MOBILE || city.TIER === 'low'), fxFlash = SPACE_FX_ON ? flashMaterial(THREE) : glow;
+  const boltGeo = SPACE_FX_ON ? boltGeometry(THREE, fxLow) : new THREE.BoxGeometry(.9, .9, 22), bolts = inst(boltGeo, SPACE_FX_ON ? boltMaterial(THREE) : glow, W.MAX_BOLTS + 24);   // + beams (2 per beam, yours + 8 shared)
+  const flashes = inst(SPACE_FX_ON ? flashGeometry(THREE, fxLow) : new THREE.IcosahedronGeometry(1, 1), fxFlash, MAX_FLASH);
   // ?tractor=0 = no wreck tractor effect (cosmetic only: no loot, credit or wallet hooks)
   const tractor = (()=>{try{return new URLSearchParams(location.search).get('tractor')!=='0';}catch{return true;}})() ? createWreckTractor({THREE, root:group, layer}) : { add(){ return false; }, frame(){}, reset(){}, stats: () => null };
   let tractorSystem;
@@ -163,6 +166,10 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   }).catch(e => { shipInfo.status = 'failed'; shipInfo.error = String(e && e.message || e).slice(0, 160); });
   const flashList = []; let muzzleN = 0;
   const flash = (at, color, size, life = .45) => { if (flashList.length >= MAX_FLASH) flashList.shift(); flashList.push({ at: { ...at }, color, size, life, t: 0 }); };
+  // kill explosions (size ≥ 18): the fireball plus ember debris flung outward (same flash pool, ≤ 5 per blast)
+  let emberSeed = 1;
+  const blast = (at, color, size, life) => { flash(at, color, size, life); if (!SPACE_FX_ON || size < 18) return;
+    for (const e of embers(size, emberSeed++, fxLow ? 3 : 5)) { if (flashList.length >= MAX_FLASH) flashList.shift(); flashList.push({ at: { x: at.x, y: at.y, z: at.z }, v: [e.dx * e.speed, e.dy * e.speed, e.dz * e.speed], color: e.color, size: e.size, life: e.life, t: 0 }); } };
   // space eggs: Space War's own lit + glow materials (no new programs), 2 instanced draws (space-eggs.mjs)
   const eggs = createSpaceEggs({ THREE, group, lit, glow, layer, hullLen: () => W.HULL_DIMS[frontier.market.ship]?.[2] || 16 });
   const clog = createCombatLogPanel();
@@ -377,7 +384,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
         const spec=W.ENEMIES[e.kind];
         logEv({k:'kill',target:spec.name,con:conOf(foeLevel(spec),W.playerLevel(save)),credits:spec.credits,mine:e.credit===true});
         if(e.credit===true)onKill({ship:{type:e.kind,faction:spec.faction},at:e,credits:spec.credits,xp:spec.xp},true);
-        else flash(e,0xffa040,26,.8);
+        else blast(e,0xffa040,26,.8);
       }
     }
   }
@@ -425,14 +432,14 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   function onKill(e,shared=false) {
     const killer = !shared && e.by != null ? b.ships.find(o => o.uid === e.by) : null, mine = shared || e.by === b.player?.uid || killer?.kind === 'wing';
     if(!shared)for (const f of killHooks) try { f({ faction: e.ship.faction, type: e.ship.type, tag: e.ship.ev || null, mine }); } catch {}
-    if (killer?.kind === 'ally') { flash(e.at, 0xffa040, 26, .8); return; }   // space Conquest militia kills: no credits/XP for you
+    if (killer?.kind === 'ally') { blast(e.at, 0xffa040, 26, .8); return; }   // space Conquest militia kills: no credits/XP for you
     setCredits(credits() + e.credits);
     const ups = b.ships.filter(s => s.kind === 'wing' && s.hull > 0);
     const before = save.troops.map(t => W.upgradeOptions(t).some(o => o.ready));
     save = W.awardKill(save, e.xp, ups.filter(s => s.troop).map(s => s.troop));
     if (ups.some(s => s.crew)) frontier.setWing(awardWingXp(frontier.wing, Math.max(1, Math.round(e.xp / 2)), 'combat'));
     say(`+${e.credits} cr · ${W.ENEMIES[e.ship.type]?.name || (e.ship.turret ? 'Flagship turret' : 'Pirate')}`);
-    flash(e.at, 0xffa040, 26, .8);
+    blast(e.at, 0xffa040, 26, .8);
     tractor.add(e.at);
     const lv = W.playerLevel(save);
     if (lv > lastLevel) { notify(`Level ${lv}` + (W.partyCap(lv) > W.partyCap(lastLevel) ? ` · squadron cap ${W.partyCap(lv)}` : ''), 'level'); lastLevel = lv; }
@@ -442,17 +449,17 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   function onWingDown(e) {
     const s = e.ship, until = now() + W.WOUND_MS;
     logEv({ k: 'down', who: s.name, raccoon: !!s.raccoon });
-    if (s.raccoon) { raccDown.set(s.rslot, now() + RACC_DOWN_MS); say(`${s.name} ejected · back in 60 s`); flash(e.at, RACC_COLOR, 18, .7); return; }
+    if (s.raccoon) { raccDown.set(s.rslot, now() + RACC_DOWN_MS); say(`${s.name} ejected · back in 60 s`); blast(e.at, RACC_COLOR, 18, .7); return; }
     if (s.troop) { const t = save.troops.find(x => x.uid === s.troop); if (t) t.wounded = until; }
     if (s.crew) save.crewWounded[s.crew] = until;
-    say(`${s.name} ejected · wounded`); flash(e.at, 0x9fe8ff, 20, .7); store();
+    say(`${s.name} ejected · wounded`); blast(e.at, 0x9fe8ff, 20, .7); store();
   }
   function onPlayerDown(e) {
     // space Conquest (space-conquest.mjs): a battle hook may take the death over (swap into a wingman / redeploy at a
     // beacon). It revives you through ev.revive/ev.takeWing; no credit penalty, no tow, the fight stays.
-    for (const h of downHooks) { let took = false; try { took = !!h(e); } catch (err) { console.warn('down hook', err); } if (took) { logEv({ k: 'dead' }); flash(e.at, 0xff6040, 40, 1); dmgAt = 0; return null; } }
+    for (const h of downHooks) { let took = false; try { took = !!h(e); } catch (err) { console.warn('down hook', err); } if (took) { logEv({ k: 'dead' }); blast(e.at, 0xff6040, 40, 1); dmgAt = 0; return null; } }
     const loss = W.deathPenalty(credits()); setCredits(credits() - loss); logEv({ k: 'dead' });
-    flash(e.at, 0xff6040, 40, 1);
+    blast(e.at, 0xff6040, 40, 1);
     clearFoes(); b.ships = b.ships.filter(s => s.kind !== 'wing'); vit = null; b.anchor = null;
     notify(`Ship lost · towed to the ISS (−${loss} cr). Wingmen regroup there.`, 'down');
     return { respawn: true };
@@ -571,7 +578,8 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     }
     bolts.count = nb;
     let nx = 0;
-    for (let i = flashList.length - 1; i >= 0; i--) { const f = flashList[i]; f.t += dt; if (f.t >= f.life) flashList.splice(i, 1); }
+    for (let i = flashList.length - 1; i >= 0; i--) { const f = flashList[i]; f.t += dt; if (f.t >= f.life) flashList.splice(i, 1); else if (f.v) { const k = Math.exp(-1.6 * f.t); f.at.x += f.v[0] * dt * k; f.at.y += f.v[1] * dt * k; f.at.z += f.v[2] * dt * k; } }
+    if (fxFlash.uniforms) fxFlash.uniforms.uT.value = tw % 1000;
     for (const f of flashList) {
       const u = f.t / f.life; M.makeScale(f.size * (.4 + u), f.size * (.4 + u), f.size * (.4 + u)); M.setPosition(f.at.x, f.at.y, f.at.z);
       flashes.setMatrixAt(nx, M); COL.setHex(f.color).multiplyScalar(1 - u); flashes.setColorAt(nx, COL); nx++;

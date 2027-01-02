@@ -174,14 +174,29 @@ export function initGhostWarp(host) {
   // bounding-sphere rejection first; run at start and under the tunnel flash only).
   const ray = new THREE.Raycaster(), _a = new THREE.Vector3(), _b = new THREE.Vector3();
   const skipObj = o => !o.visible || o.isPoints || o.isLine || o.isSprite || o === W.grp || o === rig.root || o === city.avatar;
-  const targets = () => city.S.children.filter(o => !skipObj(o));
+  // Solid meshes only (sprites/points/lines/FX skipped), gathered once per framing decision.
+  let solids = null;
+  const gatherSolids = () => {
+    const out = [];
+    for (const top of city.S.children) {
+      if (skipObj(top)) continue;
+      top.traverseVisible(o => {
+        if (!o.isMesh || o.isSprite) return;
+        const m = o.material;
+        if (!m || (Array.isArray(m) ? m.every(x => x.transparent || !x.visible) : m.transparent || !m.visible)) return;
+        out.push(o);
+      });
+    }
+    return out;
+  };
   function lineClear(from, to) {
     _a.set(from.x, from.y, from.z); _b.set(to.x, to.y, to.z).sub(_a);
     const len = _b.length(); if (len < 0.3) return true;
     ray.set(_a, _b.multiplyScalar(1 / len)); ray.camera = C; ray.near = 0.2; ray.far = len - 0.5;
+    solids ||= gatherSolids();
     let hits = [];
-    try { hits = ray.intersectObjects(targets(), true); } catch { return true; }
-    return !hits.some(h => { let o = h.object; for (; o; o = o.parent) if (skipObj(o)) return false; const m = h.object.material; return !(m && (Array.isArray(m) ? m.every(x => x.transparent || !x.visible) : m.transparent || !m.visible)); });
+    try { hits = ray.intersectObjects(solids, false); } catch { return true; }
+    return hits.length === 0;
   }
   const shotOk = (shot, subj) => camClear(shot.cam.x, shot.cam.z, shot.cam.y) && lineClear(shot.cam, subj);
   let lastFramingMs = 0;
@@ -219,11 +234,11 @@ export function initGhostWarp(host) {
     const S0 = P.pos.clone();
     const dir = pickPortalDir(S0, yaw, clearXZ);
     const O = { x: S0.x + dir.x * WARP_PORTAL_AHEAD, y: S0.y, z: S0.z + dir.z * WARP_PORTAL_AHEAD };
-    const tf = performance.now();
+    const tf = performance.now(); solids = null;
     const head = { x: S0.x, y: S0.y + 1.4, z: S0.z }, ringC = { x: O.x, y: O.y + 1.3, z: O.z };
     const rm = reduced();
     const fr = rm ? { side: 1, reach: 1 } : pickFraming((sd, k) => { const sh = warpShots({ start: S0, portal: O, dir, side: sd, reach: k }); return shotOk(sh.shotA, head) && shotOk(sh.shotA, ringC) && shotOk(sh.shotA2, ringC); });
-    lastFramingMs = performance.now() - tf;
+    lastFramingMs = performance.now() - tf; solids = null;
     const side = fr.side, reach = fr.reach;
     const shots = warpShots({ start: S0, portal: O, dir, side, reach });
     const camDir = C.getWorldDirection(new THREE.Vector3());
@@ -273,10 +288,10 @@ export function initGhostWarp(host) {
     s.D = { x: s.A.x - s.fA.x * WARP_STEP_OUT, y: s.A.y, z: s.A.z - s.fA.z * WARP_STEP_OUT };
     // Arrival framing is chosen under the opaque tunnel, so the raycasts never show as a hitch.
     const base = { start: s.S0, portal: s.O, dir: s.dir, side: s.side, reach: s.reach, arrival: s.A, arrivalPortal: s.D, arrivalDir: s.fA };
-    const tf = performance.now();
+    const tf = performance.now(); solids = null;
     const aHead = { x: s.A.x, y: s.A.y + 1.3, z: s.A.z }, dRing = { x: s.D.x, y: s.D.y + 1.3, z: s.D.z };
     const fr = s.reduced ? { side: 1, reach: 1 } : pickFraming((sd, k) => { const sh = warpShots({ ...base, arrivalSide: sd, arrivalReach: k }); return shotOk(sh.shotB, aHead) && shotOk(sh.shotB, dRing) && shotOk(sh.shotEnd, aHead); });
-    lastFramingMs += performance.now() - tf;
+    lastFramingMs += performance.now() - tf; solids = null;
     s.aSide = fr.side;
     s.shots = warpShots({ ...base, arrivalSide: fr.side, arrivalReach: fr.reach });
     // Resume the timeline right at the move (time spent awaiting the move doesn't eat the arrival).

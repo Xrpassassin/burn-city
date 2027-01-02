@@ -17,6 +17,7 @@ const MODEL_FILES = Object.freeze({
 const MODEL_AVAILABLE = Object.freeze({ thirdPerson: true, thirdPersonLod: true, firstPerson: true });
 const sources = new Map();
 const FIREKEEPER_FILES=Object.freeze({firekeeperNear:'burned-knight-local-near.glb',firekeeperFar:'burned-knight-local-far.glb'});
+const FIREKEEPER_PLAYER_FILES=Object.freeze({'firekeeper-drop-king':'firekeeper-drop-king.glb','firekeeper-kalunga':'firekeeper-kalunga.glb','firekeeper-wolf':'firekeeper-wolf.glb'});
 const firekeeperRoot=new URL('../assets/nft-avatars/prototypes/',import.meta.url);
 
 function isPhoneQuality() {
@@ -38,9 +39,9 @@ function loaderFor(variant) {
 }
 
 function loadModel(variant) {
-  if (!MODEL_AVAILABLE[variant] && !FIREKEEPER_FILES[variant]) return Promise.resolve(null);
+  if (!MODEL_AVAILABLE[variant] && !FIREKEEPER_FILES[variant] && !FIREKEEPER_PLAYER_FILES[variant]) return Promise.resolve(null);
   if (!sources.has(variant)) sources.set(variant, loaderFor(variant).loadAsync(
-    new URL(FIREKEEPER_FILES[variant]||MODEL_FILES[variant],FIREKEEPER_FILES[variant]?firekeeperRoot:assetRoot).href
+    new URL(FIREKEEPER_PLAYER_FILES[variant]||FIREKEEPER_FILES[variant]||MODEL_FILES[variant],FIREKEEPER_FILES[variant]?firekeeperRoot:assetRoot).href
   ).then(gltf => {
     const clips = new Map(gltf.animations.map(clip => [clip.name, clip]));
     let skinned = false;
@@ -113,7 +114,7 @@ export function mountDefaultPlayerAvatar(root, {
   const webShoulder = new THREE.Vector3(), webChild = new THREE.Vector3(), webDirection = new THREE.Vector3();
   const webWorld = new THREE.Quaternion(), webParent = new THREE.Quaternion(), webTurn = new THREE.Quaternion();
   const weights = { Idle: 1, Walk: 0, Run: 0, Sprint: 0, Air: 0, ...(firekeeper?{Ride:0,Sit:0}:{} ) }, target = {};
-  const using = () => firekeeper?(requestedLod?'firekeeperFar':'firekeeperNear'):(variant === 'thirdPerson' && requestedLod && MODEL_AVAILABLE.thirdPersonLod) ? 'thirdPersonLod' : variant;
+  const using = () => (typeof firekeeper === 'string' && FIREKEEPER_PLAYER_FILES[firekeeper]) ? firekeeper : firekeeper?(requestedLod?'firekeeperFar':'firekeeperNear'):(variant === 'thirdPerson' && requestedLod && MODEL_AVAILABLE.thirdPersonLod) ? 'thirdPersonLod' : variant;
 
   function releaseFirekeeperVisual(){if(!firekeeper||!visual)return;onFirekeeperVisual?.(null);const skeletons=new Set(),mats=new Set();visual.traverse(n=>{if(n.isSkinnedMesh)skeletons.add(n.skeleton);if(n.isMesh)for(const m of Array.isArray(n.material)?n.material:[n.material])mats.add(m);});mats.forEach(m=>m?.dispose?.());skeletons.forEach(sk=>sk.dispose());}
   function loadCurrent(){
@@ -142,7 +143,7 @@ export function mountDefaultPlayerAvatar(root, {
     visual = clone(asset.scene);
     cloneMaterials(visual);
     applyTint(visual, tint);
-    visual.name = firekeeper?'firekeeper-burned-knight-visual':'gas-mask-guy';
+    visual.name = typeof firekeeper === 'string' ? firekeeper + '-visual' : (firekeeper ? 'firekeeper-burned-knight-visual' : 'gas-mask-guy');
     visual.scale.setScalar(height / 1.8);
     // The exports face -Z (the shared walker's forward) since the skin bind fix (fix_bind.mjs), so
     // only the mode's yaw is applied.

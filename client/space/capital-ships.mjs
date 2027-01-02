@@ -14,23 +14,52 @@ import { CHUNKS } from './capital-core.mjs';
 // ---------- tiny mesh kit (non-indexed parts merged into one geometry) ----------
 function rng(seed) { let s = seed >>> 0 || 1; return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296); }
 const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), V = new THREE.Vector3(), S = new THREE.Vector3(), CL = new THREE.Color();
-function part(geo, col, pos, rot = [0, 0, 0], scl = [1, 1, 1]) {
+// k > 1 = an over-bright vertex colour: the ship fill adds diffuse × uShipFill as emissive, so a k≈4 ember strip still glows on
+// the night side with no extra program, uniform or light (Dreadwake trench lighting)
+function part(geo, col, pos, rot = [0, 0, 0], scl = [1, 1, 1], k = 1) {
   const g = geo.index ? geo.toNonIndexed() : geo;
   M4.compose(V.set(...pos), Q.setFromEuler(E.set(...rot)), S.set(...scl)); g.applyMatrix4(M4);
-  const n = g.attributes.position.count, c = new Float32Array(n * 3); CL.set(col);
+  const n = g.attributes.position.count, c = new Float32Array(n * 3); CL.set(col).multiplyScalar(k);
   for (let i = 0; i < n; i++) { c[i * 3] = CL.r; c[i * 3 + 1] = CL.g; c[i * 3 + 2] = CL.b; }
   g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.deleteAttribute('uv'); g.deleteAttribute('normal');
   return g;
 }
 const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
 const cyl = (r1, r2, h, n = 10) => new THREE.CylinderGeometry(r1, r2, h, n, 1);
-// a dagger wedge: nose at −Z, wide flat stern at +Z, raised spine (Star Destroyer silhouette)
+// a simple wedge (the Rusted Maw's ram prong)
 function wedge(L, W, H, Hb) {
   const N = [0, 0, -L / 2], RL = [-W / 2, 0, L / 2], RR = [W / 2, 0, L / 2], T = [0, H, L / 2], B = [0, -Hb, L / 2];
   const tri = [N, RL, T, N, T, RR, N, B, RL, N, RR, B, RL, B, T, T, B, RR, RL, T, B, RR, B, T].flat();
   // (stern drawn as two double-sided pairs so it reads from behind)
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(tri), 3)); return g;
 }
+// keep every triangle facing away from `inside(centroid)` (convex pieces: turret snapping raycasts front faces only)
+function outward(tri, inside) {
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), m = new THREE.Vector3();
+  for (let i = 0; i < tri.length; i += 9) {
+    a.fromArray(tri, i); b.fromArray(tri, i + 3); c.fromArray(tri, i + 6); n.subVectors(c, b).cross(m.subVectors(a, b));
+    m.copy(a).add(b).add(c).multiplyScalar(1 / 3);
+    if (n.dot(m.sub(inside(m))) > 0) for (let k = 0; k < 3; k++) { const t = tri[i + 3 + k]; tri[i + 3 + k] = tri[i + 6 + k]; tri[i + 6 + k] = t; }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(tri), 3)); return g;
+}
+// loft between two convex cross-sections (same point count, [x, y]) at zA and zB, capped
+function loft(A, zA, B, zB) {
+  const t = [], n = A.length, P = (s, z, i) => [s[i][0], s[i][1], z];
+  for (let i = 0; i < n; i++) { const j = (i + 1) % n; t.push(...P(A, zA, i), ...P(B, zB, i), ...P(B, zB, j), ...P(A, zA, i), ...P(B, zB, j), ...P(A, zA, j)); }
+  for (let i = 1; i < n - 1; i++) { t.push(...P(A, zA, 0), ...P(A, zA, i), ...P(A, zA, i + 1), ...P(B, zB, 0), ...P(B, zB, i), ...P(B, zB, i + 1)); }
+  const mid = s => s.reduce((o, p) => [o[0] + p[0] / n, o[1] + p[1] / n], [0, 0]), ca = mid(A), cb = mid(B);
+  return outward(t, m => { const u = Math.max(0, Math.min(1, (m.z - zA) / (zB - zA || 1))); return new THREE.Vector3(ca[0] + (cb[0] - ca[0]) * u, ca[1] + (cb[1] - ca[1]) * u, zA + (zB - zA) * u); });
+}
+// a convex polygon in the XZ plane ([x, z]) extruded from y0 to y1
+function slab(poly, y0, y1) {
+  const t = [], n = poly.length, P = (i, y) => [poly[i][0], y, poly[i][1]];
+  for (let i = 0; i < n; i++) { const j = (i + 1) % n; t.push(...P(i, y0), ...P(i, y1), ...P(j, y1), ...P(i, y0), ...P(j, y1), ...P(j, y0)); }
+  for (let i = 1; i < n - 1; i++) t.push(...P(0, y0), ...P(i, y0), ...P(i + 1, y0), ...P(0, y1), ...P(i, y1), ...P(i + 1, y1));
+  const c = poly.reduce((o, p) => [o[0] + p[0] / n, o[1] + p[1] / n], [0, 0]);
+  return outward(t, () => new THREE.Vector3(c[0], (y0 + y1) / 2, c[1]));
+}
+const hexS = (w, top, bot, cx = 0) => [[cx - w / 2, 0], [cx - w * .32, top], [cx + w * .32, top], [cx + w / 2, 0], [cx + w * .32, -bot], [cx - w * .32, -bot]];
 function merge(parts) {
   let n = 0; for (const p of parts) n += p.attributes.position.count;
   const pos = new Float32Array(n * 3), col = new Float32Array(n * 3); let o = 0;
@@ -84,21 +113,48 @@ export function charMaterial() { if (charCache) return charCache; const m = hull
 
 // ---------- the three procedural flagships ----------
 function greeble(parts, r, n, at, col) { for (let i = 0; i < n; i++) { const p = at(r()); if (!p) continue; const w = 6 + r() * 22, h = 3 + r() * 14, d = 6 + r() * 26; parts.push(part(box(w, h, d), col(r()), [p[0], p[1] + h / 2, p[2]])); } }
-function buildWedge(cap, lo) {
-  const L = cap.len, W = L * .58, H = 78, parts = [], r = rng(11), hull = 0xc4c8cf, dark = 0x8c9098, trim = 0x6d7178;
-  parts.push(part(wedge(L, W, H, 42), hull, [0, 0, 0]));
-  parts.push(part(wedge(L * .72, W * .46, H * .85, 6), 0xb5b9c0, [0, H * .35, L * .14]));                    // upper tier
-  parts.push(part(box(W * .9, 10, 30), trim, [0, -4, L / 2 - 30]));                                         // stern band
-  // stepped superstructure toward the stern + bridge tower with its two globes
-  for (const [w, h, d, z] of [[160, 34, 150, .2], [120, 30, 110, .3], [84, 28, 70, .36]]) parts.push(part(box(w, h, d), dark, [0, H * .55 + h * .5 + (z - .2) * 120, L * z]));
-  // bridge tower stands ON the top step (its top = H*.55 + 28 + .16*120 ≈ 90 m) with 3 m of overlap, so no gap shows (was ~23 m)
-  const deck = H * .55 + 28 + .16 * 120, tw = deck + 35 - 3;
-  parts.push(part(box(16, 70, 22), dark, [0, tw, L * .36])); parts.push(part(box(110, 14, 30), hull, [0, tw + 38, L * .36]));
-  for (const x of [-46, 46]) parts.push(part(new THREE.SphereGeometry(11, 10, 6), 0xd9dde4, [x, tw + 56, L * .36]));
-  for (const x of [-120, 0, 120]) parts.push(part(cyl(30, 36, 40, 12), trim, [x, 18, L / 2 + 16], [Math.PI / 2, 0, 0]));   // engine bells
+// Dreadwake-class (League flagship, Jan 2 2027): an original Infinicity/BURN silhouette. Forked twin prongs at the bow with a
+// gap between them, a narrow hex spine, clipped swept shoulders at the stern, a single raked sensor fin off-centre and an
+// ember reactor crown; charcoal hull with ember trench strips. Hardpoints, hangar and plumes stay where capital-core puts them.
+function buildDreadwake(cap, lo) {
+  const L = cap.len, parts = [], r = rng(11), hull = 0x5a5d64, plate = 0x4a4d54, dark = 0x2c2e33, gun = 0x3b3d43;
+  const EMB = 0xff6a1a, EK = 4.2, glow = (geo, pos, rot, scl) => parts.push(part(geo, EMB, pos, rot, scl, EK));
+  const H = L / 2, zs = H - 30;                                                                                  // stern face
+  // spine: hex loft from behind the prong fork to the stern (bottom meets the ventral hangar frame)
+  parts.push(part(loft(hexS(120, 44, 30), -140, hexS(200, 66, 50), zs), hull, [0, 0, 0]));
+  parts.push(part(box(26, 14, L * .5), plate, [22, 62, L * .1]));                                              // off-centre dorsal ridge
+  glow(box(4, 3, L * .46), [8, 69, L * .1]);                                                                   // ridge trench
+  // twin prongs, fork gap between them
+  for (const s of [-1, 1]) {
+    parts.push(part(loft(hexS(16, 7, 6, s * 66), -H, hexS(84, 34, 24, s * 96), -40), plate, [0, 0, 0]));
+    glow(box(3, 3, L * .36), [s * 60, 14, -H + L * .24], [0, s * -.06, 0]);                                   // inner trench
+    parts.push(part(box(30, 10, 60), dark, [s * 98, 30, -110]));
+  }
+  // clipped swept shoulders (not a delta: notched trailing edge, square tips)
+  for (const s of [-1, 1]) {
+    const poly = [[s * 80, 10], [s * 236, 170], [s * 250, 200], [s * 250, zs], [s * 80, zs]];
+    parts.push(part(slab(s > 0 ? poly : poly.slice().reverse(), -12, 22), hull, [0, 0, 0]));
+    parts.push(part(box(60, 30, 80), dark, [s * 250, 5, 250]));                                               // tip pod
+    glow(box(4, 3, 150), [s * 252, 21, 245]);
+    glow(box(150, 3, 4), [s * 165, 23, zs - 6]);                                                              // trailing trench
+  }
+  parts.push(part(slab([[236, 180], [246, 180], [246, 262], [236, 222]], 20, 72), gun, [0, 0, 0]));            // asymmetric fins
+  parts.push(part(slab([[-246, 190], [-236, 190], [-236, 230], [-246, 268]], -62, -10), gun, [0, 0, 0]));
+  // command: one raked sensor fin (off-centre) + the ember reactor crown; no tower, no domes
+  parts.push(part(box(12, 88, 80), gun, [-26, 84, L * .26], [-.55, 0, .08]));
+  glow(box(13, 4, 60), [-26, 112, L * .26 + 16], [-.55, 0, .08]);
+  parts.push(part(cyl(44, 52, 24, 6), dark, [0, 74, L * .39]));
+  parts.push(part(new THREE.TorusGeometry(40, 5, 6, lo ? 12 : 18), EMB, [0, 88, L * .39], [Math.PI / 2, 0, 0], [1, 1, 1], EK));
+  // forward halo band where the prongs meet the spine
+  parts.push(part(new THREE.TorusGeometry(140, 6, 6, lo ? 16 : 28), dark, [0, 4, -92]));
+  glow(new THREE.TorusGeometry(140, 2.2, 4, lo ? 16 : 28), [0, 4, -99]);
+  // engines (plumes in capital-battle.mjs at x = ±.17 L, 0 · y 12 · z L/2 + 30)
+  for (const x of [-122, 122]) parts.push(part(box(86, 76, 90), plate, [x, 12, zs - 30]));
+  for (const x of [-122, 0, 122]) { parts.push(part(cyl(30, 38, 40, 8), gun, [x, 12, H + 6], [Math.PI / 2, 0, 0])); glow(cyl(26, 26, 2, 8), [x, 12, H - 14], [Math.PI / 2, 0, 0]); }
   // ventral hangar frame (opening drawn by the glow layer)
-  parts.push(part(box(cap.hw + 30, 26, 26), trim, [cap.hangar[0], cap.hangar[1] + 13, cap.hangar[2] - cap.hh * .2]));   // tall enough to meet the keel (no floating plank)
-  greeble(parts, r, lo ? 40 : 110, u => { const z = -L / 2 + 60 + u * (L - 90), w = W / 2 * (z + L / 2) / L, x = (r() * 2 - 1) * w * .75, y = H * (z + L / 2) / L * (1 - Math.abs(x) / Math.max(1, w)); return [x, y - 2, z]; }, v => v < .5 ? dark : trim);
+  parts.push(part(box(cap.hw + 30, 26, 26), gun, [cap.hangar[0], cap.hangar[1] + 13, cap.hangar[2] - cap.hh * .2]));
+  greeble(parts, r, lo ? 36 : 96, u => { if (u < .55) { const z = -120 + r() * 440; return [(r() - .5) * 110, 40 + (z + 140) / 470 * 18, z]; }
+    const s = r() < .5 ? -1 : 1, z = 60 + r() * 250, x = s * (100 + r() * 120); return z > 20 + (Math.abs(x) - 80) * 1.03 ? [x, 22, z] : null; }, v => v < .45 ? dark : v < .8 ? plate : gun);
   return merge(parts);
 }
 function buildCarrier(cap, lo) {
@@ -132,13 +188,13 @@ function buildHammer(cap, lo) {
   greeble(parts, r, lo ? 30 : 80, u => { const z = -L * .2 + u * L * .55; return [(r() - .5) * 40, 30, z]; }, v => v < .5 ? bronze : dark);
   return merge(parts);
 }
-const BUILD = { 'proc:wedge': buildWedge, 'proc:carrier': buildCarrier, 'proc:hammer': buildHammer };
+const BUILD = { 'proc:dreadwake': buildDreadwake, 'proc:carrier': buildCarrier, 'proc:hammer': buildHammer };
 export const PROC_MODELS = Object.freeze(Object.keys(BUILD));
 // geometry + material for a flagship (procedural now, or the race GLB scaled to the flagship length)
 export function buildCapital(cap, { lo = false, race = null } = {}) {
   if (BUILD[cap.model]) return { geometry: BUILD[cap.model](cap, lo), material: hullMaterial(), proc: true };
   const id = cap.model.slice(4), m = race?.get(id);
-  if (!m) return { geometry: buildWedge({ ...cap, len: cap.len }, lo), material: hullMaterial(), proc: true, fallback: true };
+  if (!m) return { geometry: buildDreadwake({ ...cap, len: cap.len }, lo), material: hullMaterial(), proc: true, fallback: true };
   const g = m.geometry.clone(), k = cap.len / Math.max(1, m.length); g.scale(k, k, k); g.computeBoundingBox();
   const bb = g.boundingBox; g.translate(-(bb.min.x + bb.max.x) / 2, -(bb.min.y + bb.max.y) / 2, -(bb.min.z + bb.max.z) / 2); g.computeBoundingSphere();
   return { geometry: g, material: m.material, proc: false };

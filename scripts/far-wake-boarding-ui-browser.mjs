@@ -345,7 +345,11 @@ requestAnimationFrame(frame);
       assert.deepEqual(await page.evaluate(()=>window.__capInterior.crewVisual()),{textured:true,map:true,depthTest:true,triangles:1483,count:1,capacity:15,layer:true,fog:false});
       await page.waitForFunction(()=>document.querySelector('#bcFps .arrival').hidden);
       assert.equal(await page.locator('#bcFps .obj').textContent(),'Destroy the shield generator emitters','objective outlives arrival');
-      const exposed=await page.evaluate(()=>window.crewImageDifference());
+      // Sample until the whole body is on screen: on 4-core CI runners the first sample right after the arrival card can
+      // catch the body mid-settle (exactly {pixels:28,height:11}, Jan 2 2027, also on unrelated PRs); a real regression
+      // still fails after the 8 s poll.
+      await page.waitForFunction(()=>{const e=window.crewImageDifference(); window.__crewExposed=e; return e.pixels>=15&&e.height>=12&&e.maxDifference>=20;},null,{timeout:8000,polling:250}).catch(()=>{});
+      const exposed=await page.evaluate(()=>window.__crewExposed||window.crewImageDifference());
       assert.ok(exposed.pixels>=15&&exposed.height>=12&&exposed.maxDifference>=20,'43m full-body contrast '+JSON.stringify(exposed));
       await page.evaluate(()=>{const b=window.__capInterior; b.world().foes[0].z=-130;b.tp(0,-110,0);});
       await page.waitForFunction(()=>window.cam.position.z < -108);

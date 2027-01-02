@@ -2203,6 +2203,8 @@ function updExplore(dt){const locked=window.__exploreLock?.();
  if(dn!==P.district){P.district=dn;if(dn){const b=$('banner');b.innerHTML=`${dn} DISTRICT<small>${fmt(best.tvl)} XRP pool TVL · ${best.pools} pools${best.pro24h!=null?' · 24h '+pct(best.pro24h):''}</small>`;b.style.color='#'+best.col.getHexString();b.style.textShadow='0 0 14px #'+best.col.getHexString();b.style.opacity=1;clearTimeout(P.bt);P.bt=setTimeout(()=>b.style.opacity=0,2800)}}
  P.near=nearestInteract();let loanerPrompt=null;if(loaner&&!P.near?.act){const driveLabel=loaner.label;if(driveLabel){loanerPrompt=driveLabel;P.near={label:driveLabel,act:()=>loaner.use()};}}$('prompt').style.display=P.near?'block':'none';if(P.near)$('prompt').textContent=(MOBILE?'👆 Tap here · ':'E · ')+P.near.label;$('tUse')&&$('tUse').classList.toggle('hot',!!P.near);loaner?.notePrompt?.(loanerPrompt);
  me.set(P.pos,avatar.rotation.y,ml>.05?(run?'run':'walk'):'idle',dn)}
+// Ghost warp cutscene (ghost-warp.mjs) holds control via __ghostTransmatActive and walks the body itself.
+if(window.__city)window.__city.poseWalk=(dt,amp)=>{P.walk+=dt*amp*MOTION.walkCadence;poseMe(dt,amp,false)};
 // Called only from Wallet City's own navigation, not from market refreshes.
 if(window.__city)window.__city.jumpWalletDistrict=target=>{
  if(window.__exploreLock?.()||window.__burnTowerOpen||window.__estatesIslandLive?.active||

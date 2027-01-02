@@ -10,6 +10,8 @@ import { guardStorage } from './safe-save-core.mjs';   // validated saves + back
 //     avatar dissolve/materialize, smooth camera sweep, and procedural Web Audio chimes/swells.
 import * as THREE from 'three';
 import {ghostConciergeAction,ghostConciergeIntent} from './city-ghost-concierge.mjs';
+import {initGhostWarp} from './ghost-warp.mjs';   // "Warp there" fast-travel cutscene (?ghostwarp=0 = off)
+import {isWarpTravelAction,warpLabel,ghostWarpIntent} from './ghost-warp-core.mjs';
 import {
   TRANSMAT_DURATION_MS,
   TRANSMAT_DROP_DURATION_MS,
@@ -681,7 +683,7 @@ function computeDropSpot(city, camPos) {
 }
 
 // ---------- Diegetic HUD UI ----------
-function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, onAsk, onConfirm }) {
+function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, onAsk, onConfirm, onWarp }) {
   const css = document.createElement('style');
   css.id = 'bcGhostStyle';
   css.textContent = `
@@ -845,6 +847,7 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
     <p class="gh-line" id="ghLine" role="status" aria-live="polite">Eyes up, Firekeeper. Ember Ghost online.</p>
     <div class="gh-wp" id="ghWp">
       <span id="ghWpText">Beacon: —</span>
+      <button type="button" id="ghWpWarp" class="gh-warp" hidden aria-label="Warp to this beacon">⟡ Warp</button>
       <button type="button" id="ghWpClear">Clear</button>
     </div>
     <button type="button" class="gh-act pri gh-confirm" id="ghConfirm" hidden></button>
@@ -883,6 +886,8 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
     elDests.classList.toggle('open');
   });
   elWpClear.addEventListener('click', (e) => { e.stopPropagation(); onClearWaypoint(); });
+  const elWpWarp = panel.querySelector('#ghWpWarp');
+  elWpWarp.addEventListener('click', (e) => { e.stopPropagation(); onWarp?.(); });
   elAskForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const text = elAskInput.value.trim();
@@ -906,6 +911,7 @@ function mountGhostUI({ onToggle, onTransmat, onPickWaypoint, onClearWaypoint, o
     setAvailable(available){if(btn.hidden===!available)return;btn.hidden=!available;btn.style.display=available?'':'none';if(!available){panel.inert=true;panel.setAttribute('aria-hidden','true');panel.classList.remove('open');}},
     setLine(text) { if(elLine.textContent!==text)elLine.textContent = text; },
     setConfirm(action){elConfirm.hidden=!action;elConfirm.textContent=action?.label||'';},
+    setWarpable(on){if(elWpWarp.hidden===!on)return;elWpWarp.hidden=!on;},
     setZone(text) { elZone.textContent = text; },
     setMode(mode) {
       elTransmat.textContent = mode === 'fly' ? '✦ Return to Ground' : '✦ Launch Drone';
@@ -950,6 +956,7 @@ function initCityGhost(city) {
   const portal = buildTransmatPortal(city.S, glowTex, beamTex);
 
   const ghostMemory = createGhostMemory({ storage: guardStorage(window.localStorage) });
+  let warp = null; // ghost-warp.mjs runtime (null with ?ghostwarp=0)
   let lastVisitSync = 0;
   const state = {
     open: false,
@@ -1025,7 +1032,9 @@ function initCityGhost(city) {
     state.pendingAction=null;ui.setConfirm(null);
     refreshLandmarks();
     const action=ghostConciergeIntent(question);
-    if(action){clearWaypoint(true);state.pendingAction=action.id;ui.setConfirm(action);say(action.text,'summon');return;}
+    if(action){clearWaypoint(true);state.pendingAction=action.id;ui.setConfirm(warp&&isWarpTravelAction(action.id)?{...action,label:warpLabel(action.label)}:action);say(action.text,'summon');return;}
+    const warpId=warp&&ghostWarpIntent(question,state.landmarks);
+    if(warpId&&setWaypoint(warpId,true)&&state.waypoint){say(`Beacon locked on ${state.waypoint.name}. Tap ⟡ Warp and I'll open a portal.`,'waypoint');return;}
     const nearest = findNearestLandmark(getPlayerPos(), state.landmarks);
     const ans = ghostOfflineReply(question, {mode:city.getMode?.()||'orbit',nearest,waypoint:state.waypoint,landmarks:state.landmarks,memory:ghostMemory,now:Date.now()});
     if(typeof ans==='string')say(ans,'summon');
@@ -1038,6 +1047,7 @@ function initCityGhost(city) {
     state.pendingAction=null;ui.setConfirm(null);
     if(!action)return;
     clearWaypoint(true);setOpen(false);
+    if(warp&&isWarpTravelAction(action.id)&&warp.travel(action.id,action.label).ok)return;
     try{const ok=await window.__ghostCityConcierge?.open(action.id,()=>!controlsBlocked()&&!state.transmat);
       if(!ok&&!controlsBlocked()){setOpen(true);say('That destination is unavailable right now. Try again when the city is ready.');}
     }catch{if(!controlsBlocked()){setOpen(true);say('I could not open that destination. Nothing was purchased.');}}
@@ -1191,6 +1201,11 @@ function initCityGhost(city) {
     onClearWaypoint: () => clearWaypoint(false),
     onAsk: (text) => askGhost(text),
     onConfirm:confirmConcierge,
+    onWarp:()=>{
+      if(!warp||!state.waypoint)return;
+      const r=warp.toLandmark(state.waypoint);
+      if(!r.ok)say(r.reason==='near'?`You're already at ${state.waypoint.name}.`:r.reason==='landing'?`No safe landing near ${state.waypoint.name} right now. Follow the beacon instead.`:'I can only warp you on foot in the city, outside vehicles and fights.');
+    },
   });
   refreshLandmarks();
 
@@ -1219,6 +1234,7 @@ function initCityGhost(city) {
   // Per-frame update hooked cleanly into Burn City's __preRender loop
   let lastHudSync = 0;
   const tick = (dt, t) => {
+    if(warp?.active()){ui.setAvailable(false);return;}   // ghost-warp.mjs owns the Ghost, camera and player during its cutscene
     const mode = city.getMode?.() || 'orbit';
     const now = performance.now();
     const motionTime=prefersReducedMotion()?0:t;
@@ -1348,6 +1364,7 @@ function initCityGhost(city) {
     if (!blocked&&now - lastHudSync > 240) {
       lastHudSync = now;
       ui.setMode(mode);
+      ui.setWarpable(!!(warp&&state.waypoint&&warp.eligibility(state.waypoint).ok));
       if (state.waypoint) {
         const p = getPlayerPos();
         const dist = Math.hypot((p.x || 0) - state.waypoint.x, (p.z || 0) - state.waypoint.z);
@@ -1449,6 +1466,20 @@ function initCityGhost(city) {
   window.__preRender = window.__preRender || [];
 
   window.__preRender.push(tick);
+  try{
+    warp=initGhostWarp({
+      city,rig:ghostRig,ghostPos,follower,glowTex,ringTex:makePortalRingTexture(),discTex:makePortalDiscTexture(),
+      controlsBlocked,isTransmat:()=>!!state.transmat,reducedMotion:prefersReducedMotion,
+      say,setOpen:v=>setOpen(v),swell:d=>playTransmatSwell(city,d),chirp:k=>playGhostChirp(city,k),
+      onArrive:w=>{
+        if(w.kind!=='landmark')return;
+        const lm=w.payload.lm;ghostMemory.recordVisit(lm.id,Date.now(),{force:true});
+        if(state.waypoint?.id===lm.id)clearWaypoint(true);
+        say(`Warped to ${lm.name}. ${lm.tip}`,null);
+        window.__bcToast?.(`⟡ Warped to ${lm.name}`,'#6ef2ff');
+      },
+    });
+  }catch(e){console.warn('ghost warp off',e);warp=null;}
 
   // Public hook consumed by app.js setMode() + QA inspection
   window.__cityGhost = {

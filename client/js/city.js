@@ -21,7 +21,7 @@ import { chainCity } from './chain-city.mjs';
 // 3) City chat panel + speech bubbles (signed-in XAMAN accounts post; stored + moderated by the social backend).
 // No keys, no signing, no custody: trades open on xrpburn.com in the user's own wallet.
 import * as THREE from 'three';
-import {isBurnedKnightReceipt,firekeeperSelfProof,firekeeperPresentationEnabled,firekeeperInspectionReady} from './firekeeper-player-look.mjs';
+import {isFirekeeperAvatarReceipt,firekeeperSelfProof,firekeeperPresentationEnabled,firekeeperInspectionReady} from './firekeeper-player-look.mjs';
 import { buildNftChar, disposeNftChar } from './nftchar.js';
 import * as NftPick from './nftpick.js';
 import { droneGeo } from './drone.js';
@@ -124,7 +124,7 @@ function upsert(id,name,guest,x,y,z,r){if(id===myId||!W()||!W().S)return;let p=p
   p.tx=x;p.ty=y;p.tz=z;p.r=r;p.seen=Date.now()}
 const nfts=new Map();   // peer id -> verified NFT character look (server only sends it for the wallet that owns it)
 let activeNftModels=0;const nftModelCap=()=>W()&&(W().MOBILE||W().TIER==='low')?4:8;
-function setNft(p){if(!NFT_PLAYER_AVATARS_ENABLED)return;const n=nfts.get(p.id)||null,c=W(),active=(p.md==='w'||p.md==='b')&&c.C.position.distanceToSquared(p.g.position)<120*120;if(!n||!active){if(p.nc){disposeNftChar(p.nc);p.nc=null;activeNftModels=Math.max(0,activeNftModels-1)}p.g.userData.core.visible=true;return}if((p.nc&&p.nc.userData.nftId)===n.id&&p.nc.userData.avatarSkin?.model===playerModelOr(p.pm))return;if(p.nc){disposeNftChar(p.nc);p.nc=null;activeNftModels=Math.max(0,activeNftModels-1)}if(activeNftModels>=nftModelCap()){p.nftDeferred=true;p.g.userData.core.visible=true;return}p.nftDeferred=false;p.g.userData.core.visible=false;try{p.nc=buildNftChar(n,{srv:SRV,card:true,lite:!!(c&&(c.MOBILE||c.TIER==='low')),firekeeperVerified:firekeeperPreview&&isBurnedKnightReceipt(n),scene:c.S,model:playerModelOr(p.pm)});p.g.add(p.nc);activeNftModels++}catch(e){p.nc=null;p.g.userData.core.visible=true}}
+function setNft(p){if(!NFT_PLAYER_AVATARS_ENABLED)return;const n=nfts.get(p.id)||null,c=W(),active=(p.md==='w'||p.md==='b')&&c.C.position.distanceToSquared(p.g.position)<120*120;if(!n||!active){if(p.nc){disposeNftChar(p.nc);p.nc=null;activeNftModels=Math.max(0,activeNftModels-1)}p.g.userData.core.visible=true;return}if((p.nc&&p.nc.userData.nftId)===n.id&&p.nc.userData.avatarSkin?.model===playerModelOr(p.pm))return;if(p.nc){disposeNftChar(p.nc);p.nc=null;activeNftModels=Math.max(0,activeNftModels-1)}if(activeNftModels>=nftModelCap()){p.nftDeferred=true;p.g.userData.core.visible=true;return}p.nftDeferred=false;p.g.userData.core.visible=false;try{p.nc=buildNftChar(n,{srv:SRV,card:true,lite:!!(c&&(c.MOBILE||c.TIER==='low')),firekeeperVerified:firekeeperPreview&&isFirekeeperAvatarReceipt(n),scene:c.S,model:playerModelOr(p.pm)});p.g.add(p.nc);activeNftModels++}catch(e){p.nc=null;p.g.userData.core.visible=true}}
 function drop(id){nfts.delete(id);const p=peers.get(id);if(!p)return;p.wk?.userData.defaultAvatar?.dispose();if(p.nc){disposeNftChar(p.nc);activeNftModels=Math.max(0,activeNftModels-1)}if(p.boat)window.__boat.removeBoat(p.boat);W().S.remove(p.g);p.tag.remove();peers.delete(id)}
 const cut=t=>t.length>80?t.slice(0,79)+'…':t;let selfBub=null,selfT=0;
 function bubble(pid,text){if(pid===myId){if(!selfBub){selfBub=el('div','pbub pself');document.body.append(selfBub)}selfBub.textContent=cut(text);selfBub.classList.remove('out');selfBub.style.display='';selfT=Date.now()+5000;return}
@@ -331,7 +331,7 @@ function applyMine(){if(!NFT_PLAYER_AVATARS_ENABLED)return;const c=W(),av=c&&c.a
   // The special appearance needs the current authenticated city server's self
   // receipt, never merely a cached picker value. Disconnect/revoke shows default.
   const verified=currentFirekeeperProof(n);
-  if(firekeeperPreview&&isBurnedKnightReceipt(n)){n=verified?nfts.get(myId):null;}
+  if(firekeeperPreview&&isFirekeeperAvatarReceipt(n)){n=verified?nfts.get(myId):null;}
   if(verified&&myNft?.userData.firekeeperTick&&myNft.userData.avatarSkin?.model===playerModelOr(av.userData.avatarSkin?.model))return;
   if(!av.userData.orig)av.userData.orig={legs:av.userData.legs,arms:av.userData.arms,kids:[...av.children].filter(k=>!body.includes(k)&&k.name!=='gas-mask-guy'&&k.name!=='folk-avatar'&&k.name!=='fire-wolf-avatar'&&k.name!=='hover-mage'&&k.name!=='hover-mage-aura'&&k.name!=='nft-portrait-card'&&k.name!=='nft-portrait-frame'&&!/^burn-city-nft-/.test(k.name))};
   if(myNft){disposeNftChar(myNft);myNft=null}av.userData.nftCharacter=null;const o=av.userData.orig;

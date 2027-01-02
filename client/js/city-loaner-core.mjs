@@ -53,7 +53,10 @@ export function stepLoaner(car,dt,throttle,steer,hit) {
  else car.speed+=t*spec.accel*(.5+.5*health)*dt;
  car.speed=clamp(car.speed,-limit*.28,limit);
  if(Math.abs(car.speed)<.035){car.speed=0;return false;}
- const turn=((s*spec.turn*(tires?.turn??1))+(tires?.pull??0))*Math.sign(car.speed)*Math.min(1,Math.abs(car.speed)/3.6)*dt;
+ // Chassis faces local +Z, so driver/camera right is (-cos(yaw), +sin(yaw)).
+ // Positive input (D / right stick) must decrease yaw. Reverse naturally
+ // reverses the nose rotation; existing tire drift stays in world-yaw space.
+ const turn=((-s*spec.turn*(tires?.turn??1))+(tires?.pull??0))*Math.sign(car.speed)*Math.min(1,Math.abs(car.speed)/3.6)*dt;
  const slices=Math.max(1,Math.ceil(Math.abs(car.speed)*dt/.32),Math.ceil(Math.abs(turn)/.09));
  const distance=car.speed*dt/slices;
  for(let i=0;i<slices;i++){

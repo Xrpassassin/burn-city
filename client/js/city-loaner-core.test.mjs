@@ -16,11 +16,24 @@ test('eight city chassis have distinct acceleration, top-speed, steering and bod
 });
 test('steers, brakes on reverse input, then reverses; no infinitely held momentum',()=>{
  const car=newCar();run(car,10,1,1);
- assert.ok(car.x>0&&car.yaw>0);
+ assert.ok(car.x<0&&car.yaw<0);
  run(car,13,0);
  assert.ok(Math.abs(car.speed)<.2);
  const z=car.z,x=car.x;run(car,10,-1);
  assert.ok(car.speed<0&&(car.x-x)*Math.sin(car.yaw)+(car.z-z)*Math.cos(car.yaw)<0);
+});
+test('driver-right and left follow the chase camera at every cardinal heading, including natural reverse steering',()=>{
+ for(const yaw of [0,Math.PI/2,Math.PI,-Math.PI/2])for(const steer of [-1,1]){
+  const fx=Math.sin(yaw),fz=Math.cos(yaw),rx=-fz,rz=fx;
+  for(const throttle of [-1,1]){
+   const car=newCar(LOANERS[0],{yaw});
+   run(car,8,throttle,steer);
+   const side=car.x*rx+car.z*rz,forward=car.x*fx+car.z*fz,turn=Math.atan2(Math.sin(car.yaw-yaw),Math.cos(car.yaw-yaw));
+   assert.ok(steer*side>0,'car moves toward selected side of initial driver/camera view');
+   assert.ok(throttle*forward>0,'forward/reverse unchanged');
+   assert.ok(-steer*throttle*turn>0,'front axle turns toward steering side with conventional reverse yaw');
+  }
+ }
 });
 test('checks full chassis and substeps at speed against a thin barrier; hard impacts lose condition',()=>{
  const car=newCar(LOANERS[0],{speed:20});

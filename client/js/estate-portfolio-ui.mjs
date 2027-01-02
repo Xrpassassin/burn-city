@@ -73,7 +73,7 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
  }
  function clearPrivate(message){
   trustlineDispose?.();trustlineDispose=null;current=null;$('payout-currency').value='';$('preference-status').textContent='';$('history-through').textContent='';$('owned-properties').replaceChildren(make('p',message));$('portfolio-summary').textContent='';
-  $('pollux-credits')?.replaceChildren();$('wallet-history').replaceChildren();$('wallet-pending').replaceChildren();$('wallet-received').textContent='';$('wallet-reward-route').textContent='';$('wallet-controls').hidden=true;
+  $('estate-reward-preference-preview')?.remove();$('pollux-credits')?.replaceChildren();$('wallet-history').replaceChildren();$('wallet-pending').replaceChildren();$('wallet-received').textContent='';$('wallet-reward-route').textContent='';$('wallet-controls').hidden=true;
   renderCatalog();
  }
  function renderHistory(s){
@@ -188,9 +188,41 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
   }
   $('history-through').textContent=report.dataThroughMs?'IMG ledger coverage through '+new Date(report.dataThroughMs).toLocaleString()+(report.scannerCurrent?'':'. Coverage is delayed; recent allocations may be missing.'):'Verified ledger coverage is not available yet.';
   $('wallet-controls').hidden=false;$('payout-currency').value=s.payoutPreference?.currency||'';
+  renderRewardPreferencePreview(s);
   trustlineDispose?.();const auth=token();trustlineDispose=mountEstateImgTrustline($('wallet-controls'),$('payout-currency'),{doc,alwaysVisible:true,request:async(path,body)=>{if(token()!==auth)throw Error('Your wallet changed. Refresh the portfolio.');const r=await request(path,auth,body);if(token()!==auth)throw Error('Your wallet changed. Refresh the portfolio.');return r;}});
 
   renderHistory(s);renderCatalog();
+ }
+ // Local review only. No request, form submission, or preference persistence.
+ function renderRewardPreferencePreview(s){
+  if(!/^(localhost|127\.0\.0\.1)$/.test(doc.location?.hostname??'')||
+     new URLSearchParams(doc.location.search).get('estateRewardPreferencesPreview')!=='1')return;
+  const legacy=$('payout-currency')?.closest('details');
+  if(!legacy)return;
+  legacy.hidden=true;
+  const preview=make('details');preview.id='estate-reward-preference-preview';
+  const previous=$('estate-reward-preference-preview');
+  preview.open=previous?.open??false;
+  preview.append(make('summary','Payout preferences · preview'));
+  function slot(id,title,assets){
+   const label=make('label',title), select=make('select');select.id=id;label.htmlFor=id;
+   const blank=make('option','Choose payout currency');blank.value='';select.append(blank);
+   for(const asset of assets){const option=make('option',asset);option.value=asset;select.append(option);}
+   label.append(select);return label;
+  }
+  preview.append(make('p','The base choice covers allocated payouts from IMG/RLUSD, IMG/XRP, and IMG/PLX.'),
+   slot('base-pools-payout-preview','Combined pools',['IMG','XRP']));
+  // Review fixtures may provide one verified project route. Do not infer it from a wallet balance or an issuer alone.
+  const project=s.rewardPreferencePreview?.project;
+  const owned=Array.isArray(s.owned)&&s.owned.some(lot=>lot.propertyId===project?.propertyId);
+  if(owned&&project.connected===true&&typeof project.name==='string'&&project.name.trim()&&
+     typeof project.asset==='string'&&project.asset.trim()&&project.asset.trim().toUpperCase()!=='XRP'){
+   preview.append(make('p','Separate allocation from '+project.name.trim()+'.'),
+    slot('project-pools-payout-preview','Connected project',[project.asset.trim(),'XRP']));
+  }
+  preview.append(make('p','Preview only. Choices aren’t saved and do not change payout routing. Rewards are not guaranteed.','muted'));
+  previous?.remove();
+  legacy.after(preview);
  }
  async function refresh(){
   const seq=++generation,auth=token();lastToken=auth;

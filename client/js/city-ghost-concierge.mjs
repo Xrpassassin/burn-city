@@ -29,7 +29,7 @@ export function ghostConciergeIntent(question){
  const s=q.replace(cmd,'').replace(/\s+please$/,'');
  const buy=/^(?:buy|purchase|get|shop for|browse|show me|open)\b/;
  const upgrade=/^(?:upgrade|train|improve|level up|open|show me|view|manage)\b/;
- const trip=/^(?:take me to|bring me to|travel to|transmat to|go to|visit|lead me to|navigate to|guide me to|open|play|start|launch)\s+/;
+ const trip=/^(?:take me to|bring me to|travel to|transmat to|warp me to|warp to|teleport me to|teleport to|fast travel to|go to|visit|lead me to|navigate to|guide me to|open|play|start|launch)\s+/;
  if(upgrade.test(s)&&/\b(chicken|chickens|flock)\b/.test(s)&&/\b(upgrade|upgrades|train|training|skill|skills|improve|level|manage|flock)\b/.test(s))return catalog['chicken-upgrade'];
  if(buy.test(s)&&/\b(chicken|chickens|roost)\b/.test(s)&&!/\b(race|run|academy|exhibition)\b/.test(s))return catalog['chicken-buy'];
  if(buy.test(s)&&/\b(estate|estates|property|properties|house|home|apartment|mansion|trailer)\b/.test(s))return catalog.estates;

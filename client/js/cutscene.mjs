@@ -4,7 +4,7 @@
 // from its own frame loop (the City's space layer, Ground Conquest, anything with a render loop).
 //
 //   import { playCutscene, CUTSCENES_ON } from '../js/cutscene.mjs';
-//   const cs = playCutscene({ id: 'cap-enter', full: 6, short: 1.6, title: 'Iron Drift', sub: 'LNS Dominion · League star destroyer',
+//   const cs = playCutscene({ id: 'cap-enter', full: 6, short: 1.6, title: 'Iron Drift', sub: 'LNS Dominion · League Dreadwake dreadnought',
 //     titleAt: .25, onEnd: ({ skipped }) => {} });
 //   // each frame:  if (cs && cs.step(dt)) poseCamera(cs.t, cs.k);   // k = 0..1 over this run's length
 //

@@ -12,7 +12,7 @@ import { SECTOR, SECTORS, POWERS } from './war-core.mjs';
 // 'glb:*' = an existing race base model in client/assets/space/races (CC-BY-4.0, already credited in city-credits.html).
 const C = (id, power, name, cls, model, len, m) => Object.freeze({ id, power, name, cls, model, len, ...m });
 export const CAPITALS = Object.freeze({
-  league: C('lea-dominion', 'league', 'LNS Dominion', 'Star destroyer', 'proc:wedge', 720, {
+  league: C('lea-dominion', 'league', 'LNS Dominion', 'Dreadwake dreadnought', 'proc:dreadwake', 720, {
     hangar: [0, -46, 40], hw: 150, hh: 46, turrets: [[-150, 30, 120], [150, 30, 120], [-95, 52, -60], [95, 52, -60], [-210, 18, 250], [210, 18, 250]],
     shield: [330, 150, 420], escorts: ['lea-escort', 'lea-escort', 'cov-escort'], hue: 0xc9ced6, glow: 0x7fd4ff }),
   corsairs: C('cor-maw', 'corsairs', 'The Rusted Maw', 'Raider carrier', 'proc:carrier', 560, {
